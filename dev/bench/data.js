@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795789446344,
+  "lastUpdate": 1795873061533,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -5517,6 +5517,83 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 12.061,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "wangxumarshall",
+            "username": "wangxumarshall",
+            "email": "37137833+wangxumarshall@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "88672accb0da23339c128fe7defaee6d839de6a0",
+          "message": "chore(tests): 删除 arm-0102 退役族 9 件未接线残留源文件 (#877)\n\n退役族 #814 复活残留，variant-of 重复（对位族均在册），孤儿扫描归零。\n\nSigned-off-by: wangxu <wangxumarshall@qq.com>",
+          "timestamp": "2026-11-27T05:07:52Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/88672accb0da23339c128fe7defaee6d839de6a0"
+        },
+        "date": 1795873059931,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 83220.31,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 43957.65,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 9.548,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 85.241,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 2.018,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 2.062,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 3.022,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 6.045,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 21793.855,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 1.936,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 11.8,
             "unit": "s"
           }
         ]

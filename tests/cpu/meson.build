@@ -488,6 +488,7 @@ if host_machine.cpu_family() == 'aarch64'
             'misc/printk_text_vortex.cpp',
             'misc/tls_index_vortex.cpp',
             'misc/printk_neon_vortex.cpp',
+            'misc/tls_neon_vortex.cpp',
             'misc/db_load_addr_gap_sweep.cpp',
             'misc/db_load_addr_zero_probe.cpp',
             'misc/db_load_agu_pointer_chase.cpp',

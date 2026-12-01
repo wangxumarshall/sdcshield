@@ -486,6 +486,7 @@ if host_machine.cpu_family() == 'aarch64'
             'misc/db_bank_transfer_cas.cpp',
             'misc/db_load_addr_capture.cpp',
             'misc/printk_text_vortex.cpp',
+            'misc/tls_index_vortex.cpp',
             'misc/db_load_addr_gap_sweep.cpp',
             'misc/db_load_addr_zero_probe.cpp',
             'misc/db_load_agu_pointer_chase.cpp',

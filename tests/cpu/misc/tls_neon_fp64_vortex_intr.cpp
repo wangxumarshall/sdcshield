@@ -5,50 +5,52 @@
  *
  * @test @b tls_neon_fp64_vortex_intr
  * @parblock
- * TLS C++-built (compiler-encoded) NEON FP64 vortex sentinel (2026-12-02,
- * user directive: load windows in C++, no fixed inline-assembly windows,
- * no fixed registers).
+ * TLS NEON FP64 vortex sentinel, rowmajor-family load encoding
+ * (2026-12-02, user directive series).
  *
- * Intrinsics twin of tls_neon_fp64_vortex (same panic lineage and
- * dual-face recipe, see that test's header): the six-SIGSEGV crash point
- * (RIP sdcshield+0xf7480 = AES RNG generateM128, CPU 31, ldr w1,
- * [tpidr_el0+off]) was COMPILER-GENERATED code, so this twin lets the
- * compiler generate the TLS access itself — the run loop references the
- * 16B-aligned __thread array elements DIRECTLY (never through a hoisted
- * pointer, which would degrade the TLS access to plain pointer
- * arithmetic), so GCC emits its natural tpidr-based TLS sequence
- * (recorded as an observation at verification). ZERO hand-written
- * window instructions, ZERO pinned registers; per the house 2026-11-25
- * paradigm note (ldp_stp_cpy_p08_intr) this is the field-relevant arm
- * of the encoding-discrimination pair.
+ * Encoding evolution, stated honestly: born as the pure-intrinsics
+ * twin of tls_neon_fp64_vortex (one empty asm compiler fence); after
+ * the full 6x1h zero-hit soak (run-logs/
+ * intr_vortex_6x1h_20261202-1513) the user's escalation directive
+ * converted the window to the rowmajor family style — "pin the
+ * instruction form, free the registers" (the neon_rot_ldr_at_top
+ * lineage that HIT this machine 2026-11-01, ttf 8.9s; the 0102
+ * fp64_dump champion). Every window load is now the house load_vec
+ * pin:
  *
- * Both detection faces of the FP64 recipe
+ *     asm volatile ("ldr %q0, [%1]" : "=w"(res) : "r"(addr) : "memory")
+ *
+ * — single-LDR form pinned, q register compiler-allocated ("=w"),
+ * zero literal register numbers. The compiler fence is GONE
+ * (asm-volatile opacity). The crash-point ADDRESSING stays
+ * compiler-natural: direct __thread array references materialize
+ * the tpidr-based address, the asm loads through that register —
+ * the six-SIGSEGV crash-point access class survives the conversion.
+ *
+ * Rowmicroarchitecture context grafted per the user's directive:
+ *   - dead load at the top of every round (scratch buffer, result
+ *     unused, asm-pinned against DCE);
+ *   - rotating ALU: superseded by the EXISTING FP64 compute face —
+ *     stage 2 already runs the read-back through
+ *     vaddq_f64/vmulq_f64/vfmaq_f64 against a scalar volatile
+ *     std::fma golden; kept verbatim;
+ *   - back-to-back double store of the stage-2 results (temp +
+ *     results buffers, store density; hot compare in-register);
+ *   - alternating sweep order: NOT APPLICABLE — the TLS block is a
+ *     single 32-byte unit (stated honestly).
+ *
+ * Both detection faces are unchanged from the FP64 recipe
  * (memcpy_l2_cache_size_neon_fp64 house lineage):
- *   1. LSU face: a fresh 32-byte block of FINITE FP64 doubles stored
- *      into the __thread slot, immediately read back; stage-1 byte-exact
- *      compare against the independent golden (ZERO / STALE / GARBAGE).
- *   2. FP64-ALU face: the values that ACTUALLY came back through the
- *      NEON FP64 chain y = fma(x, x + 1.5, x * 0.5)
- *      [vaddq_f64/vmulq_f64/vfmaq_f64], compared byte-exact against a
- *      scalar volatile std::fma golden. Stage 1 passed but stage 2
- *      mismatches = corruption on the FP64 compute face; both stages
- *      consume the live read-back data, so a swap on EITHER the
- *      load-return path or the FP64 ALU datapath is caught and
- *      attributed.
- *
- * One compiler hazard needs the house-sanctioned single empty asm line
- * (anti-forwarding pin, the anti-DCE pin class of ldp_stp_cpy_p08_intr):
- * the C++ store into the TLS slot and the immediate read-back hit the
- * SAME block, which plain C++ lets the compiler forward at compile time
- * (eliding the loads under test). ONE `asm volatile ("" ::: "memory")`
- * — zero instructions, zero registers — forces a real store and real
- * loads. No other asm exists in this file.
+ *   1. LSU face: stage-1 byte-exact golden compare (ZERO / STALE /
+ *      GARBAGE triage);
+ *   2. FP64-ALU face: stage-2 fma chain on the ACTUAL read-back,
+ *      scalar golden, FP64-ALU triage arm.
  *
  * Data plane honesty (inherited): finite_fp64_from_random — exponent
- * pinned into [1023-8, 1023+8] so x+1.5 / x*0.5 / fma all stay finite;
- * payload entropy lower than the pure-random twin's in the exponent
- * field (the price of a bit-exact FP64 golden). Init runs a per-host
- * methodology self-check that FAILS the test on disagreement.
+ * pinned into [1023-8, 1023+8]; payload entropy lower than the
+ * pure-random twin's in the exponent field (the price of a bit-exact
+ * FP64 golden). Init runs a per-host methodology self-check that
+ * FAILS the test on disagreement.
  * @endparblock
  */
 
@@ -64,13 +66,21 @@
 #endif
 
 static constexpr size_t TLS_QWORDS = 4;   /* 32B = one NEON q pair (2 x 128-bit) = 4 FP64 lanes */
+static constexpr size_t SCRATCH_VECS = 8; /* dead-load target (power of two) */
 
-/* 16B-aligned; referenced DIRECTLY inside the run loop (never through a
- * hoisted pointer) so the compiler emits its natural TLS addressing */
+/* 16B-aligned; referenced DIRECTLY inside the run loop so the compiler
+ * materializes the tpidr-based TLS address naturally */
 static __thread uint64_t tls_neon[TLS_QWORDS] __attribute__((aligned(16)));
 
 #if defined(__aarch64__)
 namespace {
+/* rowmajor-family load pin: single-LDR form pinned, register free */
+static inline uint64x2_t load_vec(const void *addr) {
+    uint64x2_t res;
+    __asm__ volatile ("ldr %q0, [%1]" : "=w"(res) : "r"(addr) : "memory");
+    return res;
+}
+
 constexpr double kC1 = 1.5;
 constexpr double kC2 = 0.5;
 
@@ -157,6 +167,9 @@ static int tls_neon_fp64_vortex_intr_run(struct test *test, int cpu)
     std::vector<uint64_t> golden(TLS_QWORDS);    /* FP64 x cargo (bits) */
     std::vector<uint64_t> golden_y(TLS_QWORDS);  /* scalar fma golden (bits) */
     std::vector<uint64_t> prev(TLS_QWORDS);      /* previous round's x block — stale triage */
+    std::vector<uint64_t> scratch(SCRATCH_VECS * 2, 0x5A5A5A5A5A5A5A5AULL); /* dead-load target */
+    std::vector<uint64_t> temp(TLS_QWORDS);      /* stage-2 double-store: throwaway twin */
+    std::vector<uint64_t> results(TLS_QWORDS);  /* stage-2 double-store: second twin */
 
     size_t round = 0;
     TEST_LOOP(test, 1 << 16) {
@@ -172,15 +185,14 @@ static int tls_neon_fp64_vortex_intr_run(struct test *test, int cpu)
         memcpy(tls_neon, cur, sizeof(cur));
         memcpy(golden.data(), cur, sizeof(cur));
 
-        /* the ONE empty asm line (house anti-forwarding pin class): zero
-         * instructions, zero registers — pure compiler fence so the
-         * read-back below cannot be compile-time-forwarded. */
-        asm volatile ("" ::: "memory");
+        /* rowmajor signature: dead load at the top — result unused, asm-pinned */
+        const uint64x2_t dead = load_vec(&scratch[(round & (SCRATCH_VECS - 1)) * 2]);
+        (void)dead;
 
-        /* C++-built read-back: DIRECT __thread array references — the
-         * compiler generates the TLS addressing (its natural encoding) */
-        const uint64x2_t r0 = vld1q_u64(&tls_neon[0]);
-        const uint64x2_t r1 = vld1q_u64(&tls_neon[2]);
+        /* pinned read-back: DIRECT __thread array references keep the
+         * compiler-natural tpidr-based address computation */
+        const uint64x2_t r0 = load_vec(&tls_neon[0]);
+        const uint64x2_t r1 = load_vec(&tls_neon[2]);
 
         /* stage 1 — LSU face: spill the read-back and compare against golden x */
         const uint64x2_t rb[2] = { r0, r1 };
@@ -190,18 +202,18 @@ static int tls_neon_fp64_vortex_intr_run(struct test *test, int cpu)
             if (back[s] != golden[s]) {
                 uint64_t got = back[s];
                 if (got == 0)
-                    report_fail_msg("%s: C++-built TLS NEON FP64 block miscompare round=%zu slot=%zu "
+                    report_fail_msg("%s: pinned-load TLS NEON FP64 block miscompare round=%zu slot=%zu "
                                     "ZERO capture",
                                     test->id, round, s);
                 else if (round > 0 && got == prev[s])
-                    report_fail_msg("%s: C++-built TLS NEON FP64 block miscompare round=%zu slot=%zu STALE "
+                    report_fail_msg("%s: pinned-load TLS NEON FP64 block miscompare round=%zu slot=%zu STALE "
                                     "capture (got matches round=%zu golden — lost TLS store or aged read) "
                                     "got=0x%016lx want=0x%016lx",
                                     test->id, round, s, round - 1,
                                     (unsigned long)got, (unsigned long)golden[s]);
                 else
-                    report_fail_msg("%s: C++-built TLS NEON FP64 block miscompare round=%zu slot=%zu got=0x%016lx "
-                                    "want=0x%016lx — GARBAGE (in-flight raw corruption on the compiler-built "
+                    report_fail_msg("%s: pinned-load TLS NEON FP64 block miscompare round=%zu slot=%zu got=0x%016lx "
+                                    "want=0x%016lx — GARBAGE (in-flight raw corruption on the compiler-addressed "
                                     "crash-point TLS load)",
                                     test->id, round, s, (unsigned long)got,
                                     (unsigned long)golden[s]);
@@ -209,17 +221,20 @@ static int tls_neon_fp64_vortex_intr_run(struct test *test, int cpu)
             }
         }
 
-        /* stage 2 — FP64-ALU face: the ACTUAL read-back values through the
-         * NEON fma chain vs the scalar golden */
+        /* stage 2 — FP64-ALU face (unchanged recipe): the ACTUAL read-back
+         * through the NEON fma chain vs the scalar golden; results
+         * double-stored back-to-back (temp + results) */
         for (size_t p = 0; p < 2; ++p) {
             const float64x2_t y = neon_fma_v2(vreinterpretq_f64_u64(rb[p]));
+            vst1q_u64(&temp[p * 2], vreinterpretq_u64_f64(y));
+            vst1q_u64(&results[p * 2], vreinterpretq_u64_f64(y));
             double lanes[2];
             vst1q_f64(lanes, y);
             uint64_t got[2];
             memcpy(got, lanes, sizeof(got));
             for (size_t j = 0; j < 2; ++j) {
                 if (got[j] != golden_y[p * 2 + j]) {
-                    report_fail_msg("%s: C++-built FP64-ALU miscompare round=%zu slot=%zu (read-back x matched "
+                    report_fail_msg("%s: pinned-load FP64-ALU miscompare round=%zu slot=%zu (read-back x matched "
                                     "golden — corruption on the FP64 compute face vaddq/vmulq/vfmaq) "
                                     "got=0x%016lx want=0x%016lx",
                                     test->id, round, p * 2 + j,
@@ -239,7 +254,7 @@ static int tls_neon_fp64_vortex_intr_run(struct test *test, int cpu)
 
 static int tls_neon_fp64_vortex_intr_finish(struct test *test) { (void)test; return EXIT_SUCCESS; }
 
-DECLARE_TEST(tls_neon_fp64_vortex_intr, "C++-built (compiler-encoded) TLS NEON FP64 vortex (intrinsics twin of tls_neon_fp64_vortex, house 2026-11-25 paradigm: the six-SIGSEGV crash point was compiler-generated code): the 16B-aligned __thread block referenced DIRECTLY in the loop so GCC emits its natural tpidr-based TLS addressing, a 32-byte FINITE-FP64 block stored and immediately read back over the compiler-chosen NEON encoding — ZERO hand-written window instructions and ZERO pinned registers (one empty asm compiler-fence line, zero instructions, keeps the read-back loads from being compile-time-forwarded) — with BOTH detection faces: stage-1 LSU byte-exact compare (ZERO/STALE/GARBAGE) and stage-2 FP64-ALU compare of the fma chain y=fma(x,x+1.5,x*0.5) on the ACTUAL read-back against a scalar volatile std::fma golden; the field-relevant arm of the encoding-discrimination pair")
+DECLARE_TEST(tls_neon_fp64_vortex_intr, "TLS NEON FP64 vortex, rowmajor-family pinned-load encoding (converted 2026-12-02 after the pure-intrinsics window soaked 6x1h zero-hit): the six-SIGSEGV crash-point TLS access kept compiler-addressed (direct __thread references, natural tpidr-based address) with the LOAD pinned as the house single-LDR form (q register compiler-allocated, zero literal register numbers), dead load at loop top (asm anti-DCE), back-to-back double store of stage-2 results; both faces unchanged — stage-1 LSU byte-exact golden compare (ZERO/STALE/GARBAGE) and stage-2 FP64-ALU fma chain on the ACTUAL read-back against a scalar volatile std::fma golden; exponent-constrained high-Hamming payload, per-host init self-check")
     .groups = DECLARE_TEST_GROUPS(&group_math),
     .test_init = tls_neon_fp64_vortex_intr_init,
     .test_run = tls_neon_fp64_vortex_intr_run,

@@ -5,48 +5,54 @@
  *
  * @test @b printk_neon_fp64_vortex_intr
  * @parblock
- * printk-shaped C++-built (compiler-encoded) NEON FP64 vortex sentinel
- * (2026-12-02, user directive: load windows in C++, no fixed
- * inline-assembly windows, no fixed registers).
+ * printk-shaped NEON FP64 vortex sentinel, rowmajor-family load
+ * encoding (2026-12-02, user directive series).
  *
- * Intrinsics twin of printk_neon_fp64_vortex (same panic lineage and
- * dual-face recipe, see that test's header): the vprintk_emit+0x2d8
- * five-register corpse shape expressed as PLAIN C++ (vld1q_u64 /
- * vst1q_u64 — ZERO hand-written window instructions, ZERO pinned
- * registers, compiler free to encode; per the house 2026-11-25 paradigm
- * note in ldp_stp_cpy_p08_intr, compiler-generated code is the
- * field-relevant SDC face — this is the field arm of the
- * encoding-discrimination pair) with BOTH detection faces of the FP64
- * recipe (memcpy_l2_cache_size_neon_fp64 house lineage):
+ * Encoding evolution, stated honestly: born as the pure-intrinsics
+ * twin of printk_neon_fp64_vortex (one empty asm compiler fence);
+ * after the full 6x1h zero-hit soak (run-logs/
+ * intr_vortex_6x1h_20261202-1513) the user's escalation directive
+ * converted the window to the rowmajor family style — "pin the
+ * instruction form, free the registers" (the neon_rot_ldr_at_top
+ * lineage that HIT this machine 2026-11-01, ttf 8.9s; the 0102
+ * fp64_dump champion). Every window load is now the house load_vec
+ * pin:
  *
- *   1. LSU face: five 16-byte vectors of FINITE FP64 doubles loaded in
- *      parallel, stored as a masked-ring vst1q burst, immediately read
- *      back; stage-1 byte-exact compare against the independent golden
- *      (ZERO / STALE / GARBAGE triage unchanged).
- *   2. FP64-ALU face: the values that ACTUALLY came back are fed
- *      through the NEON FP64 chain
- *          y = fma(x, x + 1.5, x * 0.5)    [vaddq_f64/vmulq_f64/vfmaq_f64]
- *      and compared byte-exact against a scalar volatile std::fma
- *      golden. Stage 1 passed but stage 2 mismatches = corruption on
- *      the FP64 compute face; both stages consume the live read-back
- *      data, so a swap on EITHER the load-return path or the FP64 ALU
- *      datapath is caught and attributed.
+ *     asm volatile ("ldr %q0, [%1]" : "=w"(res) : "r"(addr) : "memory")
  *
- * One compiler hazard needs the house-sanctioned single empty asm line
- * (anti-forwarding pin, the anti-DCE pin class of ldp_stp_cpy_p08_intr):
- * the store burst and the immediate read-back hit the SAME ring slot,
- * which plain C++ lets the compiler forward at compile time (eliding
- * the loads under test). ONE `asm volatile ("" ::: "memory")` — zero
- * instructions, zero registers — forces real stores and real loads. No
- * other asm exists in this file.
+ * — single-LDR form pinned, q register compiler-allocated ("=w"),
+ * zero literal register numbers. The compiler fence is GONE
+ * (asm-volatile opacity prevents compile-time forwarding and store
+ * elimination by itself).
  *
- * Data plane honesty (inherited): finite_fp64_from_random (exponent
- * pinned into [1023-8, 1023+8] so x+1.5 / x*0.5 / fma all stay finite,
- * mantissas full-52-bit-random or high-Hamming alternating) — payload
- * entropy is LOWER than the pure-random twin's in the exponent field;
- * that is the price of a bit-exact FP64 golden. All comparisons
- * bit-exact on finite values. Init runs a per-host methodology
- * self-check (NEON chain vs scalar golden) that FAILS the test on
+ * Rowmicroarchitecture context grafted per the user's directive:
+ *   - dead load at the top of every round (scratch buffer, result
+ *     unused, asm-pinned against DCE — the family's 55-record
+ *     signature);
+ *   - rotating ALU: superseded here by the EXISTING FP64 compute
+ *     face — stage 2 already runs the read-back through
+ *     vaddq_f64/vmulq_f64/vfmaq_f64 (y = fma(x, x + 1.5, x * 0.5))
+ *     against a scalar volatile std::fma golden; it is kept
+ *     verbatim;
+ *   - back-to-back double store of the stage-2 results (temp +
+ *     results buffers, store density; hot compare in-register);
+ *   - alternating read-back sweep order: even rounds ascend
+ *     (0..4), odd rounds descend (4..0) — the rowmajor
+ *     forward-progress element.
+ *
+ * Both detection faces are unchanged from the FP64 recipe
+ * (memcpy_l2_cache_size_neon_fp64 house lineage):
+ *   1. LSU face: stage-1 byte-exact golden compare (ZERO / STALE /
+ *      GARBAGE triage);
+ *   2. FP64-ALU face: stage-2 fma chain on the ACTUAL read-back,
+ *      scalar golden, FP64-ALU triage arm — stage 1 passed but
+ *      stage 2 mismatched = corruption on the FP64 compute face.
+ *
+ * Data plane honesty (inherited): finite_fp64_from_random — exponent
+ * pinned into [1023-8, 1023+8] so x+1.5 / x*0.5 / fma all stay
+ * finite; payload entropy lower than the pure-random twin's in the
+ * exponent field (the price of a bit-exact FP64 golden). Init runs a
+ * per-host methodology self-check that FAILS the test on
  * disagreement.
  * @endparblock
  */
@@ -67,9 +73,17 @@ static constexpr size_t QWORDS  = NBLOCK * 2;        /* 5 x 16B = 80B = 10 FP64 
 static constexpr size_t RING_BYTES = 64 * 1024;      /* L1-resident private ring (corpse log-buffer geometry) */
 static constexpr size_t RING_MASK  = RING_BYTES - 1; /* masked AND wrap (the corpse x5 shape) */
 static constexpr size_t KEEP_ROUNDS = 8;              /* stale-triage history depth */
+static constexpr size_t SCRATCH_VECS = 8;              /* dead-load target (power of two) */
 
 #if defined(__aarch64__)
 namespace {
+/* rowmajor-family load pin: single-LDR form pinned, register free */
+static inline uint64x2_t load_vec(const void *addr) {
+    uint64x2_t res;
+    __asm__ volatile ("ldr %q0, [%1]" : "=w"(res) : "r"(addr) : "memory");
+    return res;
+}
+
 constexpr double kC1 = 1.5;
 constexpr double kC2 = 0.5;
 
@@ -173,6 +187,9 @@ static int printk_neon_fp64_vortex_intr_run(struct test *test, int cpu)
     std::vector<uint64_t> golden(QWORDS);                  /* FP64 x cargo (bits) */
     std::vector<uint64_t> golden_y(QWORDS);                /* scalar fma golden (bits) */
     std::vector<uint64_t> history(KEEP_ROUNDS * QWORDS);   /* stale-triage: x blocks of the last rounds */
+    std::vector<uint64_t> scratch(SCRATCH_VECS * 2, 0x5A5A5A5A5A5A5A5AULL); /* dead-load target */
+    std::vector<uint64_t> temp(NBLOCK * 2);               /* stage-2 double-store: throwaway twin */
+    std::vector<uint64_t> results(NBLOCK * 2);            /* stage-2 double-store: second twin */
     uint64_t *rp = ring.data();
     uint64_t wptr = random64() & RING_MASK & ~7ULL;        /* random phase, 8B-aligned */
 
@@ -193,31 +210,36 @@ static int printk_neon_fp64_vortex_intr_run(struct test *test, int cpu)
         uint64_t *slot = rp + (w / 8);
         const uint64_t *g = golden.data();
 
-        /* C++-built five-vector window: compiler-chosen encodings for the
-         * parallel block load, the masked-ring store burst, and the
-         * back-to-back read-back. No pinned instructions, no pinned
-         * registers. */
-        const uint64x2_t v0 = vld1q_u64(g + 0);
-        const uint64x2_t v1 = vld1q_u64(g + 2);
-        const uint64x2_t v2 = vld1q_u64(g + 4);
-        const uint64x2_t v3 = vld1q_u64(g + 6);
-        const uint64x2_t v4 = vld1q_u64(g + 8);
+        /* rowmajor signature: dead load at the top — result unused, asm-pinned */
+        const uint64x2_t dead = load_vec(&scratch[(round & (SCRATCH_VECS - 1)) * 2]);
+        (void)dead;
+
+        /* five parallel pinned loads — the x9..x13 corpse shape */
+        const uint64x2_t v0 = load_vec(g + 0);
+        const uint64x2_t v1 = load_vec(g + 2);
+        const uint64x2_t v2 = load_vec(g + 4);
+        const uint64x2_t v3 = load_vec(g + 6);
+        const uint64x2_t v4 = load_vec(g + 8);
+
+        /* ring-buffer store burst (stores stay intrinsics) */
         vst1q_u64(slot + 0, v0);
         vst1q_u64(slot + 2, v1);
         vst1q_u64(slot + 4, v2);
         vst1q_u64(slot + 6, v3);
         vst1q_u64(slot + 8, v4);
 
-        /* the ONE empty asm line (house anti-forwarding pin class): zero
-         * instructions, zero registers — pure compiler fence so the
-         * read-back below cannot be compile-time-forwarded. */
-        asm volatile ("" ::: "memory");
-
-        const uint64x2_t r0 = vld1q_u64(slot + 0);
-        const uint64x2_t r1 = vld1q_u64(slot + 2);
-        const uint64x2_t r2 = vld1q_u64(slot + 4);
-        const uint64x2_t r3 = vld1q_u64(slot + 6);
-        const uint64x2_t r4 = vld1q_u64(slot + 8);
+        /* immediate pinned read-back, alternating sweep order (even
+         * ascending, odd descending); asm opacity needs no fence */
+        uint64x2_t r0, r1, r2, r3, r4;
+        if ((round & 1) == 0) {
+            r0 = load_vec(slot + 0); r1 = load_vec(slot + 2); r2 = load_vec(slot + 4);
+            r3 = load_vec(slot + 6); r4 = load_vec(slot + 8);
+        } else {
+            /* descending EXECUTION order; the variable<->slot mapping stays
+             * fixed (r0 always carries slot+0) */
+            r4 = load_vec(slot + 8); r3 = load_vec(slot + 6); r2 = load_vec(slot + 4);
+            r1 = load_vec(slot + 2); r0 = load_vec(slot + 0);
+        }
 
         /* stage 1 — LSU face: spill the read-back and compare against golden x */
         const uint64x2_t rb[5] = { r0, r1, r2, r3, r4 };
@@ -227,7 +249,7 @@ static int printk_neon_fp64_vortex_intr_run(struct test *test, int cpu)
             if (back[s] != golden[s]) {
                 uint64_t got = back[s];
                 if (got == 0) {
-                    report_fail_msg("%s: C++-built NEON FP64 block miscompare round=%zu slot=%zu ZERO capture",
+                    report_fail_msg("%s: pinned-load NEON FP64 block miscompare round=%zu slot=%zu ZERO capture",
                                     test->id, round, s);
                 } else {
                     /* stale hunt: match the read-back against the golden slots
@@ -244,14 +266,14 @@ static int printk_neon_fp64_vortex_intr_run(struct test *test, int cpu)
                         }
                     }
                     if (stale_round >= 0)
-                        report_fail_msg("%s: C++-built NEON FP64 block miscompare round=%zu slot=%zu STALE capture "
+                        report_fail_msg("%s: pinned-load NEON FP64 block miscompare round=%zu slot=%zu STALE capture "
                                         "(got matches round=%ld slot=%zu golden — lost/aged ring content) "
                                         "got=0x%016lx want=0x%016lx",
                                         test->id, round, s, stale_round, stale_slot,
                                         (unsigned long)got, (unsigned long)golden[s]);
                     else
-                        report_fail_msg("%s: C++-built NEON FP64 block miscompare round=%zu slot=%zu got=0x%016lx "
-                                        "want=0x%016lx — GARBAGE (in-flight raw corruption on the compiler-built "
+                        report_fail_msg("%s: pinned-load NEON FP64 block miscompare round=%zu slot=%zu got=0x%016lx "
+                                        "want=0x%016lx — GARBAGE (in-flight raw corruption on the pinned-form "
                                         "NEON load path)",
                                         test->id, round, s, (unsigned long)got,
                                         (unsigned long)golden[s]);
@@ -260,18 +282,21 @@ static int printk_neon_fp64_vortex_intr_run(struct test *test, int cpu)
             }
         }
 
-        /* stage 2 — FP64-ALU face: the ACTUAL read-back values through the
-         * NEON fma chain vs the scalar golden; stage 1 just matched the x's,
-         * so a mismatch here sits on the FP64 compute face */
+        /* stage 2 — FP64-ALU face (unchanged recipe): the ACTUAL read-back
+         * values through the NEON fma chain vs the scalar golden; results
+         * now double-stored back-to-back (temp + results) for the rowmajor
+         * store-density element */
         for (size_t p = 0; p < NBLOCK; ++p) {
             const float64x2_t y = neon_fma_v2(vreinterpretq_f64_u64(rb[p]));
+            vst1q_u64(&temp[p * 2], vreinterpretq_u64_f64(y));
+            vst1q_u64(&results[p * 2], vreinterpretq_u64_f64(y));
             double lanes[2];
             vst1q_f64(lanes, y);
             uint64_t got[2];
             memcpy(got, lanes, sizeof(got));
             for (size_t j = 0; j < 2; ++j) {
                 if (got[j] != golden_y[p * 2 + j]) {
-                    report_fail_msg("%s: C++-built FP64-ALU miscompare round=%zu slot=%zu (read-back x matched "
+                    report_fail_msg("%s: pinned-load FP64-ALU miscompare round=%zu slot=%zu (read-back x matched "
                                     "golden — corruption on the FP64 compute face vaddq/vmulq/vfmaq) "
                                     "got=0x%016lx want=0x%016lx",
                                     test->id, round, p * 2 + j,
@@ -292,7 +317,7 @@ static int printk_neon_fp64_vortex_intr_run(struct test *test, int cpu)
 
 static int printk_neon_fp64_vortex_intr_finish(struct test *test) { (void)test; return EXIT_SUCCESS; }
 
-DECLARE_TEST(printk_neon_fp64_vortex_intr, "C++-built (compiler-encoded) printk-shaped NEON FP64 vortex (intrinsics twin of printk_neon_fp64_vortex, house 2026-11-25 paradigm): five vld1q_u64 16-byte FINITE-FP64 vectors loaded in parallel, stored as a masked-ring vst1q burst, immediately read back — ZERO hand-written window instructions and ZERO pinned registers (one empty asm compiler-fence line, zero instructions, keeps the read-back loads from being compile-time-forwarded) — with BOTH detection faces: stage-1 LSU byte-exact compare (ZERO/STALE/GARBAGE) and stage-2 FP64-ALU compare of the fma chain y=fma(x,x+1.5,x*0.5) on the ACTUAL read-back against a scalar volatile std::fma golden; the field-relevant arm of the encoding-discrimination pair")
+DECLARE_TEST(printk_neon_fp64_vortex_intr, "printk-shaped NEON FP64 vortex, rowmajor-family pinned-load encoding (converted 2026-12-02 after the pure-intrinsics window soaked 6x1h zero-hit): every window load pinned as the house single-LDR form (q register compiler-allocated, zero literal register numbers), dead load at loop top (asm anti-DCE), alternating read-back sweep order, back-to-back double store of stage-2 results; both detection faces unchanged — stage-1 LSU byte-exact golden compare (ZERO/STALE/GARBAGE) and stage-2 FP64-ALU fma chain y=fma(x,x+1.5,x*0.5) on the ACTUAL read-back against a scalar volatile std::fma golden; exponent-constrained high-Hamming payload, per-host init self-check")
     .groups = DECLARE_TEST_GROUPS(&group_math),
     .test_init = printk_neon_fp64_vortex_intr_init,
     .test_run = printk_neon_fp64_vortex_intr_run,

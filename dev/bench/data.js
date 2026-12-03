@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796166689070,
+  "lastUpdate": 1796268379810,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -5825,6 +5825,83 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 11.245,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "HHHwh",
+            "username": "HHHwh",
+            "email": "40591876+HHHwh@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "1cf2bd595bb6c216e54ada3d7be1af79edc87050",
+          "message": "Merge pull request #883 from HHHwh/main\n\nfix(framework): ROUND_UP_TO 掩码零扩展修复——≥4GiB 尺寸被截断为 mod 2^32",
+          "timestamp": "2026-12-03T01:56:53Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/1cf2bd595bb6c216e54ada3d7be1af79edc87050"
+        },
+        "date": 1796268378823,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 81894.69,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 44941.174,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 66.72,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 15.135,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 1.91,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 1.989,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 2.794,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 4.096,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 21705.731,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 1.912,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 10.722,
             "unit": "s"
           }
         ]

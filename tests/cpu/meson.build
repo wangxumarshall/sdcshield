@@ -500,6 +500,7 @@ if host_machine.cpu_family() == 'aarch64'
             'misc/tls_neon_fp64_vortex_intr.cpp',
             'misc/chase_neon_fp64_vortex_intr.cpp',
             'misc/chase_neon_mlp.cpp',
+            '0203_test/chase_neon_far.cpp',
             'misc/db_load_addr_gap_sweep.cpp',
             'misc/db_load_addr_zero_probe.cpp',
             'misc/db_load_agu_pointer_chase.cpp',

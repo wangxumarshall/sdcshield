@@ -90,7 +90,7 @@
 | 件 | 状态 | commit | 战役记录 |
 |---|---|---|---|
 | 目录+本计划 | ✅ 2026-12-04 | (本 commit) | — |
-| V1 chase_neon_far | 待实现 | — | — |
+| V1 chase_neon_far | ✅ 2026-12-04(llc+dram 两档,验证门全过) | 见 git log | — |
 | V4 chase_neon_mlp_deep | 待实现 | — | — |
 | V9 rw_flood_chase | 待实现 | — | — |
 | V6 cascade_tls_chase | 待实现 | — | — |

@@ -35,3 +35,59 @@ if host_machine.cpu_family() == 'aarch64'
         'l2_residency_controlled.cpp',
     )
 
+    # 批次 11：SVE FMA 尾数穷举——SVE intrinsic 需 +sve 目标，独立库
+    # （sve/meson.build 纪律：+sve 不进 NEON 基线库，防 GCC 把 NEON 件
+    # 自动向量化成 SVE 指令、在无 SVE 机器上 SIGILL）。
+    supplement_sve_sources = files(
+        'sve_fma_tail_exhaustive.cpp',
+    )
+
+    # 空源骨架阶段不建库；每批追加文件到上面 files() 列表即自动生效。
+    if supplement_sources.length() > 0
+        supplement_lib = static_library(
+            'tests_supplement',
+            supplement_sources,
+            build_by_default: false,
+            include_directories: [
+                framework_incdir,
+            ],
+            dependencies: [
+                boost_dep,
+            ],
+            cpp_args: [
+                debug_c_flags,
+                default_cpp_warn,
+                default_cpp_flags,
+                march_generic_flags,
+                '-march=armv8.1-a',
+            ],
+        )
+
+        sandstone_tests += [
+            supplement_lib,
+        ]
+    endif
+
+    supplement_sve_lib = static_library(
+        'tests_supplement_sve',
+        supplement_sve_sources,
+        build_by_default: false,
+        include_directories: [
+            framework_incdir,
+        ],
+        dependencies: [
+            boost_dep,
+        ],
+        cpp_args: [
+            debug_c_flags,
+            default_cpp_warn,
+            default_cpp_flags,
+            march_generic_flags,
+            '-march=armv8.2-a+sve',
+        ],
+    )
+
+    sandstone_tests += [
+        supplement_sve_lib,
+    ]
+endif

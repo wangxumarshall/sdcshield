@@ -33,6 +33,13 @@ if host_machine.cpu_family() == 'aarch64'
         'numa_affinity_diff.cpp',
         # 批次 10：L2 受控驻留（原 L2_cache 85 件 tier 语义假件真覆盖版）
         'l2_residency_controlled.cpp',
+        # supplement_real 工程（2026-12-05 起，158 件逐件真覆盖——
+        # 同负载 + 覆盖修正，计划 docs/superpowers/plans/
+        # 2026-12-05-supplement-158-real.md；<旧件 id>_real 命名）：
+        # U1：同簇单锁（spinlock_same_core 同负载真绑定版）
+        'spinlock_same_core_real.cpp',
+        # U2：跨域单锁（spinlock_cross_socket 同负载双域绑定版）
+        'spinlock_cross_socket_real.cpp',
     )
 
     # 批次 11：SVE FMA 尾数穷举——SVE intrinsic 需 +sve 目标，独立库

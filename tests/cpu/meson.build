@@ -1798,3 +1798,6 @@ subdir('sve')
 # fmov/: LDP/STP 拷贝探针族 + adaptive_ldp_stp 引擎（346 套件
 # SIMDFPLoadStoreMemLoopCpy 谱系）。同上自门控模式，x86-64 untouched。
 subdir('fmov')
+# supplement/: 假覆盖修复工程（11 批次真覆盖件，2026-12-04 起）。
+# 自门控同上：子目录 meson.build 包 aarch64 guard，x86-64 untouched。
+subdir('supplement')

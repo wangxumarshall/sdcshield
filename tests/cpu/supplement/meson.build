@@ -25,5 +25,7 @@ if host_machine.cpu_family() == 'aarch64'
         'atomic_simd_unaligned_v2.cpp',
         # 批次 6：真 NEON 128b 载荷原子（原 atomic_simd_128 GPR 对假件真覆盖版）
         'atomic_simd_128_neon.cpp',
+        # 批次 7：512b 共享通道撕裂（原 atomic_simd_512 独占通道假件真覆盖版）
+        'atomic_simd_512_shared.cpp',
     )
 

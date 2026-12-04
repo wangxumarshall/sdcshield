@@ -174,7 +174,7 @@ static int cc_run(struct test *test, int /*cpu*/)
             /* no arch-specific pause hint */
 #endif
         }
-        if ((local & 4095u) != 4095u) cell.counter += 1; /*INJECT*/
+        cell.counter += 1;
         cell.lock.store(0, std::memory_order_release);
         ++local;
     } while (test_time_condition(test));

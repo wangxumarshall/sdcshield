@@ -21,31 +21,7 @@ if host_machine.cpu_family() == 'aarch64'
         'mesh_directed_topology.cpp',
         # 批次 4：行边界原子（原 spinlock_crosses_cacheline 假件真覆盖版）
         'atomic_line_boundary_1b.cpp',
+        # 批次 5：真非对齐向量原子（原 atomic_simd_{128,256}_unaligned 假件真覆盖版）
+        'atomic_simd_unaligned_v2.cpp',
     )
 
-    # 空源骨架阶段不建库；每批追加文件到上面 files() 列表即自动生效。
-    if supplement_sources.length() > 0
-        supplement_lib = static_library(
-            'tests_supplement',
-            supplement_sources,
-            build_by_default: false,
-            include_directories: [
-                framework_incdir,
-            ],
-            dependencies: [
-                boost_dep,
-            ],
-            cpp_args: [
-                debug_c_flags,
-                default_cpp_warn,
-                default_cpp_flags,
-                march_generic_flags,
-                '-march=armv8.1-a',
-            ],
-        )
-
-        sandstone_tests += [
-            supplement_lib,
-        ]
-    endif
-endif

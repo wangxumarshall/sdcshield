@@ -14,6 +14,8 @@ if host_machine.cpu_family() == 'aarch64'
         'idiv_family.cpp',
         # 批 B：FP 除法/开方 3 件（sqrt/vdivps_avx512/math_avx512f）
         'fp_div_sqrt_family.cpp',
+        # 批 C：BPU 分支预测 11 件（bp_*/branch_tree*/branches_ooo_jit）
+        'branch_family.cpp',
     )
 
     instr_cover_lib = static_library(

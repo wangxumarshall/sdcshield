@@ -16,6 +16,8 @@ if host_machine.cpu_family() == 'aarch64'
         'fp_div_sqrt_family.cpp',
         # 批 C：BPU 分支预测 11 件（bp_*/branch_tree*/branches_ooo_jit）
         'branch_family.cpp',
+        # 批 D：I-cache 容量 4 件（text1-4）
+        'text_family.cpp',
     )
 
     instr_cover_lib = static_library(

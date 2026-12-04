@@ -23,5 +23,7 @@ if host_machine.cpu_family() == 'aarch64'
         'atomic_line_boundary_1b.cpp',
         # 批次 5：真非对齐向量原子（原 atomic_simd_{128,256}_unaligned 假件真覆盖版）
         'atomic_simd_unaligned_v2.cpp',
+        # 批次 6：真 NEON 128b 载荷原子（原 atomic_simd_128 GPR 对假件真覆盖版）
+        'atomic_simd_128_neon.cpp',
     )
 

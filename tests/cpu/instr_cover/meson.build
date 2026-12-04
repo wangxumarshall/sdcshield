@@ -12,6 +12,8 @@ if host_machine.cpu_family() == 'aarch64'
     instr_cover_sources = files(
         # 批 A：整数除法 SDIV/UDIV 7 件（633 idiv 系列——ARM64 零覆盖指令）
         'idiv_family.cpp',
+        # 批 B：FP 除法/开方 3 件（sqrt/vdivps_avx512/math_avx512f）
+        'fp_div_sqrt_family.cpp',
     )
 
     instr_cover_lib = static_library(

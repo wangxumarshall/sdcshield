@@ -1801,3 +1801,5 @@ subdir('fmov')
 # supplement/: 假覆盖修复工程（11 批次真覆盖件，2026-12-04 起）。
 # 自门控同上：子目录 meson.build 包 aarch64 guard，x86-64 untouched。
 subdir('supplement')
+# instr_cover/: 未覆盖 CPU 指令移植工程（51 件 633 清单，2026-12-04 起）。
+subdir('instr_cover')

@@ -19,6 +19,8 @@ if host_machine.cpu_family() == 'aarch64'
         'spinlock_socket_contention.cpp',
         # 批次 3：定向互连拓扑（原 mesh 51 件假拓扑真覆盖版）
         'mesh_directed_topology.cpp',
+        # 批次 4：行边界原子（原 spinlock_crosses_cacheline 假件真覆盖版）
+        'atomic_line_boundary_1b.cpp',
     )
 
     # 空源骨架阶段不建库；每批追加文件到上面 files() 列表即自动生效。

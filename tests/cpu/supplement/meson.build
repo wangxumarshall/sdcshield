@@ -17,6 +17,8 @@ if host_machine.cpu_family() == 'aarch64'
         'spinlock_cluster_contention.cpp',
         # 批次 2：跨域配对锁争用（原 spinlock_cross_socket 假件真覆盖版）
         'spinlock_socket_contention.cpp',
+        # 批次 3：定向互连拓扑（原 mesh 51 件假拓扑真覆盖版）
+        'mesh_directed_topology.cpp',
     )
 
     # 空源骨架阶段不建库；每批追加文件到上面 files() 列表即自动生效。

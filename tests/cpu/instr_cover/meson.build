@@ -20,6 +20,8 @@ if host_machine.cpu_family() == 'aarch64'
         'text_family.cpp',
         # 批 E：异常/中断/特权转换 6 件
         'excpt_family.cpp',
+        # 批 F：电源许可/C-state 7 件（sleep 族/uncore/flip x2）
+        'power_family.cpp',
     )
 
     instr_cover_lib = static_library(

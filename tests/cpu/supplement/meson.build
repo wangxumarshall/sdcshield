@@ -31,5 +31,7 @@ if host_machine.cpu_family() == 'aarch64'
         'mmu_domain_switch.cpp',
         # 批次 9：NUMA 亲和差分（原 probe_e 假 mbind 件真覆盖版）
         'numa_affinity_diff.cpp',
+        # 批次 10：L2 受控驻留（原 L2_cache 85 件 tier 语义假件真覆盖版）
+        'l2_residency_controlled.cpp',
     )
 

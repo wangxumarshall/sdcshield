@@ -101,7 +101,7 @@
 | V11 addr_shadow_chase | ✅ 2026-12-04(双臂,shadow 臂验证门全过;wild 臂 crash 型红因框架 post-mortem 钩子挂起无法自动验证,如实声明边界) | 见 git log | — |
 | V3 chase_neon_tlbwalk | ✅ 2026-12-04(单件,验证门全过,16MB NOHUGEPAGE 页域掩码自纠) | 见 git log | — |
 | V2 chase_neon_numa | ✅ 2026-12-04(单件,验证门全过,mbind 四表 cpu/32 映射) | 见 git log | — |
-| V7 cascade_text_chase | 待实现 | — | — |
+| V7 cascade_text_chase | ✅ 2026-12-04(单件,验证门全过,五注入臂含分层归因双向闭环) | 见 git log | — |
 | V12 trampoline_flood | 待实现(最后,风险序) | — | — |
 
 实现优先级:V1→V4→V9→V6→V8→V5a/V5b→V10/V11→V3→V2→V7→V12。

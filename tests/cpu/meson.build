@@ -511,6 +511,7 @@ if host_machine.cpu_family() == 'aarch64'
             '0203_test/addr_shadow_chase.cpp',
             '0203_test/chase_neon_tlbwalk.cpp',
             '0203_test/chase_neon_numa.cpp',
+            '0203_test/cascade_text_chase.cpp',
             'misc/db_load_addr_gap_sweep.cpp',
             'misc/db_load_addr_zero_probe.cpp',
             'misc/db_load_agu_pointer_chase.cpp',

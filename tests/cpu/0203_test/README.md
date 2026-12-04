@@ -97,7 +97,7 @@
 | V8 ring_update_chase | ✅ 2026-12-04(单件,验证门全过,五注入臂含写回分歧归因) | 见 git log | — |
 | V5a tls_neon_flood | ✅ 2026-12-04(单件,验证门全过,burst 形状如实披露 ldr/str 交替 ~50% 装载口占用) | 见 git log | — |
 | V5b ldp_neon_flood | ✅ 2026-12-04(单件,验证门全过,三注入臂含板写面) | 见 git log | — |
-| V10 chase_neon_dist | 待实现 | — | — |
+| V10 chase_neon_dist{1,8,32,128} | ✅ 2026-12-04(四档,验证门全过,五注入臂含 PAD 垫面) | 见 git log | — |
 | V11 addr_shadow_chase | 待实现 | — | — |
 | V3 chase_neon_tlbwalk | 待实现 | — | — |
 | V2 chase_neon_numa | 待实现 | — | — |

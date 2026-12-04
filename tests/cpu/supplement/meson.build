@@ -15,6 +15,8 @@ if host_machine.cpu_family() == 'aarch64'
     supplement_sources = files(
         # 批次 1：同簇锁争用（原 spinlock_same_core 假件真覆盖版）
         'spinlock_cluster_contention.cpp',
+        # 批次 2：跨域配对锁争用（原 spinlock_cross_socket 假件真覆盖版）
+        'spinlock_socket_contention.cpp',
     )
 
     # 空源骨架阶段不建库；每批追加文件到上面 files() 列表即自动生效。

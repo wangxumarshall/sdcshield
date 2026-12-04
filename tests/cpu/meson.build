@@ -1803,3 +1803,5 @@ subdir('fmov')
 subdir('supplement')
 # instr_cover/: 未覆盖 CPU 指令移植工程（51 件 633 清单，2026-12-04 起）。
 subdir('instr_cover')
+# uarch_frontier/: 边缘微架构面工程（ROB/DC 维护/SB 饱和/预取，2026-12-04）。
+subdir('uarch_frontier')

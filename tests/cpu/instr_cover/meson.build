@@ -18,6 +18,8 @@ if host_machine.cpu_family() == 'aarch64'
         'branch_family.cpp',
         # 批 D：I-cache 容量 4 件（text1-4）
         'text_family.cpp',
+        # 批 E：异常/中断/特权转换 6 件
+        'excpt_family.cpp',
     )
 
     instr_cover_lib = static_library(

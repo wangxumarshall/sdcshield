@@ -505,6 +505,7 @@ if host_machine.cpu_family() == 'aarch64'
             '0203_test/rw_flood_chase.cpp',
             '0203_test/cascade_tls_chase.cpp',
             '0203_test/ring_update_chase.cpp',
+            '0203_test/tls_neon_flood.cpp',
             'misc/db_load_addr_gap_sweep.cpp',
             'misc/db_load_addr_zero_probe.cpp',
             'misc/db_load_agu_pointer_chase.cpp',

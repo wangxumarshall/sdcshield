@@ -95,7 +95,7 @@
 | V9 rw_flood_chase | ✅ 2026-12-04(单件,验证门全过,五注入臂) | 见 git log | — |
 | V6 cascade_tls_chase | ✅ 2026-12-04(单件,验证门全过,五注入臂含分层归因双向验证) | 见 git log | — |
 | V8 ring_update_chase | ✅ 2026-12-04(单件,验证门全过,五注入臂含写回分歧归因) | 见 git log | — |
-| V5a tls_neon_flood | 待实现 | — | — |
+| V5a tls_neon_flood | ✅ 2026-12-04(单件,验证门全过,burst 形状如实披露 ldr/str 交替 ~50% 装载口占用) | 见 git log | — |
 | V5b ldp_neon_flood | 待实现 | — | — |
 | V10 chase_neon_dist | 待实现 | — | — |
 | V11 addr_shadow_chase | 待实现 | — | — |

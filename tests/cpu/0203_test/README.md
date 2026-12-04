@@ -93,7 +93,7 @@
 | V1 chase_neon_far | ✅ 2026-12-04(llc+dram 两档,验证门全过) | 见 git log | — |
 | V4 chase_neon_mlp_deep | ✅ 2026-12-04(k16+k24 两档,验证门全过) | 见 git log | — |
 | V9 rw_flood_chase | ✅ 2026-12-04(单件,验证门全过,五注入臂) | 见 git log | — |
-| V6 cascade_tls_chase | 待实现 | — | — |
+| V6 cascade_tls_chase | ✅ 2026-12-04(单件,验证门全过,五注入臂含分层归因双向验证) | 见 git log | — |
 | V8 ring_update_chase | 待实现 | — | — |
 | V5a tls_neon_flood | 待实现 | — | — |
 | V5b ldp_neon_flood | 待实现 | — | — |

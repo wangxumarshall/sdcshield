@@ -27,5 +27,7 @@ if host_machine.cpu_family() == 'aarch64'
         'atomic_simd_128_neon.cpp',
         # 批次 7：512b 共享通道撕裂（原 atomic_simd_512 独占通道假件真覆盖版）
         'atomic_simd_512_shared.cpp',
+        # 批次 8：翻译域切换（原 mmu_split_tlb 名义 ASID 假件真覆盖版）
+        'mmu_domain_switch.cpp',
     )
 

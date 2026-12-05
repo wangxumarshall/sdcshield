@@ -48,6 +48,8 @@ if host_machine.cpu_family() == 'aarch64'
         'atomic_simd_128_real.cpp',
         # U9：共享通道 512b 载荷（atomic_simd_512 同负载版）
         'atomic_simd_512_real.cpp',
+        # U10-1：翻译域翻转+页别名（mmu_split_tlb_arm 同负载+域切换轴版）
+        'mmu_split_tlb_arm_real.cpp',
     )
 
     # 批次 11：SVE FMA 尾数穷举——SVE intrinsic 需 +sve 目标，独立库

@@ -181,7 +181,27 @@ PKG_CONFIG_PATH=./third-party/eigen5 meson setup --reconfigure builddir --buildt
 # 全核门前：cat /sys/devices/system/cpu/cpu179/online（非 0 则 offline 它）
 ```
 
-## 8. 前任的话
+## 8. 前任的话（含 2026-12-05 挖雷战后补记）
+
+**客户挖雷战（60s 紧 timeout × 31 轮）实锤了屏障竞态死锁**——我在
+mesh_real/sve_mesh_real 写的全员屏障 + test_time_condition 分流 =
+竞态性卡死（51 件全族带病；当时"复跑 pass"是碰巧未分流，被我误判
+为 timeout 假象——**紧 timeout 短窗是竞态类缺陷的放大器，正常窗验证
+不能替代**）。修复 = 可弃权屏障（等待者查时间条件 + aborted 广播）。
+另两连带修复：pagefault per-worker 页、bonding per-cpu 计数 + 补漏
+分配（patch 锚文本静默失败 → nullptr SIGSEGV）+ sigsetjmp 合规用法。
+战后全量复检：182 件紧窗 3 轮 0 卡死 0 fail；mesh 33 修复版 ×3 轮
++ 客户原始模式（-t 5000）复刻全过。
+
+**客户在 SVE1 真机上的第三方验证**：21 件 SVE 件零 SKIP 零 fail
+真跑通过——这补上了 0102 无法验的 SVE 计算路径（比 gem5 更强的一手
+证据）。注意他们跑的是修复前的版本、SVE 件没触发死锁是运气——修复版
+需重新分发。
+
+**Python str.replace 静默失败教训**：patch 锚文本不匹配时不报错——
+所有 patch 必须带 assert（本工程两次翻车：bonding 分配漏 + sb 早期）。
+
+
 
 用户 wangxu 极重视诚实与实证——任何"应该能跑"的推断都不许出现在
 提交里；验证不了就直说验证边界。RED 注入不触发不是坏消息，是检测器

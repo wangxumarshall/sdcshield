@@ -1,5 +1,13 @@
 # CLAUDE.md
 
+> **⚠️ 本仓库是 xupeng 工作副本（/home/sdc/xupeng/sdcshield，原仓库
+> /home/sdc/wangxu/sdcshield 已冻结勿动）——先读根目录的
+> `CLAUDE_XUPENG.md`（前任会话的完整交接：本机硬件真相、四工程
+> 212 件测试总账、23 条工程铁律踩坑实录、gem5 路径、遗留事项），
+> 再读本文件。两文件冲突时以 CLAUDE_XUPENG.md 为准（尤其硬件口径：
+> 本机 = 0102 = 鲲鹏 920，无 SVE——本文件下方 "SVE1 host" 字样属于
+> 别的机器）。**
+
 Guidance for Claude Code in this repository. SDCShield detects **silent data
 corruption (SDC)** — computations that don't crash but produce wrong bits — by
 stressing compute units (FMA, SIMD, compression, SVD, crypto) and

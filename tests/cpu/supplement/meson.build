@@ -50,6 +50,14 @@ if host_machine.cpu_family() == 'aarch64'
         'atomic_simd_512_real.cpp',
         # U10-1：翻译域翻转+页别名（mmu_split_tlb_arm 同负载+域切换轴版）
         'mmu_split_tlb_arm_real.cpp',
+        # U3：mesh 协作负载 19 件同负载版（一文件多测试，宽度轴
+        # sse/avx2/avx512→NEON 1/2/4 向量组 + NUMA 定向分账修正）
+        'mesh_real.cpp',
+        # U13：L2_cache 全族 85 件 A 口径同负载版（tier 块负载 +
+        # CAS 单 worker 精确 touch 真驻留修正）
+        'l2_real.cpp',
+        # U11：probe_e 双件（movbe 基线负载 + mbind 返回值核验修正）
+        'probe_e_real.cpp',
     )
 
     # 批次 11：SVE FMA 尾数穷举——SVE intrinsic 需 +sve 目标，独立库
@@ -57,6 +65,12 @@ if host_machine.cpu_family() == 'aarch64'
     # 自动向量化成 SVE 指令、在无 SVE 机器上 SIGILL）。
     supplement_sve_sources = files(
         'sve_fma_tail_exhaustive.cpp',
+        # supplement_real U4：sve/mesh 18 件同负载版（SVE 载荷 + NUMA
+        # 定向分账修正；本机验 SKIP 路径，SVE 面 gem5 引擎代表续验）
+        'sve_mesh_real.cpp',
+        # supplement_real U12：sve/fma 11 件零 IO 版（去 IO 主导修正；
+        # 同上 SKIP 验证 + gem5 续验边界）
+        'sve_fma_real.cpp',
     )
 
     # 空源骨架阶段不建库；每批追加文件到上面 files() 列表即自动生效。

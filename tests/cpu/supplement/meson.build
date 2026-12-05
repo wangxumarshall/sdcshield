@@ -40,6 +40,14 @@ if host_machine.cpu_family() == 'aarch64'
         'spinlock_same_core_real.cpp',
         # U2：跨域单锁（spinlock_cross_socket 同负载双域绑定版）
         'spinlock_cross_socket_real.cpp',
+        # U6：跨行锁/数据对（crosses_cacheline 同负载 1B 行界梯度版）
+        'spinlock_crosses_cacheline_real.cpp',
+        # U7：真非对齐 seqlock 载荷（{128,256}_unaligned 同负载版，一文件双测试）
+        'atomic_simd_unaligned_real.cpp',
+        # U8：NEON 通路 128b 载荷（atomic_simd_128 同负载版）
+        'atomic_simd_128_real.cpp',
+        # U9：共享通道 512b 载荷（atomic_simd_512 同负载版）
+        'atomic_simd_512_real.cpp',
     )
 
     # 批次 11：SVE FMA 尾数穷举——SVE intrinsic 需 +sve 目标，独立库

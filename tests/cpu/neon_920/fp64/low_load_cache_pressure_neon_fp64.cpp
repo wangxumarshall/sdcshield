@@ -30,6 +30,7 @@
 
 namespace { /* ODR: per-TU LLPNData */
 struct LLPNData {
+    uint64_t duty_us = 1000;   /* knob init 期缓存（run 线程禁调） */
     alignas(64) double slot[LLPN_MAX_THREADS][2];   /* FP64 epoch vectors */
     alignas(64) std::atomic<uint64_t> started[LLPN_MAX_THREADS];
 };
@@ -66,6 +67,12 @@ static int low_load_cache_pressure_neon_fp64_init(struct test *test) {
         for (int l = 0; l < 2; ++l) d->slot[i][l] = 0.0;
         d->started[i].store(0, std::memory_order_relaxed);
     }
+    {
+        uint64_t k = get_testspecific_knob_value_uint(test, "duty_us", 1000);
+        if (k < 500)  k = 500;
+        if (k > 3000) k = 3000;
+        d->duty_us = k;   /* run 线程禁调 knob（logging.cpp abort 实录） */
+    }
     test->data = d;
     return EXIT_SUCCESS;
 }
@@ -79,9 +86,7 @@ static int low_load_cache_pressure_neon_fp64_cleanup(struct test *test) {
 static int low_load_cache_pressure_neon_fp64_run(struct test *test, int cpu) {
     auto *d = static_cast<LLPNData *>(test->data);
 
-    uint64_t duty_us = get_testspecific_knob_value_uint(test, "duty_us", 1000);
-    if (duty_us < 500)  duty_us = 500;
-    if (duty_us > 3000) duty_us = 3000;
+    uint64_t duty_us = d->duty_us;   /* init 缓存（run 线程禁调 knob） */
 
     const uint64_t freq = llpn_timer_freq();
     const uint64_t active_ticks = duty_us * freq / 1000000ULL;

@@ -44,6 +44,7 @@
 
 namespace { /* ODR: per-TU LLPData */
 struct LLPData {
+    uint64_t duty_us = 1000;   /* knob init 期缓存（run 线程禁调） */
     alignas(64) double slot[LLP_MAX_THREADS];   /* FP-reg str/ldr via asm */
     alignas(64) std::atomic<uint64_t> started[LLP_MAX_THREADS];
 };
@@ -78,6 +79,12 @@ static int low_load_cache_pressure_fp64_init(struct test *test) {
         d->slot[i] = 0;
         d->started[i].store(0, std::memory_order_relaxed);
     }
+    {
+        uint64_t k = get_testspecific_knob_value_uint(test, "duty_us", 1000);
+        if (k < 500)  k = 500;
+        if (k > 3000) k = 3000;
+        d->duty_us = k;   /* run 线程禁调 knob（logging.cpp abort 实录） */
+    }
     test->data = d;
     return EXIT_SUCCESS;
 }
@@ -92,9 +99,7 @@ static int low_load_cache_pressure_fp64_run(struct test *test, int cpu) {
     auto *d = static_cast<LLPData *>(test->data);
 
     /* duty knob: active-window length in us (5%..30% of the 10 ms period) */
-    uint64_t duty_us = get_testspecific_knob_value_uint(test, "duty_us", 1000);
-    if (duty_us < 500)  duty_us = 500;
-    if (duty_us > 3000) duty_us = 3000;
+    uint64_t duty_us = d->duty_us;   /* init 缓存（run 线程禁调 knob） */
 
     const uint64_t freq = llp_timer_freq();          /* ticks per second */
     const uint64_t active_ticks = duty_us * freq / 1000000ULL;

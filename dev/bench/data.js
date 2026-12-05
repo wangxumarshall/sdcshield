@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796274040905,
+  "lastUpdate": 1796478745506,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -5979,6 +5979,83 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 10.848,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "wangxumarshall",
+            "username": "wangxumarshall",
+            "email": "37137833+wangxumarshall@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "c8051db49b507d5006a95d60be2461bea4610dee",
+          "message": "Merge pull request #886 from wangxumarshall/fix/vmcore-repro-detection\n\nWIP: fix/vmcore-repro-detection",
+          "timestamp": "2026-12-04T09:41:01Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/c8051db49b507d5006a95d60be2461bea4610dee"
+        },
+        "date": 1796478743663,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 83129.385,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 45168.565,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 29.002,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 50.661,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 2.028,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 2.093,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 3.148,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 4.192,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 21841.551,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 2.301,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 11.975,
             "unit": "s"
           }
         ]

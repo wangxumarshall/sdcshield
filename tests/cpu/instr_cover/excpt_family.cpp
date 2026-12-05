@@ -40,8 +40,9 @@ struct ExState {
     uint64_t seed = 0;
     uint64_t golden = 0;              // state 链终态 golden（解释器）
     std::atomic<uint64_t> sig_count;  // 信号处理计数（exceptions）
-    uint64_t jmp_count = 0;           // longjmp 计数（成员经内存，setjmp 语义安全）
-    int      jmp_iter = 0;           // 循环变量（同上）
+    uint64_t *jmp_count = nullptr;   // per-cpu 计数（成员经内存 setjmp 安全；
+                                     //  多 worker 并发自增互踩 132!=128 实录修复）
+    int      *jmp_iter = nullptr;    // per-cpu 循环变量（同上）
     pid_t    mypid, myuid;           // syscall 恒等 golden
     uint8_t *pf = nullptr;            // pagefault 页
     uint64_t pf_tag = 0;
@@ -103,7 +104,9 @@ static int ex_init_common(struct test *test, int mode)
         st->myuid = getuid();
     }
     if (mode == 4) {
-        st->pf = static_cast<uint8_t *>(mmap(nullptr, 4096,
+        // per-worker 页池（多 worker 并发 memset/madvise 同页互踩 →
+        // tag 读 0 假 BAD 实录修复——uarch_frontier dc_zva 同款教训）。
+        st->pf = static_cast<uint8_t *>(mmap(nullptr, (size_t)ncpu * 4096,
             PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
         if (st->pf == MAP_FAILED) {
             delete st;
@@ -125,6 +128,8 @@ static int ex_init_common(struct test *test, int mode)
 
     st->rounds = new uint64_t[ncpu]();
     st->bad_cnt = new uint64_t[ncpu]();
+    st->jmp_count = new uint64_t[ncpu]();
+    st->jmp_iter = new int[ncpu]();
     test->data = st;
     return EXIT_SUCCESS;
 }
@@ -167,25 +172,29 @@ static int ex_run(struct test *test, int /*cpu*/)
         }
         case 1: {   // bonding_exception：sigsetjmp/siglongjmp 往返。
             // 计数走成员（setjmp 后局部变量值不定——成员经内存不缓存）。
+            // sigsetjmp 合规用法（POSIX：setjmp 只能作 if/while 控制
+            // 表达式——`int rc = sigsetjmp(...)` 是 UB，-O3 下 rc 缓存
+            // 寄存器 longjmp 回读垃圾 → 无限循环，2026-12-05 全核 124
+            // timeout 实录）。
             sigjmp_buf jb;
-            st->jmp_count = 0;
-            st->jmp_iter = 0;
-            while (st->jmp_iter < 64) {
-                int rc = sigsetjmp(jb, 0);
-                if (rc == 0) {
-                    ++st->jmp_count;
-                    if (st->jmp_count < 128)
+            st->jmp_count[self_cpu] = 0;
+            st->jmp_iter[self_cpu] = 0;
+            while (st->jmp_iter[self_cpu] < 64) {
+                if (sigsetjmp(jb, 0) == 0) {
+                    ++st->jmp_count[self_cpu];
+                    if (st->jmp_count[self_cpu] < 128)
                         siglongjmp(jb, 1);   // 跳回 sigsetjmp 点
                 } else {
-                    ++st->jmp_count;         // 跳回后继续
+                    ++st->jmp_count[self_cpu]; // 跳回后继续
                 }
-                ++st->jmp_iter;
+                ++st->jmp_iter[self_cpu];
             }
-            if (st->jmp_count != 64 + 64) {  // 每轮双计（跳前+跳回）
+            if (st->jmp_count[self_cpu] != 64 + 64) {  // 每轮双计
                 ++bad;
                 report_fail_msg("excpt_family: setjmp/longjmp roundtrip "
                                 "count wrong: %llu vs 128 (cpu %d)",
-                                (unsigned long long)st->jmp_count, self_cpu);
+                                (unsigned long long)st->jmp_count[self_cpu],
+                                self_cpu);
             }
             break;
         }
@@ -222,15 +231,16 @@ static int ex_run(struct test *test, int /*cpu*/)
             break;
         }
         case 4: {   // pagefault：madvise 缺页 + 页随机标签写读。
+            uint8_t *pf = st->pf + (size_t)self_cpu * 4096;
             for (int i = 0; i < 16; ++i) {
                 uint64_t tag = st->seed ^ (uint64_t)i
                                * 0x9E3779B97F4A7C15ULL;
-                memset(st->pf, 0, 4096);
-                if (madvise(st->pf, 4096, MADV_DONTNEED) != 0)
+                memset(pf, 0, 4096);
+                if (madvise(pf, 4096, MADV_DONTNEED) != 0)
                     break;
-                memcpy(st->pf, &tag, 8);      // 缺页重填 + 写
+                memcpy(pf, &tag, 8);           // 缺页重填 + 写
                 uint64_t back;
-                memcpy(&back, st->pf, 8);      // 读回
+                memcpy(&back, pf, 8);           // 读回
                 if (back != tag) {
                     ++bad;
                     report_fail_msg("excpt_family: pagefault page tag "
@@ -284,7 +294,7 @@ static int ex_finish(struct test *test)
         pthread_join(st->peer, nullptr);
     }
     if (st->mode == 4 && st->pf)
-        munmap(st->pf, 4096);
+        munmap(st->pf, (size_t)st->ncpu * 4096);
 
     uint64_t tr = 0, tb = 0;
     for (int c = 0; c < st->ncpu; ++c) {

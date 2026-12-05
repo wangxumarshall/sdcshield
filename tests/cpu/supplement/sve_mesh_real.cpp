@@ -55,19 +55,30 @@ struct SmState {
     std::atomic<uint32_t> barrier_sense;
     std::atomic<uint32_t> barrier_count;
     std::atomic<uint32_t> arrived;
+    std::atomic<uint32_t> aborted;        // 屏障可中断（同 NEON 版死锁修复）
 };
 
-static void sm_barrier(std::atomic<uint32_t> &sense,
-                        std::atomic<uint32_t> &count, int n)
+// 可弃权屏障（同 NEON 版死锁修复——全员等待 + 时间边界分流 = 竞态
+// 死锁；等待者检查时间条件，超时广播 aborted 释放全员）。
+static bool sm_barrier(SmState *st, uint32_t n, struct test *test)
 {
-    uint32_t s = sense.load(std::memory_order_acquire);
-    if (count.fetch_add(1, std::memory_order_acq_rel) == (uint32_t)n - 1) {
-        count.store(0, std::memory_order_relaxed);
-        sense.store(s ^ 1, std::memory_order_release);
-    } else {
-        while (sense.load(std::memory_order_acquire) == s)
-            __asm__ volatile("yield");
+    uint32_t s = st->barrier_sense.load(std::memory_order_acquire);
+    if (st->barrier_count.fetch_add(1, std::memory_order_acq_rel)
+            == n - 1) {
+        st->barrier_count.store(0, std::memory_order_relaxed);
+        st->barrier_sense.store(s ^ 1, std::memory_order_release);
+        return true;
     }
+    while (st->barrier_sense.load(std::memory_order_acquire) == s) {
+        if (st->aborted.load(std::memory_order_acquire))
+            return false;
+        if (!test_time_condition(test)) {
+            st->aborted.store(1, std::memory_order_release);
+            return false;
+        }
+        __asm__ volatile("yield");
+    }
+    return true;
 }
 
 } // namespace
@@ -141,6 +152,7 @@ static int sm_init_common(struct test *test, int width, int mode)
     st->barrier_sense.store(0, std::memory_order_relaxed);
     st->barrier_count.store(0, std::memory_order_relaxed);
     st->arrived.store(0, std::memory_order_relaxed);
+    st->aborted.store(0, std::memory_order_relaxed);
     test->data = st;
     return EXIT_SUCCESS;
 }
@@ -191,7 +203,8 @@ static int sm_run(struct test *test, int /*cpu*/)
             }
         }
 
-        sm_barrier(st->barrier_sense, st->barrier_count, (int)nthreads);
+        if (!sm_barrier(st, nthreads, test))
+            break;
 
         // 阶段 2：读取校验（NUMA 分组分账 + NaN 域校验——NEON 版同）。
         {
@@ -219,7 +232,8 @@ static int sm_run(struct test *test, int /*cpu*/)
             n_read += (uint64_t)(end - begin);
         }
 
-        sm_barrier(st->barrier_sense, st->barrier_count, (int)nthreads);
+        if (!sm_barrier(st, nthreads, test))
+            break;
         if ((uint32_t)(st->arrived.load(std::memory_order_relaxed)
                        % nthreads) == 0)
             st->next_block.store(0, std::memory_order_relaxed);
@@ -228,8 +242,11 @@ static int sm_run(struct test *test, int /*cpu*/)
     if (n_bad)
         return EXIT_FAILURE;
     if (n_read == 0) {
-        report_fail_msg("sve_mesh_real: no read rounds at all");
-        return EXIT_FAILURE;
+        // 零校验轮（超短窗）：诚实 SKIP（issue #331 先例，同 NEON 版）。
+        log_skip(TestResourceIssueSkipCategory,
+                 "sve_mesh_real: no complete validation epoch within "
+                 "the window (duration too short; skipping honestly)");
+        return EXIT_SKIP;
     }
     return EXIT_SUCCESS;
 }

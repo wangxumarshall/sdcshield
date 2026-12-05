@@ -60,20 +60,34 @@ struct MrState {
     std::atomic<uint32_t> barrier_sense;
     std::atomic<uint32_t> barrier_count;
     std::atomic<uint32_t> arrived;        // epoch 校验轮参与计数
+    std::atomic<uint32_t> aborted;        // 弃权标志（屏障可中断——死锁修复）
 };
 
-// sense-reversal 屏障（旧件协作负载结构保留——简版实现）。
-static void mr_barrier(std::atomic<uint32_t> &sense,
-                        std::atomic<uint32_t> &count, int n)
+// sense-reversal 屏障（旧件协作负载结构保留）——**可弃权版**（死锁
+// 修复，2026-12-05 用户挖雷实锤 25+ 件竞态性卡死）：原版等待全员到齐，
+// 但 do-while 轮末 test_time_condition 在时间边界分流线程（部分退出、
+// 部分进下一轮屏障）→ 屏障永远凑不齐 → 竞态性死锁（当时误判为快扫
+// timeout 假象——复跑碰巧没分流）。修复：等待者检查时间条件，超时者
+// 置 aborted 广播释放全部等待者；屏障返回 false = 本轮作废、全部退出。
+static bool mr_barrier(MrState *st, uint32_t n, struct test *test)
 {
-    uint32_t s = sense.load(std::memory_order_acquire);
-    if (count.fetch_add(1, std::memory_order_acq_rel) == (uint32_t)n - 1) {
-        count.store(0, std::memory_order_relaxed);
-        sense.store(s ^ 1, std::memory_order_release);
-    } else {
-        while (sense.load(std::memory_order_acquire) == s)
-            __asm__ volatile("yield");
+    uint32_t s = st->barrier_sense.load(std::memory_order_acquire);
+    if (st->barrier_count.fetch_add(1, std::memory_order_acq_rel)
+            == n - 1) {
+        st->barrier_count.store(0, std::memory_order_relaxed);
+        st->barrier_sense.store(s ^ 1, std::memory_order_release);
+        return true;
     }
+    while (st->barrier_sense.load(std::memory_order_acquire) == s) {
+        if (st->aborted.load(std::memory_order_acquire))
+            return false;
+        if (!test_time_condition(test)) {
+            st->aborted.store(1, std::memory_order_release);
+            return false;
+        }
+        __asm__ volatile("yield");
+    }
+    return true;
 }
 
 } // namespace
@@ -145,6 +159,7 @@ static int mr_init_common(struct test *test, int width, int mode)
     st->barrier_sense.store(0, std::memory_order_relaxed);
     st->barrier_count.store(0, std::memory_order_relaxed);
     st->arrived.store(0, std::memory_order_relaxed);
+    st->aborted.store(0, std::memory_order_relaxed);
     test->data = st;
     return EXIT_SUCCESS;
 }
@@ -192,8 +207,9 @@ static int mr_run(struct test *test, int /*cpu*/)
             }
         }
 
-        // —— 屏障（旧件 sense-reversal 结构保留）。
-        mr_barrier(st->barrier_sense, st->barrier_count, (int)nthreads);
+        // —— 屏障（可弃权版：时间到 → aborted 广播 → 全员干净退出）。
+        if (!mr_barrier(st, nthreads, test))
+            break;
 
         // —— 阶段 2：读取校验（修正轴：按自身 node 分组分账——
         //    sum 由全量对账代替旧件的 per-thread 相位对账：每线程
@@ -234,7 +250,8 @@ static int mr_run(struct test *test, int /*cpu*/)
             }
         }
 
-        mr_barrier(st->barrier_sense, st->barrier_count, (int)nthreads);
+        if (!mr_barrier(st, nthreads, test))
+            break;
         // epoch 重置（下一轮填充重新认领）。
         if ((uint32_t)(st->arrived.load(std::memory_order_relaxed)
                        % nthreads) == 0)
@@ -244,9 +261,13 @@ static int mr_run(struct test *test, int /*cpu*/)
     if (n_bad)
         return EXIT_FAILURE;
     if (n_read == 0) {
-        report_fail_msg("mesh_real: no read rounds at all (width=%d "
-                        "mode=%d)", st->width, st->mode);
-        return EXIT_FAILURE;
+        // 零校验轮（超短窗首 epoch 未完成）：诚实 SKIP——issue #331 先例
+        // （零校验 PASS 是空过）。-t 2000 正常窗多轮完成，见验证实录。
+        log_skip(TestResourceIssueSkipCategory,
+                 "mesh_real: no complete validation epoch within the "
+                 "window (duration too short; zero-validation pass is a "
+                 "bug per issue #331 — skipping honestly)");
+        return EXIT_SKIP;
     }
     return EXIT_SUCCESS;
 }

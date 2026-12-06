@@ -32,6 +32,7 @@ struct ScsState {
     int        npkg = 0;
     int        ncpu = 0;
     uint64_t  *local_sums = nullptr;
+    uint64_t  *participated = nullptr;     // 零参与保护（2026-12-06）
 };
 
 } // namespace
@@ -134,6 +135,7 @@ static int scs_init(struct test *test)
     st->counter = 0;
     st->ncpu = ncpu;
     st->local_sums = new uint64_t[ncpu]();
+    st->participated = new uint64_t[ncpu]();
     test->data = st;
     return EXIT_SUCCESS;
 }
@@ -164,6 +166,7 @@ static int scs_run(struct test *test, int /*cpu*/)
     } while (test_time_condition(test));
 
     st->local_sums[self_cpu] += local;
+    st->participated[self_cpu] = 1;
     return EXIT_SUCCESS;
 }
 
@@ -174,8 +177,16 @@ static int scs_finish(struct test *test)
     uint64_t sum_local = 0;
     for (int c = 0; c < st->ncpu; ++c)
         sum_local += st->local_sums[c];
+    uint64_t n_part = 0;
+    for (int c = 0; c < st->ncpu; ++c)
+        n_part += st->participated[c];
     int ret = EXIT_SUCCESS;
-    if (st->counter != sum_local) {
+    if (n_part == 0) {
+        report_fail_msg("spinlock_cross_socket_real: ZERO workers "
+                        "participated — affinity binding excluded every "
+                        "core (silent no-op pass is a bug)");
+        ret = EXIT_FAILURE;
+    } else if (st->counter != sum_local) {
         report_fail_msg("cross-domain single-lock ledger broken: "
                         "counter=%llu local sum=%llu — lost update in the "
                         "cross-package lock line",
@@ -188,6 +199,7 @@ static int scs_finish(struct test *test)
     }
 
     delete[] st->local_sums;
+    delete[] st->participated;
     delete st;
     test->data = nullptr;
     return ret;

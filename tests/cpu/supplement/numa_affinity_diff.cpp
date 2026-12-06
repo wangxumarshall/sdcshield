@@ -54,6 +54,7 @@ struct NdState {
     uint64_t *reads_local = nullptr;          // per-cpu 本地臂读页数
     uint64_t *reads_remote = nullptr;          // per-cpu 远端臂读页数
     uint64_t *bad_cnt = nullptr;              // per-cpu BAD 计数
+    uint64_t *participated = nullptr;        // 零参与保护（2026-12-06）
 };
 
 // 解析 "0-3,8-11" cpulist（批次 3 同款）。
@@ -197,6 +198,7 @@ static int nd_init(struct test *test)
     st->reads_local = new uint64_t[ncpu]();
     st->reads_remote = new uint64_t[ncpu]();
     st->bad_cnt = new uint64_t[ncpu]();
+    st->participated = new uint64_t[ncpu]();
     test->data = st;
     return EXIT_SUCCESS;
 }
@@ -257,6 +259,7 @@ static int nd_run(struct test *test, int /*cpu*/)
     st->reads_local[self_cpu] += rl;
     st->reads_remote[self_cpu] += rr;
     st->bad_cnt[self_cpu] += bad;
+    st->participated[self_cpu] = 1;
     return EXIT_SUCCESS;
 }
 
@@ -270,8 +273,16 @@ static int nd_finish(struct test *test)
         tr += st->reads_remote[c];
         tb += st->bad_cnt[c];
     }
+    uint64_t n_part = 0;
+    for (int c = 0; c < st->ncpu; ++c)
+        n_part += st->participated[c];
     int ret = EXIT_SUCCESS;
-    if (tb > 0) {
+    if (n_part == 0) {
+        report_fail_msg("numa_affinity_diff: ZERO workers participated — "
+                        "page slices excluded every core (silent no-op "
+                        "pass is a bug)");
+        ret = EXIT_FAILURE;
+    } else if (tb > 0) {
         report_fail_msg("numa_affinity_diff: %llu bad reads survived to "
                         "cleanup (differential ledger: local=%llu "
                         "remote=%llu)",
@@ -291,6 +302,7 @@ static int nd_finish(struct test *test)
     delete[] st->reads_local;
     delete[] st->reads_remote;
     delete[] st->bad_cnt;
+    delete[] st->participated;
     delete st;
     test->data = nullptr;
     return ret;

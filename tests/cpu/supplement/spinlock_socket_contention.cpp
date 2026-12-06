@@ -50,6 +50,7 @@ struct ScState {
     int        *cpu_lock = nullptr;          // cpu -> 锁号（-1=未配对）
     int         ncpu = 0;
     uint64_t   *local_sums = nullptr;        // 每 cpu 本地累计（cpu 索引空间）
+    uint64_t   *participated = nullptr;      // 零参与保护（2026-12-06）
     int        *cpu_peer = nullptr;          // cpu -> 伙伴 cpu（报文归因用）
 };
 
@@ -153,6 +154,7 @@ static int sc_init(struct test *test)
     memcpy(st->cpu_peer, cpu_peer.data(), sizeof(int) * ncpu);
     st->ncpu = ncpu;
     st->local_sums = new uint64_t[ncpu]();
+    st->participated = new uint64_t[ncpu]();
 
     test->data = st;
     return EXIT_SUCCESS;
@@ -187,6 +189,7 @@ static int sc_run(struct test *test, int /*cpu*/)
     } while (test_time_condition(test));
 
     st->local_sums[self_cpu] += local;
+    st->participated[self_cpu] = 1;
     return EXIT_SUCCESS;
 }
 
@@ -224,7 +227,16 @@ static int sc_finish(struct test *test)
         }
     }
 
+    uint64_t n_part = 0;
+    for (int c = 0; c < st->ncpu; ++c)
+        n_part += st->participated[c];
     int ret = EXIT_SUCCESS;
+    if (n_part == 0) {
+        report_fail_msg("spinlock_socket_contention: ZERO workers "
+                        "participated — topology mapping excluded every "
+                        "core (silent no-op pass is a bug)");
+        ret = EXIT_FAILURE;
+    } else
     if (bad || g_counter != g_local) {
         char msg[512];
         snprintf(msg, sizeof(msg),
@@ -243,6 +255,7 @@ static int sc_finish(struct test *test)
     delete[] st->cpu_lock;
     delete[] st->cpu_peer;
     delete[] st->local_sums;
+    delete[] st->participated;
     delete st;
     test->data = nullptr;
     return ret;

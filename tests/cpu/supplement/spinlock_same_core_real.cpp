@@ -35,6 +35,7 @@ struct SscState {
     cpu_set_t  bind;                          // 簇掩码（绑定目标）
     int         ncpu = 0;
     uint64_t   *local_sums = nullptr;         // per-cpu 本地账本
+    uint64_t   *participated = nullptr;      // 零参与保护（2026-12-06）
 };
 
 } // namespace
@@ -123,6 +124,7 @@ static int ssc_init(struct test *test)
     st->counter = 0;
     st->ncpu = ncpu;
     st->local_sums = new uint64_t[ncpu]();
+    st->participated = new uint64_t[ncpu]();
     st->bind = cluster_set;
     test->data = st;
     return EXIT_SUCCESS;
@@ -154,6 +156,7 @@ static int ssc_run(struct test *test, int /*cpu*/)
     } while (test_time_condition(test));
 
     st->local_sums[self_cpu] += local;
+    st->participated[self_cpu] = 1;
     return EXIT_SUCCESS;
 }
 
@@ -164,8 +167,16 @@ static int ssc_finish(struct test *test)
     uint64_t sum_local = 0;
     for (int c = 0; c < st->ncpu; ++c)
         sum_local += st->local_sums[c];
+    uint64_t n_part = 0;
+    for (int c = 0; c < st->ncpu; ++c)
+        n_part += st->participated[c];
     int ret = EXIT_SUCCESS;
-    if (st->counter != sum_local) {
+    if (n_part == 0) {
+        report_fail_msg("spinlock_same_core_real: ZERO workers participated "
+                        "— affinity binding excluded every core (silent "
+                        "no-op pass is a bug)");
+        ret = EXIT_FAILURE;
+    } else if (st->counter != sum_local) {
         char msg[256];
         snprintf(msg, sizeof(msg),
                  "same-cluster single-lock ledger broken: counter=%llu "
@@ -181,6 +192,7 @@ static int ssc_finish(struct test *test)
     }
 
     delete[] st->local_sums;
+    delete[] st->participated;
     delete st;
     test->data = nullptr;
     return ret;

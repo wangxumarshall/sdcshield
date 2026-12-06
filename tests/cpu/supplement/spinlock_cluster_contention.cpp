@@ -61,6 +61,9 @@ struct CcState {
     int          ncpu = 0;
     uint64_t    *local_sums = nullptr;       // 每 cpu 本地累计（索引空间=cpu 号，
                                              // worker 按 sched_getcpu 写自己格）
+    uint64_t    *participated = nullptr;    // 零参与保护（2026-12-06 战役
+                                             // 空跑质疑：全员未收录时静默
+                                             // pass = 假绿，点名 fail）
 };
 
 } // namespace
@@ -141,6 +144,7 @@ static int cc_init(struct test *test)
         st->keys[i] = keys[i];
     st->ncpu = ncpu;
     st->local_sums = new uint64_t[ncpu]();
+    st->participated = new uint64_t[ncpu]();
 
     test->data = st;
     return EXIT_SUCCESS;
@@ -180,6 +184,7 @@ static int cc_run(struct test *test, int /*cpu*/)
     } while (test_time_condition(test));
 
     st->local_sums[self_cpu] += local;
+    st->participated[self_cpu] = 1;
     return EXIT_SUCCESS;
 }
 
@@ -215,8 +220,18 @@ static int cc_finish(struct test *test)
         }
     }
 
+    // 零参与保护（2026-12-06 战役空跑质疑）：全员未收录 = 拓扑映射把
+    // 每个 core 都排除（环境异常）——静默 pass 即假绿（规则 6）。
+    uint64_t n_part = 0;
+    for (int c = 0; c < st->ncpu; ++c)
+        n_part += st->participated[c];
     int ret = EXIT_SUCCESS;
-    if (bad || g_counter != g_local) {
+    if (n_part == 0) {
+        report_fail_msg("spinlock_cluster_contention: ZERO workers "
+                        "participated — topology mapping excluded every "
+                        "core on this host (silent no-op pass is a bug)");
+        ret = EXIT_FAILURE;
+    } else if (bad || g_counter != g_local) {
         char msg[512];
         snprintf(msg, sizeof(msg),
                  "cluster lock ledger broken: %s counter=%llu vs per-worker local "
@@ -234,6 +249,7 @@ static int cc_finish(struct test *test)
     delete[] st->cpu_cell;
     delete[] st->keys;
     delete[] st->local_sums;
+    delete[] st->participated;
     delete st;
     test->data = nullptr;
     return ret;

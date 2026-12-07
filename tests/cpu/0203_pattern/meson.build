@@ -41,6 +41,8 @@ if host_machine.cpu_family() == 'aarch64'
         'rw_bidir_postpre.cpp',
         'rw_alu_interleave.cpp',
         'rw_trirotate.cpp',
+        # A2 族（mrs 基址形态——序列①六验尸全指入口）5 件
+        'agu_mrs_tls_base.cpp',
     )
 
     pattern_lib = static_library(

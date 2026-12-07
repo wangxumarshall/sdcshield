@@ -50,6 +50,7 @@ if host_machine.cpu_family() == 'aarch64'
         # B2 族（地址合成依赖链——序列②纠偏）5 件
         'dep_addr_synth.cpp',
         'dep_addr_synth_scaled.cpp',
+        'dep_addr_synth_carry.cpp',
         'dep_addr_synth_dual.cpp',
     )
 

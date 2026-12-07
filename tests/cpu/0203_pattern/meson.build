@@ -17,6 +17,12 @@ if host_machine.cpu_family() == 'aarch64'
         'agu_sxtw_index.cpp',
         'agu_quad_parallel.cpp',
         'agu_big_imm.cpp',
+        # B 族（深依赖链+ALU 消费）5 件
+        'dep_chain_linear8.cpp',
+        'dep_chain_deep64.cpp',
+        'dep_chain_fork.cpp',
+        'dep_chain_ring.cpp',
+        'dep_chain_mixed_alu.cpp',
     )
 
     pattern_lib = static_library(

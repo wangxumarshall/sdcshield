@@ -17,7 +17,12 @@ static int b5_run(struct test *test, int /*cpu*/)
 
     uint64_t rounds = 0, bad = 0;
     do {
-        for (int c = self_cpu; c < dep::NCHAINS; c += st->ncpu) {
+        // 链分布：self%NCHAINS 起 + min(ncpu,NCHAINS) 步进——防
+        // >NCHAINS 核主机高核号 worker 零迭代空转计轮（2026-12-07
+        // 空转实录；链只读，多 worker 共链无竞态）。
+        for (int c = self_cpu % dep::NCHAINS; c < dep::NCHAINS;
+             c += (st->ncpu < dep::NCHAINS ? st->ncpu
+                                           : dep::NCHAINS)) {
             uint64_t node = static_cast<uint64_t>(c) * dep::CHAIN_LEN;
             for (int j = 0; j < 16; ++j) {
                 // ALU 形态轮换：每 4 级换消费单元（仍要求 next==plain

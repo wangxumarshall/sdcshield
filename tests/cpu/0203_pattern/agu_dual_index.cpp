@@ -24,7 +24,7 @@ static int a2_run(struct test *test, int /*cpu*/)
             __asm__ volatile(
                 "add %w0, %w2, %w3\n\t"
                 "ldr %1, [%4, %0, lsl #3]"
-                : "=r" (sum), "=r" (got)
+                : "=&r" (sum), "=r" (got)
                 : "r" (ixa), "r" (ixb), "r" (st->elem)
                 : "memory");
             uint64_t want = agu::tag(st->idx[i], 0);

@@ -72,7 +72,7 @@ static int ds_run(struct test *test, int /*cpu*/)
                     "and %1, %0, %3\n\t"
                     "add %1, %4, %1, lsl #3\n\t"
                     "ldr %1, [%1]"
-                    : "=r" (tag), "=r" (next)
+                    : "=&r" (tag), "=&r" (next)
                     : "r" (st->tag + node), "r" (DS_OFFMASK),
                       "r" (reinterpret_cast<uint64_t>(st->plain) + (size_t)c * DS_CHAIN * 8)
                     : "memory");

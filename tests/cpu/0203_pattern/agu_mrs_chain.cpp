@@ -56,7 +56,7 @@ static int ch_run(struct test *test, int /*cpu*/)
                 "ldr %1, [%0, %4]\n\t"
                 "ldr %2, [%0, %5]\n\t"
                 "ldr %3, [%0, %6]"
-                : "=r" (base), "=r" (s1), "=r" (s2), "=r" (s3)
+                : "=&r" (base), "=&r" (s1), "=&r" (s2), "=r" (s3)
                 : "r" (o1), "r" (o2), "r" (o3)
                 : "memory");
             // 三种子各派生索引读 tag 表。

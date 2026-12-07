@@ -46,7 +46,7 @@ static int cv_run(struct test *test, int /*cpu*/)
                 "mrs %0, cntvct_el0\n\t"
                 "and %0, %0, %3\n\t"
                 "ldr %1, [%2, %0, lsl #3]"
-                : "+r" (cnt), "=r" (got)
+                : "+&r" (cnt), "=r" (got)
                 : "r" (st->table), "r" (mask)
                 : "memory");
             uint64_t idx = cnt & mask;

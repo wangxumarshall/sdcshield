@@ -31,7 +31,7 @@ static int a5_run(struct test *test, int /*cpu*/)
             __asm__ volatile(
                 "ldr %0, [%2, %3, lsl #3]\n\t"
                 "ldr %1, [%4, #0x120]"
-                : "=r" (got_c), "=r" (got_i)
+                : "=&r" (got_c), "=r" (got_i)
                 : "r" (st->elem), "r" (ix), "r" (imm_base + imm_slot)
                 : "memory");
             // 大立即数读的期望：imm_base+imm_slot+36 槽的 tag（无环回）。

@@ -57,7 +57,7 @@ static int fo_run(struct test *test, int /*cpu*/)
             __asm__ volatile(
                 "mrs %0, tpidr_el0\n\t"
                 "ldr %1, [%0, %2]"
-                : "=r" (base), "=r" (got)
+                : "=&r" (base), "=r" (got)
                 : "r" (off)
                 : "memory");
             // 读回与 TLS 区该偏移的实际值比对（两路独立）。

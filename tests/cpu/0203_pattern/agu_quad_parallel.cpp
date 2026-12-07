@@ -30,7 +30,7 @@ static int a4_run(struct test *test, int /*cpu*/)
                 "ldr %1, [%5, %7, lsl #3]\n\t"
                 "ldr %2, [%4, %8, lsl #3]\n\t"
                 "ldr %3, [%5, %9, lsl #3]"
-                : "=r" (g0), "=r" (g1), "=r" (g2), "=r" (g3)
+                : "=&r" (g0), "=&r" (g1), "=&r" (g2), "=r" (g3)
                 : "r" (base0), "r" (base1),
                   "r" (i0), "r" (i1), "r" (i2), "r" (i3)
                 : "memory");

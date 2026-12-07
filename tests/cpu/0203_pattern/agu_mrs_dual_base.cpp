@@ -55,7 +55,7 @@ static int db_run(struct test *test, int /*cpu*/)
                 __asm__ volatile(
                     "mrs %0, tpidr_el0\n\t"
                     "ldr %1, [%0, %2]"
-                    : "=r" (base), "=r" (seed)
+                    : "=&r" (base), "=r" (seed)
                     : "r" (tls_off)
                     : "memory");
                 idx = (seed ^ key) % DB_ELEMS;

@@ -84,7 +84,7 @@ static int da_run(struct test *test, int /*cpu*/)
                     "and %1, %0, %3\n\t"
                     "add %1, %4, %1, lsl #3\n\t"
                     "ldr %1, [%1]"
-                    : "=r" (tag), "=r" (next)
+                    : "=&r" (tag), "=&r" (next)
                     : "r" (st->off + node), "r" (0x0fffULL),
                       "r" (reinterpret_cast<uint64_t>(st->plain)
                             + (size_t)c * DA_CHAIN * 8)

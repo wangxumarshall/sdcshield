@@ -89,7 +89,7 @@ static int mtb_run(struct test *test, int /*cpu*/)
             __asm__ volatile(
                 "mrs %0, tpidr_el0\n\t"
                 "ldr %1, [%0, %2]"
-                : "=r" (mrs_base), "=r" (seed)
+                : "=&r" (mrs_base), "=r" (seed)
                 : "r" (tls_off)
                 : "memory");
             // 段 2：种子派生索引 → 复合寻址读 tag 表。

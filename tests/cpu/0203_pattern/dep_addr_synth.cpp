@@ -27,10 +27,7 @@ struct DaState {
     uint64_t *bad_cnt = nullptr;
 };
 
-static inline uint64_t da_tag(uint64_t next)
-{
-    return DA_MAGIC | next;   // 读值=magic|next（校验域）
-} }
+}   // namespace
 
 static int da_init(struct test *test)
 {

@@ -53,7 +53,10 @@ static int fo_run(struct test *test, int /*cpu*/)
         for (int rep = 0; rep < 64; ++rep) {
             // mrs 基址 + 大偏移合成 → 装载。
             uint64_t base, got;
-            size_t off = zone_off + (rep * 97) % (sizeof(tls_zone) - 8);
+            // 大偏移梯度轮转（设计矩阵 A2-3 原文 {512,1K,2K,4K} 四档
+            // 锚定）+ 档内 97 步长抖动——档位真切换，抖动保覆盖。
+            // 上界 4096+511+8=4615 ≤ zone 8192，越界安全。
+            size_t off = zone_off + FO_GRADS[rep & 3] + (rep * 97) % 512;
             __asm__ volatile(
                 "mrs %0, tpidr_el0\n\t"
                 "ldr %1, [%0, %2]"

@@ -29,6 +29,12 @@ if host_machine.cpu_family() == 'aarch64'
         'wr16_reload.cpp',
         'wr_cross_core.cpp',
         'wr_interleave_tight.cpp',
+        # D 族（读→ALU→写回）5 件
+        'rot_consume_wb1.cpp',
+        'rot_consume_wb3.cpp',
+        'rot_consume_wb_xaddr.cpp',
+        'rot_consume_wb_dual.cpp',
+        'rot_consume_wb_gpr.cpp',
     )
 
     pattern_lib = static_library(

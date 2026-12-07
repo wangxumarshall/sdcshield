@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 //
-// rw_ldp_stp_1to1 — E 族 1/5：1:1 读写交织流（memcpy 命中件原型保真）。
-// ldp q0,q1 读 A → stp q0,q1 写 B 交替——连续地址流（带宽型）。
-// 0203_pattern E1。
+// rw_ldp_stp_1to1 — E 族 1/5：1:1 读写交织流（memcpy 命中件原型保真），
+// 即时化改造版：每对 ldp→stp 后立即 memcmp 32B（11-01 秒咬配方——
+// 咬合不延迟到轮末）。ldp q0,q1 读 A → stp q0,q1 写 B 交替——连续
+// 地址流（带宽型）。0203_pattern E1。
 
 #include <sandstone.h>
 #include <arm_neon.h>
@@ -50,7 +51,8 @@ static int e1_run(struct test *test, int /*cpu*/)
 
     uint64_t rounds = 0, bad = 0;
     do {
-        // 流量型：ldp→stp 交织拷贝（连续地址流——非追逐）。
+        // 流量型：ldp→stp 交织拷贝（连续地址流——非追逐），
+        // 每对拷后立即 memcmp（即时咬合——不延迟到轮末）。
         for (int i = self_cpu * 2; i + 1 < RW_UNITS * 2; i += st->ncpu * 2) {
             const uint8_t *s = st->src + (size_t)i * 16;
             uint8_t *d = st->dst + (size_t)i * 16;
@@ -65,11 +67,8 @@ static int e1_run(struct test *test, int /*cpu*/)
                 :
                 : "w" (v0), "w" (v1), "r" (d)
                 : "memory");
-        }
-        // 轮末校验：dst 分片 == src。
-        for (int i = self_cpu * 2; i + 1 < RW_UNITS * 2; i += st->ncpu * 2) {
-            if (memcmp(st->dst + (size_t)i * 16, st->src + (size_t)i * 16,
-                       32) != 0) {
+            // 即时校验：同对内拷后立即比对。
+            if (memcmp(d, s, 32) != 0) {
                 ++bad;
                 report_fail_msg(
                     "rw_ldp_stp_1to1: pair %d dst != src — interleaved "
@@ -114,8 +113,8 @@ DECLARE_TEST(rw_ldp_stp_1to1,
              "five-form stress family — the memcpy hit-test's proven "
              "throughput shape): ldp q,q read from A then stp q,q write "
              "to B, alternating per 32B pair on a contiguous address "
-             "stream (bandwidth-type, NOT a chase), round-end dst-vs-src "
-             "memcmp (ARM64)")
+             "stream (bandwidth-type, NOT a chase), immediate per-pair "
+             "dst-vs-src memcmp (ARM64)")
     .test_init = e1_init,
     .test_run = e1_run,
     .test_cleanup = e1_finish,

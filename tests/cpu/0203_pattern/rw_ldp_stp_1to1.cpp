@@ -68,7 +68,6 @@ static int e1_run(struct test *test, int /*cpu*/)
         }
         // 轮末校验：dst 分片 == src。
         for (int i = self_cpu * 2; i + 1 < RW_UNITS * 2; i += st->ncpu * 2) {
-            if (rounds == 5 && i == 0) st->dst[0] ^= 1; /*INJECT*/
             if (memcmp(st->dst + (size_t)i * 16, st->src + (size_t)i * 16,
                        32) != 0) {
                 ++bad;

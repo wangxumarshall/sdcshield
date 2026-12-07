@@ -1,13 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 //
-// rot_consume_wb1 — D 族 1/5：同址写回+1 级 ALU（命中件最小保真）。
-// 读 q→vaddq/vmulq（1 级）→str 同址。每轮复位源后计算，
-// 轮末 vs 标量模型 golden。0203_pattern D1。
-//
-// 实现说明：为避免同址写回的"链式自消费"歧义（f(f(x)) 校验不了），
-// init 存两份：src（原始随机源）+ golden（f(src) 标量模型）。
-// run 每轮：memcpy(buf, src)（复位）→ NEON 读→ALU→写回 →
-// 轮末 memcmp(buf, golden)（写回值必须==f(src)——ALU 正确即等）。
+// rot_consume_wb1 — D 族 1/5：同址写回+1 级 ALU（命中件最小保真），
+// 即时化改造版（零距窗）：读 q→vaddq/vmulq（1 级）→str 同址→
+// 零距读回（写回与读回相邻指令——转发窗内秒咬，11-01 命中配方）。
+// 标量模型先算、后比对（模型计算挪出写→读窗，窗距保持零）。
+// 0203_pattern D1。
 
 #include "rot_shared.h"
 
@@ -31,18 +28,26 @@ static int d1_run(struct test *test, int /*cpu*/)
     uint64_t rounds = 0, bad = 0;
     do {
         for (int i = self_cpu; i < rot::ELEMS; i += st->ncpu) {
-            // NEON 读→ALU（1 级）→写回 buf。
-            uint8x16_t v = vld1q_u8(st->golden + i * 16);   // 读 f(x)
-            v = vaddq_u8(v, vdupq_n_u8(1));                  // ALU
-            v = vmulq_u8(v, vdupq_n_u8(3));
-            vst1q_u8(st->buf + i * 16, v);                   // 写回
-            // 标量模型：f(f(x))（金身独立路径）。
+            // 标量模型先算（金身独立路径；挪出写→读窗）。
             uint8_t w[16];
             memcpy(w, st->golden + i * 16, 16);
             for (int b = 0; b < 16; ++b)
                 w[b] = static_cast<uint8_t>((w[b] + 1) * 3);
+            // NEON 读→ALU（1 级）→写回→零距读回（asm 钉窗：store 与
+            // load 背靠背——转发窗最浅档；模型已在窗外；输入地址与
+            // 输出同拍读写，无需 early clobber）。
+            uint8x16_t v = vld1q_u8(st->golden + i * 16);   // 读 f(x)
+            v = vaddq_u8(v, vdupq_n_u8(1));                  // ALU
+            v = vmulq_u8(v, vdupq_n_u8(3));
+            uint8x16_t rb;
+            __asm__ volatile(
+                "str %q1, [%2]\n\t"
+                "ldr %q0, [%2]"
+                : "=w" (rb)
+                : "w" (v), "r" (st->buf + i * 16)
+                : "memory");
             uint8_t rd[16];
-            vst1q_u8(rd, vld1q_u8(st->buf + i * 16));
+            vst1q_u8(rd, rb);
             if (memcmp(rd, w, 16) != 0) {
                 ++bad;
                 report_fail_msg(

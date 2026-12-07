@@ -45,6 +45,8 @@ if host_machine.cpu_family() == 'aarch64'
         'agu_mrs_tls_base.cpp',
         'agu_mrs_chain.cpp',
         'agu_mrs_far_offset.cpp',
+        'agu_mrs_cntvct.cpp',
+        'agu_mrs_dual_base.cpp',
     )
 
     pattern_lib = static_library(

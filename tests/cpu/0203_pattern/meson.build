@@ -35,6 +35,12 @@ if host_machine.cpu_family() == 'aarch64'
         'rot_consume_wb_xaddr.cpp',
         'rot_consume_wb_dual.cpp',
         'rot_consume_wb_gpr.cpp',
+        # E 族（读写交织吞吐）5 件
+        'rw_ldp_stp_1to1.cpp',
+        'rw_double_read.cpp',
+        'rw_bidir_postpre.cpp',
+        'rw_alu_interleave.cpp',
+        'rw_trirotate.cpp',
     )
 
     pattern_lib = static_library(

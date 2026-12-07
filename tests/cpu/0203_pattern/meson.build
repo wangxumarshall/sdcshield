@@ -58,6 +58,7 @@ if host_machine.cpu_family() == 'aarch64'
         'rw_l2_slide.cpp',
         'rw_l2_slide_rnd.cpp',
         'rw_l2_slide_pingpong.cpp',
+        'rw_l2_slide_alu.cpp',
     )
 
     pattern_lib = static_library(

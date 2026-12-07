@@ -52,6 +52,7 @@ if host_machine.cpu_family() == 'aarch64'
         'dep_addr_synth_scaled.cpp',
         'dep_addr_synth_carry.cpp',
         'dep_addr_synth_dual.cpp',
+        'dep_addr_synth_reverse.cpp',
     )
 
     pattern_lib = static_library(

@@ -1805,3 +1805,5 @@ subdir('supplement')
 subdir('instr_cover')
 # uarch_frontier/: 边缘微架构面工程（ROB/DC 维护/SB 饱和/预取，2026-12-04）。
 subdir('uarch_frontier')
+# 0203_pattern/: 0203 panic 指令序列五形态压力件（25 件，2026-12-07 起）。
+subdir('0203_pattern')

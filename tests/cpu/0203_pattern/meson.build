@@ -1,0 +1,44 @@
+# Copyright 2025 Intel Corporation.
+# SPDX-License-Identifier: Apache-2.0
+#
+# 0203_pattern/: 0203 panic 指令序列五形态压力件（2026-12-07，25 件
+# ——设计矩阵：A/B/C/D/E 五族各五结构子变体，会话实录定格）。
+# 零命中版（原仓 migrate 副本 0203_test 13 件）的三个死因反向规避：
+# ①流量回来了（A/C/E 族吞吐型）；②写侧回来了（C/D/E 族 14 件带写）；
+# ③ALU 消费回来了（读值参与运算且被校验）。全 BETA、随机数据 +
+# init golden + asm 钉窗 3-8 行 + objdump 门 + RED 注入验证。
+# 自门控：aarch64 guard，x86-64 untouched。
+
+if host_machine.cpu_family() == 'aarch64'
+    pattern_sources = files(
+        # A 族（AGU 复合寻址流）5 件
+        'agu_lsl3_stream.cpp',
+        'agu_dual_index.cpp',
+        'agu_sxtw_index.cpp',
+        'agu_quad_parallel.cpp',
+        'agu_big_imm.cpp',
+    )
+
+    pattern_lib = static_library(
+        'tests_0203_pattern',
+        pattern_sources,
+        build_by_default: false,
+        include_directories: [
+            framework_incdir,
+        ],
+        dependencies: [
+            boost_dep,
+        ],
+        cpp_args: [
+            debug_c_flags,
+            default_cpp_warn,
+            default_cpp_flags,
+            march_generic_flags,
+            '-march=armv8.1-a',
+        ],
+    )
+
+    sandstone_tests += [
+        pattern_lib,
+    ]
+endif

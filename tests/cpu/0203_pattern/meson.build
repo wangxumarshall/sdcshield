@@ -53,6 +53,9 @@ if host_machine.cpu_family() == 'aarch64'
         'dep_addr_synth_carry.cpp',
         'dep_addr_synth_dual.cpp',
         'dep_addr_synth_reverse.cpp',
+        # E2 族（L2/L3 滑窗+0x5A 污染+即时校验——11-07+memcpy+11-01
+        # 三配方）5 件
+        'rw_l2_slide.cpp',
     )
 
     pattern_lib = static_library(

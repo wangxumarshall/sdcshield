@@ -15,7 +15,15 @@ static int b3_run(struct test *test, int /*cpu*/)
 
     uint64_t rounds = 0, bad = 0;
     do {
-        for (int c = self_cpu; c + 1 < dep::NCHAINS; c += st->ncpu) {
+        // 链对分布：边界 c+1<NCHAINS 下有效起点域为 [0,NCHAINS-1)——
+        // 起点 self%(NCHAINS-1) + 步进 min(ncpu,NCHAINS-1)，全 worker
+        // 有活（原 self 直起时 self%64==63 的 worker 连 ≤64 核主机
+        // 也空转；>64 核主机高核号全空转计轮——2026-12-07 空转实录。
+        // 链只读，共链无竞态）。
+        for (int c = self_cpu % (dep::NCHAINS - 1);
+             c + 1 < dep::NCHAINS;
+             c += (st->ncpu < dep::NCHAINS - 1
+                       ? st->ncpu : dep::NCHAINS - 1)) {
             // 分叉：读一次 → next 拆高低位 → 链 c（高位 &）与链 c+1
             //（低位 |）分别推进——单读双消费。
             uint64_t node_a = static_cast<uint64_t>(c) * dep::CHAIN_LEN;

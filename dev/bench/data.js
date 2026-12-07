@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796565123587,
+  "lastUpdate": 1796657408963,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -6133,6 +6133,83 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 8.968,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "wangxumarshall",
+            "username": "wangxumarshall",
+            "email": "37137833+wangxumarshall@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "b151d6c162872e4fa3fbb7d85c7ba2104d29f936",
+          "message": "Merge pull request #879 from wangxumarshall/feat/memcpy2-neon\n\nWIP: feat/memcpy2-neon",
+          "timestamp": "2026-12-07T03:34:31Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/b151d6c162872e4fa3fbb7d85c7ba2104d29f936"
+        },
+        "date": 1796657406972,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 84957.243,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 44094.022,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 95.155,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 31.854,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 2.121,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 2.169,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 3.029,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 4.195,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 21884.356,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 2.003,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 12.021,
             "unit": "s"
           }
         ]

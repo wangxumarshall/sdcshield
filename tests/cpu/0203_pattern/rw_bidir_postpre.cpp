@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 //
 // rw_bidir_postpre — E 族 3/5：后变址+前变址混合（双向流——AGU
-// post-index 与 pre-index 两种变址路径交替）。0203_pattern E3。
+// post-index 与 pre-index 两种变址路径交替），即时化改造版：每对
+// 拷后立即 memcmp；变址写回操作数以 "+r" 临时拷贝合规传入（原版
+// 把可写回寄存器声明成只读输入，违反 GCC asm 规则，靠编译器每迭代
+// 碰巧重算地址才没炸）。0203_pattern E3。
 
 #include <sandstone.h>
 #include <arm_neon.h>
@@ -52,27 +55,27 @@ static int e3_run(struct test *test, int /*cpu*/)
     do {
         // 双向流：读走后变址（指针递增），写走前变址（指针递减，
         // 从分片尾倒着写——AGU post/pre 两种变址路径交替触发）。
+        // 变址写回以 "+r" 临时拷贝传入（写回操作数必须声明为输出）。
         for (int i = self_cpu; i < RWP_UNITS; i += st->ncpu) {
             const uint8_t *ps = st->src + (size_t)i * 32;
             uint8_t *pd = st->dst + (size_t)(i + 1) * 32;   // 分片尾后一格
             uint8x16_t v0, v1;
-            // 读：post-index（读后指针 +32）——指针更新对编译器不可见
-            // 就不声明（asm volatile 钉死语义本身；ps/pd 只读传递）。
+            const uint8_t *s_wb = ps;
+            uint8_t *d_wb = pd;
+            // 读：post-index（读后指针 +32）。
             __asm__ volatile(
                 "ldp %q0, %q1, [%2], #32"
-                : "=w" (v0), "=w" (v1)
-                : "r" (ps)
+                : "=w" (v0), "=w" (v1), "+r" (s_wb)
+                :
                 : "memory");
             // 写：pre-index（指针 -32 后写）。
             __asm__ volatile(
-                "stp %q0, %q1, [%2, #-32]!"
-                :
-                : "w" (v0), "w" (v1), "r" (pd)
+                "stp %q1, %q2, [%0, #-32]!"
+                : "+r" (d_wb)
+                : "w" (v0), "w" (v1)
                 : "memory");
-        }
-        for (int i = self_cpu; i < RWP_UNITS; i += st->ncpu) {
-            if (memcmp(st->dst + (size_t)i * 32, st->src + (size_t)i * 32,
-                       32) != 0) {
+            // 即时校验：拷后立即比对（写落点 = pd-32 = dst+i*32）。
+            if (memcmp(st->dst + (size_t)i * 32, ps, 32) != 0) {
                 ++bad;
                 report_fail_msg(
                     "rw_bidir_postpre: unit %d dst != src — the "
@@ -118,8 +121,8 @@ DECLARE_TEST(rw_bidir_postpre,
              "0203 panic five-form stress family): reads advance by "
              "post-index ldp #32 while writes land by pre-index stp "
              "#-32 walking backwards — both AGU indexing-update paths "
-             "alternating on one contiguous stream, round-end memcmp "
-             "(ARM64)")
+             "alternating on one contiguous stream, immediate per-pair "
+             "memcmp (ARM64)")
     .test_init = e3_init,
     .test_run = e3_run,
     .test_cleanup = e3_finish,

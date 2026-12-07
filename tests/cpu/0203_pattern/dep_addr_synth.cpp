@@ -68,7 +68,13 @@ static int da_run(struct test *test, int /*cpu*/)
 
     uint64_t rounds = 0, bad = 0;
     do {
-        for (int c = self; c < DA_NCHAINS; c += st->ncpu) {
+        // 链分布：self%NCHAINS 起 + min(ncpu,NCHAINS) 步进——防
+        // >NCHAINS 核主机高核号 worker 零迭代空转计轮（2026-12-07
+        // 空转实录：同一注错 cpu150 PASS vs cpu5 RED 铁证；链只读，
+        // 多 worker 共链无竞态）。
+        for (int c = self % DA_NCHAINS; c < DA_NCHAINS;
+             c += (st->ncpu < DA_NCHAINS ? st->ncpu
+                                         : DA_NCHAINS)) {
             // 合成链：tag 读值（magic|off）→ add 与链基址合成 → 真装载。
             uint64_t node = static_cast<uint64_t>(c) * DA_CHAIN;
             for (int j = 0; j < DA_CHAIN; ++j) {

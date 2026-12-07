@@ -47,6 +47,8 @@ if host_machine.cpu_family() == 'aarch64'
         'agu_mrs_far_offset.cpp',
         'agu_mrs_cntvct.cpp',
         'agu_mrs_dual_base.cpp',
+        # B2 族（地址合成依赖链——序列②纠偏）5 件
+        'dep_addr_synth.cpp',
     )
 
     pattern_lib = static_library(

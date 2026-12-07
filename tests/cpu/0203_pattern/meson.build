@@ -44,6 +44,7 @@ if host_machine.cpu_family() == 'aarch64'
         # A2 族（mrs 基址形态——序列①六验尸全指入口）5 件
         'agu_mrs_tls_base.cpp',
         'agu_mrs_chain.cpp',
+        'agu_mrs_far_offset.cpp',
     )
 
     pattern_lib = static_library(

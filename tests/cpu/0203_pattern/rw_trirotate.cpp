@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 //
 // rw_trirotate — E 族 5/5：三缓冲环形轮转（A→B→C→A 环形流——
-// 多目标环形交织）。0203_pattern E5。
+// 多目标环形交织），即时化改造版：每对拷后立即 memcmp 32B。
+// 0203_pattern E5。
 
 #include <sandstone.h>
 #include <arm_neon.h>
@@ -70,8 +71,7 @@ static int e5_run(struct test *test, int /*cpu*/)
                              : "w" (v0), "w" (v1),
                                "r" (pd + (size_t)i * 32)
                              : "memory");
-        }
-        for (int i = self_cpu; i < RWT_UNITS; i += st->ncpu) {
+            // 即时校验：同对内拷后立即比对（环形流逐对咬合）。
             if (memcmp(pd + (size_t)i * 32, ps + (size_t)i * 32, 32) != 0) {
                 ++bad;
                 report_fail_msg(
@@ -115,8 +115,8 @@ DECLARE_TEST(rw_trirotate,
              "Tri-buffer rotating read-write ring (E5 of the 0203 panic "
              "five-form stress family): A to B to C to A — the copy "
              "source and destination rotate among three buffers each "
-             "round (multi-target circular interleave), per-round "
-             "dst-vs-src memcmp (ARM64)")
+             "round (multi-target circular interleave), immediate "
+             "per-pair dst-vs-src memcmp (ARM64)")
     .test_init = e5_init,
     .test_run = e5_run,
     .test_cleanup = e5_finish,

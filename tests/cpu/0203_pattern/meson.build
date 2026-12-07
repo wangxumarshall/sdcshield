@@ -23,6 +23,12 @@ if host_machine.cpu_family() == 'aarch64'
         'dep_chain_fork.cpp',
         'dep_chain_ring.cpp',
         'dep_chain_mixed_alu.cpp',
+        # C 族（写后读回环）5 件
+        'wr5_reload.cpp',
+        'wr8_reload.cpp',
+        'wr16_reload.cpp',
+        'wr_cross_core.cpp',
+        'wr_interleave_tight.cpp',
     )
 
     pattern_lib = static_library(

@@ -67,5 +67,6 @@ DECLARE_TEST(dep_chain_ring,
     .test_init = dep::init,
     .test_run = b4_run,
     .test_cleanup = b4_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

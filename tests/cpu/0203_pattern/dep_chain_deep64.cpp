@@ -56,5 +56,6 @@ DECLARE_TEST(dep_chain_deep64,
     .test_init = dep::init,
     .test_run = b2_run,
     .test_cleanup = b2_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

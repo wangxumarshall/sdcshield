@@ -123,5 +123,6 @@ DECLARE_TEST(dep_addr_synth_dual,
     .test_init = dud_init,
     .test_run = dud_run,
     .test_cleanup = dud_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

@@ -135,5 +135,6 @@ DECLARE_TEST(dep_addr_synth_scaled,
     .test_init = ds_init,
     .test_run = ds_run,
     .test_cleanup = ds_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

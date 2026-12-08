@@ -144,5 +144,6 @@ DECLARE_TEST(dep_addr_synth_reverse,
     .test_init = dr_init,
     .test_run = dr_run,
     .test_cleanup = dr_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

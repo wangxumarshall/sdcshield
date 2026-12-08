@@ -164,5 +164,6 @@ DECLARE_TEST(wr_cross_core,
     .test_init = c4_init,
     .test_run = c4_run,
     .test_cleanup = c4_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

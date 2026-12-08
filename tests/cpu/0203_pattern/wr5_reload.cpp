@@ -43,5 +43,6 @@ DECLARE_TEST(wr5_reload,
     .test_init = wr::init,
     .test_run = c1_run,
     .test_cleanup = c1_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

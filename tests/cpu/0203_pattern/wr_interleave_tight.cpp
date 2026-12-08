@@ -60,5 +60,6 @@ DECLARE_TEST(wr_interleave_tight,
     .test_init = wr::init,
     .test_run = c5_run,
     .test_cleanup = c5_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

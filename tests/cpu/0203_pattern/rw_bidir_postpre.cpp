@@ -126,5 +126,6 @@ DECLARE_TEST(rw_bidir_postpre,
     .test_init = e3_init,
     .test_run = e3_run,
     .test_cleanup = e3_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

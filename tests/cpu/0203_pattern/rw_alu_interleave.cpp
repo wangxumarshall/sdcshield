@@ -125,5 +125,6 @@ DECLARE_TEST(rw_alu_interleave,
     .test_init = e4_init,
     .test_run = e4_run,
     .test_cleanup = e4_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

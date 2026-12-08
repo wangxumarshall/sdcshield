@@ -118,5 +118,6 @@ DECLARE_TEST(rw_ldp_stp_1to1,
     .test_init = e1_init,
     .test_run = e1_run,
     .test_cleanup = e1_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

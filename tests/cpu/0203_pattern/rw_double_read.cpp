@@ -124,5 +124,6 @@ DECLARE_TEST(rw_double_read,
     .test_init = e2_init,
     .test_run = e2_run,
     .test_cleanup = e2_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

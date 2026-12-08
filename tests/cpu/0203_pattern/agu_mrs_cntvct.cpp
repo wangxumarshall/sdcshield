@@ -100,5 +100,6 @@ DECLARE_TEST(agu_mrs_cntvct,
     .test_init = cv_init,
     .test_run = cv_run,
     .test_cleanup = cv_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

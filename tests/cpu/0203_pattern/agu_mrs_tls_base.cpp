@@ -160,5 +160,6 @@ DECLARE_TEST(agu_mrs_tls_base,
     .test_init = mtb_init,
     .test_run = mtb_run,
     .test_cleanup = mtb_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

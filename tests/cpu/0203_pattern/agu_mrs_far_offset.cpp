@@ -114,5 +114,6 @@ DECLARE_TEST(agu_mrs_far_offset,
     .test_init = fo_init,
     .test_run = fo_run,
     .test_cleanup = fo_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

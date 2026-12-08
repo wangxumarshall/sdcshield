@@ -120,5 +120,6 @@ DECLARE_TEST(agu_mrs_chain,
     .test_init = ch_init,
     .test_run = ch_run,
     .test_cleanup = ch_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

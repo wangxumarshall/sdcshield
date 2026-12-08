@@ -117,5 +117,6 @@ DECLARE_TEST(agu_mrs_dual_base,
     .test_init = db_init,
     .test_run = db_run,
     .test_cleanup = db_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

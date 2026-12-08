@@ -55,5 +55,6 @@ DECLARE_TEST(rw_l2_slide_alu,
     .test_init = e24_init,
     .test_run = e24_run,
     .test_cleanup = e24_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

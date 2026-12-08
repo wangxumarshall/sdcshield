@@ -57,5 +57,6 @@ DECLARE_TEST(rw_l2_slide_pingpong,
     .test_init = e23_init,
     .test_run = e23_run,
     .test_cleanup = e23_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

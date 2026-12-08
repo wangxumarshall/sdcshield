@@ -3,13 +3,19 @@
 // wr_cross_core — C 族 4/5：跨核接棒（A 核五连写→B 核读回核对）。
 // 公告栏链的跨核本意：写读经一致性路径接力（release/acquire 序）。
 // 写者 CAS 认领（双写者保护）+ 读者轮询读回（0203_pattern C4）。
+// 2026-12-08 协议修正（seqlock 化，可靠性与有效性同修）：写者先翻奇
+// epoch 再写 5 槽、写毕翻偶发布；读者只观察偶数（稳定发布态），双读不同
+// 时复核 epoch——变了=写者合法推进（写读重叠）作废重试，没变=真撕裂才
+// fail。修因：原"等一个读者 ack"的部分隔离挡不住其余慢读者的写读重叠窗
+// ——0102 全核 8s 1933 行假 torn、0203 机 117/126 核 3.81s 同源实证。检测
+// 面不变（5×str/双×ldr asm 原样）；本修法只关误报窗、不动被测硬件路径。
 
 #include "wr_shared.h"
 
 namespace {
 struct CrossState {
     alignas(64) std::atomic<uint32_t> wlock;   // 写者互斥（双写者保护）
-    alignas(64) std::atomic<uint64_t> epoch;   // 发布序（release/acquire）
+    alignas(64) std::atomic<uint64_t> epoch;   // 发布序（seqlock：奇=写进行中，偶=稳定发布）
     alignas(64) uint64_t shared[5];            // 接力公告栏（共享 5 槽）
     alignas(64) std::atomic<uint64_t> ack;     // 读者确认计数
     int      ncpu = 0;
@@ -59,18 +65,27 @@ static int c4_run(struct test *test, int /*cpu*/)
             uint64_t vals[5];
             for (int s = 0; s < 5; ++s)
                 vals[s] = wr::val(rnd, ep, s);
+            // seqlock 写侧第一步：先翻奇（写进行中）。奇号必须先于本轮 5 槽
+            // store 对所有观察者可见——依 kernel write_seqcount_begin 范式，
+            // 在递增与 store 之间放显式全栅栏（dmb ish）：仅靠 acq_rel RMW
+            // 的 acquire 半序在本机实证不足（2026-12-09 全核复跑 248 例
+            // "epoch stable"假 torn；objdump 已证指令序正确，判为 LSE 原子
+            // 与普通 store 的可见性路径不同路，机理待深究，栅栏关死）。
+            st->epoch.fetch_add(1, std::memory_order_acq_rel);
+            std::atomic_thread_fence(std::memory_order_seq_cst);
             for (int s = 0; s < 5; ++s)
                 __asm__ volatile("str %0, [%1]" : : "r" (vals[s]),
                                  "r" (st->shared + s) : "memory");
-            // release 发布。
+            // release 发布（翻偶——读者只见偶数稳定态）。
             std::atomic_thread_fence(std::memory_order_release);
             uint64_t ep_published = st->epoch.fetch_add(
                 1, std::memory_order_release) + 1;
-            // 轮次隔离：等至少一个读者确认读毕再写下一轮（否则读者
-            // 双读窗内本写者并发写下一轮——竞态误报实录 2026-12-07：
-            // cpu 145/167/181 三段"torn"实为写读重叠，非撕裂）。
-            // 单 worker 无读者——跳过等待（原版死等到超时 → no rounds
-            // 实录，-n 1 门槛坑家族再添一员）。
+            // 轮次节流（pacing，非正确性依赖）：等至少一个读者确认读毕
+            // 再写下一轮。2026-12-07 的"等一个读者 ack"部分隔离曾留下慢
+            // 读者写读重叠窗（cpu 145/167/181 三段 torn 实录）——正确性
+            // 现已由 seqlock 读者复核关死，此等待仅保留节流。单 worker 无
+            // 读者——跳过等待（原版死等到超时 → no rounds 实录，-n 1 门
+            // 槛坑家族再添一员）。
             while (thread_count() > 1
                    && st->ack.load(std::memory_order_acquire) < ep_published
                    && test_time_condition(test))
@@ -82,13 +97,13 @@ static int c4_run(struct test *test, int /*cpu*/)
         } while (test_time_condition(test));
         st->wlock.store(0, std::memory_order_release);
     } else {
-        // 读者：轮询 epoch 变化后读回核对（acquire）。
+        // 读者：轮询 epoch 稳定发布态（偶数）后读回核对（acquire）。
         uint64_t last = 0;
         do {
             uint64_t ep = st->epoch.load(std::memory_order_acquire);
-            if (ep != last && ep > 0) {
+            if (ep != last && ep > 0 && (ep & 1) == 0) {
                 last = ep;
-                // ep 发布的是第 ep-1 轮的值。
+                // 偶数 ep 发布的是第 ep/2 轮的值（奇=写进行中，跳过重试）。
                 for (int s = 0; s < 5; ++s) {
                     uint64_t got;
                     __asm__ volatile("ldr %0, [%1]" : "=r" (got)
@@ -99,12 +114,27 @@ static int c4_run(struct test *test, int /*cpu*/)
                     __asm__ volatile("ldr %0, [%1]" : "=r" (got2)
                                      : "r" (st->shared + s) : "memory");
                     if (got != got2) {
+                        // seqlock 复核（修法核心）。先立 load-load 栅栏
+                        // （dmb ishld，kernel read_seqcount_retry 的 smp_rmb
+                        // 同款）：弱序 ARM 上复核 ldar 可被推测提前到两次
+                        // 数据 ldr 之前执行、从尚未失效的旧 epoch 行取值，
+                        // 造成"epoch stable"假象——2026-12-09 全核复跑 248
+                        // 例实证（写侧栅栏已加仍不净，根因在此）。
+                        std::atomic_thread_fence(
+                            std::memory_order_acquire);
+                        // epoch 变了（写者已翻奇/翻偶推进）= 合法写读重叠，
+                        // 本次观察作废重试；epoch 未变而两次读不同 = 真撕
+                        // 裂，fail。
+                        uint64_t ep_now = st->epoch.load(
+                            std::memory_order_acquire);
+                        if (ep_now != ep)
+                            break;
                         ++bad;
                         report_fail_msg(
-                            "wr_cross_core: slot %d epoch %llu read "
-                            "%016llx then %016llx — cross-core reload "
-                            "torn between consecutive acquire reads "
-                            "(cpu %d)",
+                            "wr_cross_core: slot %d epoch %llu stable "
+                            "across recheck, read %016llx then %016llx — "
+                            "cross-core reload torn between consecutive "
+                            "acquire reads (cpu %d)",
                             s, (unsigned long long)ep,
                             (unsigned long long)got,
                             (unsigned long long)got2, self_cpu);
@@ -158,9 +188,11 @@ DECLARE_TEST(wr_cross_core,
              "five-form stress family — the 公告栏's true cross-core "
              "intent): the CAS-claimed writer five-stores then "
              "release-publishes an epoch; readers on other cores "
-             "acquire-poll and reload-check with consecutive-double-read "
-             "tear detection (any flip between two acquire reads = torn "
-             "visibility) (ARM64)")
+             "acquire-poll the even (stable-published) epochs and "
+             "reload-check with consecutive-double-read tear detection; "
+             "a flip between two acquire reads is reported torn only "
+             "when the epoch stays stable across a seqlock recheck "
+             "(legitimate writer overlap voids the observation) (ARM64)")
     .test_init = c4_init,
     .test_run = c4_run,
     .test_cleanup = c4_finish,

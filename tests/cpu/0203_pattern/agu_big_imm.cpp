@@ -77,5 +77,6 @@ DECLARE_TEST(agu_big_imm,
     .test_init = agu::init,
     .test_run = a5_run,
     .test_cleanup = a5_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

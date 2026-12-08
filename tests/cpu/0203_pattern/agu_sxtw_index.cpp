@@ -59,5 +59,6 @@ DECLARE_TEST(agu_sxtw_index,
     .test_init = agu::init,
     .test_run = a3_run,
     .test_cleanup = a3_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

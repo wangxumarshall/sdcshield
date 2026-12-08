@@ -160,5 +160,6 @@ DECLARE_TEST(agu_lsl3_stream,
     .test_init = agu_init,
     .test_run = agu_run,
     .test_cleanup = agu_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

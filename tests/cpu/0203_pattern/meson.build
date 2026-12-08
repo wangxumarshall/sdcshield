@@ -63,6 +63,22 @@ if host_machine.cpu_family() == 'aarch64'
         'rw_l2_slide_pingpong.cpp',
         'rw_l2_slide_alu.cpp',
         'rw_l3_slide.cpp',
+        # 0203_test V1–V14 移植族（panic 逆向序列变体——2026-12-08 自
+        # feat/memcpy-alu-neon-20261130 移植，13 文件 19 实例，fracture
+        # 钮 convention 已同步）
+        'addr_shadow_chase.cpp',
+        'cascade_text_chase.cpp',
+        'cascade_tls_chase.cpp',
+        'chase_neon_dist.cpp',
+        'chase_neon_far.cpp',
+        'chase_neon_mlp_deep.cpp',
+        'chase_neon_numa.cpp',
+        'chase_neon_tlbwalk.cpp',
+        'ldp_neon_flood.cpp',
+        'ring_update_chase.cpp',
+        'rw_flood_chase.cpp',
+        'tls_neon_flood.cpp',
+        'trampoline_flood.cpp',
     )
 
     pattern_lib = static_library(

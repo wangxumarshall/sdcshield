@@ -85,5 +85,6 @@ DECLARE_TEST(rot_consume_wb1,
     .test_init = rot::init,
     .test_run = d1_run,
     .test_cleanup = d1_finish,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
     .quality_level = TEST_QUALITY_BETA,
 END_DECLARE_TEST

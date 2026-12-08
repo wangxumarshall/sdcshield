@@ -1807,3 +1807,6 @@ subdir('instr_cover')
 subdir('uarch_frontier')
 # 0203_pattern/: 0203 panic 指令序列五形态压力件（25 件，2026-12-07 起）。
 subdir('0203_pattern')
+# 0203_old/: 0203_pattern 40 件第一版存档（2026-12-08 用户裁决——各创建
+# 提交原样 + _old 命名；两例外见 0203_old/README_0203_old.md）。
+subdir('0203_old')

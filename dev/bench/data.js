@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796657408963,
+  "lastUpdate": 1796746129821,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -6210,6 +6210,81 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 12.021,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "wangxumarshall",
+            "email": "wangxumarshall@qq.com"
+          },
+          "committer": {
+            "name": "wangxumarshall",
+            "email": "wangxumarshall@qq.com"
+          },
+          "id": "52b88bce108fa511c42e91830352d707dcaa6bfe",
+          "message": "delete",
+          "timestamp": "2026-12-08T09:39:48Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/52b88bce108fa511c42e91830352d707dcaa6bfe"
+        },
+        "date": 1796746127182,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 84866.212,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 45248.646,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 55.951,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 23.583,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 2.264,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 2.222,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 2.863,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 4.263,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 22016.359,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 2.043,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 11.197,
             "unit": "s"
           }
         ]

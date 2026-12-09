@@ -62,8 +62,17 @@ routes you; consult it before guessing.
 # ARM64 needs vendored Eigen 5.0.0+ (system 3.3.x breaks on GCC 12+):
 PKG_CONFIG_PATH=./third-party/eigen5 meson setup builddir --buildtype=release
 ./scripts/build.sh      # ninja -j = nproc/2 by default (shared-server cap)
-# Fresh clone: run the vendored build.sh first (openssl/openblas/sleef/isa-l/
-# acl — see README). Missing install/ degrades gracefully, never hard.
+# Fresh environment (aarch64): ./scripts/bootstrap.sh is THE canonical entry
+#   for any "build" request (human or AI): five vendored deps from in-repo
+#   tarballs (zero downloads) → meson setup/--reconfigure → build → HARD gate
+#   (build.ninja contains every third-party path; ldd shows no dynamic
+#   libcrypto.so; openblas_/sleef_/acl_gemm/isal_ families listed) — any
+#   check missing → exit 1. install/ is NOT in git; meson's vendored probe is
+#   a one-shot setup-time decision, so bootstrap always reconfigures.
+#   Rationale: missing install/ degrades gracefully (build still green on
+#   system libs / silently disabled test families) — a green build is NOT
+#   evidence third-party was used; the gate makes it machine-checkable.
+#   Manual equivalent: the five third-party/*/build.sh + meson setup (README).
 
 ./builddir/sdcshield --list-tests             # default PROD set AFTER spec filtering — host-dependent
                                                #   (SVE1 host: 565 PROD / 675 q0 / 683 q-1; 14 eigen *_sve2

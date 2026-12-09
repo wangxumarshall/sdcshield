@@ -154,12 +154,18 @@ cd third-party/rpms/openEuler-24.03/openEuler-24.03LTS_SP3/built
 
 ```bash
 # openEuler 24.03（基准平台）依赖；Ubuntu/Fedora 见 docs/build-deploy-pr-ci/offline-build-dependencies.md
-sudo dnf install -y meson ninja-build gcc g++ cmake boost-devel zlib-devel libzstd-devel libisa-l-devel gtest-devel
-# 首次构建前：依次构建 5 个 vendored 依赖库（幂等，install/ 已存在则秒过；pocketfft 无需此步）
+sudo dnf install -y meson ninja-build gcc g++ cmake boost-devel zlib-devel libzstd-devel gtest-devel
+# 新环境一键入口（aarch64 推荐；本地自闭环，零外部下载）:
+./scripts/bootstrap.sh                   # 5 依赖（仓内 tarball 现场构建）+ meson setup + 构建 + vendored 硬校验门
+#   门判据（缺一 exit 1）: build.ninja 含各 third-party 路径 / ldd 无动态 libcrypto.so /
+#   openblas_/sleef_/acl_gemm/isal_ 测试族在册——「构建绿」≠「用上了 third-party」，门负责区分
+#   （install/ 不入 git；meson 的 vendored 探测是 setup 期一次性裁决，bootstrap 对已配置 builddir
+#    自动 --reconfigure 破缓存；系统无 meson 时自动改用仓内 third-party/meson/meson-0.59.4）
+# 等价手动序列（幂等，install/ 已存在则秒过；pocketfft 无需此步）:
 ./third-party/openssl/build.sh           # → install/lib/libcrypto.a（SSL 测试默认启用）
 ./third-party/openblas/build.sh          # → install/lib/libopenblas.a（openblas_{d,s,z,c}gemm + openblas_lu）
 ./third-party/sleef/build.sh             # → install/lib/libsleef.a（sleef_neon / sleef_sve）
-./third-party/isa-l/build.sh             # → install/lib/libisal.a（isal_igzip + isal_crc*；缺省回退系统 libisal）
+./third-party/isa-l/build.sh             # → install/lib/libisal.a（isal_igzip + isal_crc*）
 ./third-party/acl/build.sh               # → install/lib/libarm_compute-core.a（acl_gemm NEGEMM + fisttp_arm；NEON runtime core 目标，v23.02）
 # third-party/arm-opt/（Arm Optimized Routines）无需构建：随仓库直接携带
 #   include/mathlib.h + stringlib.h 与 lib/libmathlib.a + libstringlib.a
@@ -169,6 +175,8 @@ PKG_CONFIG_PATH=./third-party/eigen5 meson setup builddir --buildtype=release
 ./scripts/build.sh
 ./builddir/sdcshield --list-tests        # 列出默认 PROD 用例——数量随芯片能力过滤（见「测试用例与检测能力」）
 ```
+
+> **为什么不装 `libisa-l-devel`**：vendored isa-l 优先于系统包（探测 `third-party/isa-l/install/lib/libisal.a`）；新环境不装系统包反而更干净——vendored 是唯一来源，杜绝版本漂移。装了也无妨：`install/` 在场时优先级仍归 vendored。
 
 > **openEuler 22.03/20.03 宿主机直编**（GCC 10 的 libstdc++ 缺 `<barrier>` 等 C++23 符号）：meson 会用 `cpp.has_header('barrier')` 探测并自动注入 `framework/compat/` 的 polyfill（与容器构建同一套注入，24.03+ 不注入、构建结果不变）；旧编译器不支持 `gnu++23`，setup 时显式指定 `-Dcpp_std=gnu++20` 即可：
 >

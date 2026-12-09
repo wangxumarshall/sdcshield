@@ -170,6 +170,7 @@ tests_set_base.add(
         'L3_cache_920/mesh_upi_avx2_read_only_int.cpp',
         'mesh/mesh_upi_avx2_symm_int.cpp',
         'L3_cache_920/mesh_upi_avx2_write_only_int.cpp',
+        'L3_cache_920/mesh_upi_avx2_write_only_int_ext.cpp',
         'mesh/mesh_upi_avx512_asymm_distrib_int.cpp',
         'mesh/mesh_upi_avx512_asymm_distrib_write_int.cpp',
         'mesh/mesh_upi_avx512_asymm_int.cpp',

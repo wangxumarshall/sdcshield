@@ -19,9 +19,15 @@ element-exact 收口）。取六波全部 tests/ 内容级 M 文件并集（46 �
 - locv_b_pair_remote_store（11-02 生）的 10 行改 = volatile→atomic
   数据竞争修复（T10 类），**非检测逻辑替换，排除**
 - 1eb9ea31 **删除的 4 件 FP64**（avx2/avx512 read_only、sse read_L3/
-  read_only 的 _neon_fp64）：实测与存活孪生仅 10 行 id/函数名差、引擎
-  逐字同构 = **真复制体**。删除有冗余依据，但按 2026-12-09 禁令
-  （无逻辑缺陷不许删）**上报待裁**，裁决权在用户。
+  read_only 的 _neon_fp64）：**用户已裁决维持删除（2026-12-10）**。
+  定罪链：① 删除时刻对存活孪生逐字节 100% 重复（同刻 diff 0 行）；
+  ② 对现存树功能 100% 被包含——同载荷/几何/数据域（mrl_dist 0.5-
+  multiples 精确域）/纯只读激发流（0 store），现存 avx2/avx512_
+  read_L3_neon_fp64 为 element-exact veor 校验，检测集严格包含 sum
+  校验（sum 盲的自补置换类 veor 也抓）；③ 出生即战役期复制体
+  （2cbb8b8a 11-18 生、同日 1eb9ea31 删），非 21 件案那类战役前原版；
+  ④ 无逻辑缺陷但恢复零检测增益。pristine blob 留档
+  /home/sdc/xupeng/l3-rework-restore/archive/。
 
 ## 二、逐件阅读记录（初版 → 现役检测机制对照 + 功能后缀）
 
@@ -75,7 +81,7 @@ element-exact 收口）。取六波全部 tests/ 内容级 M 文件并集（46 �
 ## 三、统计数字（报请裁断）
 
 - **需要还原初版 + 改名：21 件**（8 immrd + 8 sumrd + 2 immcmp + 3 poufetch）
-- 另有 4 件被删真复制体（mesh FP64 read 族）——是否恢复，待用户裁决
+- 4 件被删真复制体（mesh FP64 read 族）——用户已裁决维持删除（2026-12-10），定罪链见上
 - 排除：12 件战役期新建（无初版）、locv_b_pair_remote_store（atomic 修复非改造）
 
 ## 四、下一步（待用户发令后执行；只改名，不改代码逻辑）

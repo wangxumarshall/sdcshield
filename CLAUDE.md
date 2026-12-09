@@ -68,8 +68,8 @@ PKG_CONFIG_PATH=./third-party/eigen5 meson setup builddir --buildtype=release
 ./builddir/sdcshield --list-tests             # default PROD set AFTER spec filtering — host-dependent
                                                #   (SVE1 host: 565 PROD / 675 q0 / 683 q-1; 14 eigen *_sve2
                                                #   companions INVISIBLE on this SVE1 host — spec filter precedes
-                                               #   list; no-SVE 920: 458/566/570 — full dated ledger:
-                                               #   docs/evidence/test-count-ledger.md)
+                                               #   list; no-SVE 920: 458/566/570 — dated ledger removed
+                                               #   2026-12-09, git history fbb84c2b^ 可取回)
 ./builddir/sdcshield -e zstd19 -t 5000        # one test, 5 s, all CPUs
 ./builddir/sdcshield -e zstd19 -t 5000 -n 1   # single-threaded (deterministic)
 ./builddir/sdcshield --quality=-1 -e <test>   # include SKIP-level tests
@@ -161,7 +161,8 @@ END_DECLARE_TEST
   WHILEWR honesty boundary, #410 ptranspose scatter fix):
   `docs/coding/eigen-tests-internals.md` +
   `docs/evidence/sve2-companion-objdump-audit.md` (counts ledger:
-  `docs/evidence/test-count-ledger.md`).
+  `docs/evidence/test-count-ledger.md`) — both removed 2026-12-09, git
+  history `fbb84c2b^` 可取回.
   `scripts/check-arm64-requires.py` keeps the tag coverage honest.
 - **`PR_SVE_SET_VL` does not survive `execve()` on this kernel** (measured
   2026-10-27: a launcher that pins to 128-bit and `execvp`s the target shows
@@ -200,8 +201,9 @@ END_DECLARE_TEST
 - **Test knobs** (`-O` runtime test params): full per-test table with legal
   domains and defaults: `docs/test-knobs.md`.
 - **Evidence ledger** (dated measurement/audit chains extracted 2026-11-18
-  from README/CLAUDE.md main text): `docs/evidence/` — test-count ledger,
-  SVE all-VL campaign, SVE2 companion objdump audit; Eigen test
+  from README/CLAUDE.md main text): `docs/evidence/` (test-count ledger,
+  SVE all-VL campaign, SVE2 companion objdump audit) removed 2026-12-09 —
+  git history `fbb84c2b^` 可取回; Eigen test
   implementation internals (adaptive sizing + SVE dispatch):
   `docs/coding/eigen-tests-internals.md`.
 - **Build/deploy/multi-OS**: README (quick start, 15-version build);
@@ -239,10 +241,10 @@ END_DECLARE_TEST
   was removed 31f6a99e (git history `31f6a99e^` 可取回); **output schema**:
   `docs/sdcshield-cpu.schema.json`; **provenance/compliance**:
   `docs/coding/OPEN_SOURCE_PROVENANCE.md`.
-- **Process artifacts**: `docs/superpowers/plans/` only — specs/ and
-  inventory/ were cleaned out of the repo by 31f6a99e (2026-11-17; recover
-  from git history `31f6a99e^`), and plans/ itself is gitignored (local
-  working artifacts, not committed).
+- **Process artifacts**: `docs/superpowers/` removed 2026-12-09 — git
+  history `fbb84c2b^` 可取回 (besides the gitignored local artifacts, six
+  tracked plan/spec strays went with it; new plans are recreated there on
+  demand per rule 4 and stay local via .gitignore).
 - **PR review-fix loop** (five bots — four external SaaS + the local
   headless claude adversarial reviewer → subagent critical triage → fix →
   loop → merge): `docs/build-deploy-pr-ci/pr-loop.md`; engines

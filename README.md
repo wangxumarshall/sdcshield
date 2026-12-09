@@ -360,11 +360,11 @@ bash scripts/run/sdc_machine_scan.sh                         # 无 root 降级�
 
 ## 测试用例与检测能力
 
-ARM64 的 `vmcore_repro` 五项用例覆盖混合位宽 qspinlock、模拟调度队列及真实 Linux 内核调用。使用 `--full-log` 可查看锁交棒次数、实体父链遍历深度和实际跨 NUMA 迁移次数。内核压力用例为 BETA。运行参数、错误签名和验证条件见[检测审查与修复记录](docs/reports/2026-12-04-vmcore-repro-audit.md)。
+ARM64 的 `vmcore_repro` 五项用例覆盖混合位宽 qspinlock、模拟调度队列及真实 Linux 内核调用。使用 `--full-log` 可查看锁交棒次数、实体父链遍历深度和实际跨 NUMA 迁移次数。内核压力用例为 BETA。运行参数、错误签名和验证条件原载检测审查与修复记录 `docs/reports/2026-12-04-vmcore-repro-audit.md`（已随 `fbb84c2b` 清理出库，git 历史 `fbb84c2b^` 可取回）。
 
 ### ARM64 spec 策略与默认用例集（2026-10-27 起）
 
-sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/SME2 扩展位 + **架构最大** VL/SVL 档位——向内核请求天花板并读回实际授予值；"当前 VL" ≠ "最大 VL"，sysctl 可能压低默认值）。默认测试集在**选择期**按每个用例声明的 `arm64_requires` 与 `arm64_min_vl_bits`（`framework/sandstone.h`）过滤，只保留芯片能执行的用例——默认用例数 **host-dependent**（SVE1 主机当前 565 PROD；无 SVE 鲲鹏 920 当前 458 PROD——各主机 `--quality=0`/`--quality=-1` 口径与全部带日期实测、merge 审计链见[用例计数台账](docs/evidence/test-count-ledger.md)）。
+sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/SME2 扩展位 + **架构最大** VL/SVL 档位——向内核请求天花板并读回实际授予值；"当前 VL" ≠ "最大 VL"，sysctl 可能压低默认值）。默认测试集在**选择期**按每个用例声明的 `arm64_requires` 与 `arm64_min_vl_bits`（`framework/sandstone.h`）过滤，只保留芯片能执行的用例——默认用例数 **host-dependent**（SVE1 主机当前 565 PROD；无 SVE 鲲鹏 920 当前 458 PROD——各主机 `--quality=0`/`--quality=-1` 口径与全部带日期实测、merge 审计链原载用例计数台账 `docs/evidence/test-count-ledger.md`（已随 `fbb84c2b` 清理出库，git 历史 `fbb84c2b^` 可取回））。
 
 - `-e` / `--test-list-file` **旁路过滤**：显式请求的用例仍会注册，能力不足时诚实 SKIP（附理由）。
 - **控制线程**在 `test_init` 前 pin 到芯片最大档（aux 线程与 worker 继承，init golden 与 run lane 档位一致）；每个 SVE/SVE2 worker 重新 pin 并校验读回——pin 被拒 = SKIP，读回不符 = FAIL。
@@ -382,7 +382,7 @@ sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/
 
 ### SVE 用例全 VL 验证矩阵（2026-10-30 收口）
 
-190 个 SVE 用例（tag∪name 枚举口径）× 128/256/512-bit 三档真实证据矩阵（570 格）：**560 pass（469 直绿 + 91 有界几何）+ 1 合法 SKIP + 9 gem5 边界格 + 0 FAIL**，本轮运动零测试代码缺陷。三档采集：128 = `SDCSHIELD_ARM64_SPEC_MAX_VL=128` 进程内降档、256 = 原生（各 2 seeds）、512 = gem5 SE 跑真二进制；证据钉在冻结基线 `12ccda540fd4`。范围限定（整机重启候选信号、clamp 下限证据强度限定、seed1/seed2 证据不对称披露）与逐腿分诊全链见[全 VL 战役证据](docs/evidence/sve-all-vl-campaign.md)（原始 matrix/triage 文件已随 31f6a99e 清理出库，git 历史 `31f6a99e^` 可取回）。
+190 个 SVE 用例（tag∪name 枚举口径）× 128/256/512-bit 三档真实证据矩阵（570 格）：**560 pass（469 直绿 + 91 有界几何）+ 1 合法 SKIP + 9 gem5 边界格 + 0 FAIL**，本轮运动零测试代码缺陷。三档采集：128 = `SDCSHIELD_ARM64_SPEC_MAX_VL=128` 进程内降档、256 = 原生（各 2 seeds）、512 = gem5 SE 跑真二进制；证据钉在冻结基线 `12ccda540fd4`。范围限定（整机重启候选信号、clamp 下限证据强度限定、seed1/seed2 证据不对称披露）与逐腿分诊全链原载全 VL 战役证据 `docs/evidence/sve-all-vl-campaign.md`（已随 `fbb84c2b` 清理出库，git 历史 `fbb84c2b^` 可取回；原始 matrix/triage 文件早已随 31f6a99e 清理出库，git 历史 `31f6a99e^` 可取回）。
 
 | 检测域 | 代表用例 | 检测能力 |
 |---|---|---|
@@ -394,7 +394,7 @@ sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/
 | 算术 / 大整数 | `adcx`、`adox`、`adcxlong`、`adcx_arm`、`bigint_mulx_arm`、`gmp_big*` | 进位/溢出链、GMP 大整数乘加、高汉明距离操作数压满加法器 |
 | CRC / 校验 | `crc32`、`isal_crc{32,64}_*`、`zpclmul*` | `crc32` 指令、isa-l CRC32/CRC64 各标准、zlib PCLMUL 折叠 |
 | 压缩 | `zlib*`、`zstd*`、`zfuzz`、`isal_igzip` | zlib/zstd 压缩-解压往返、各级别、fuzz、isa-l deflate/inflate 往返（`-O isal_igzip.level=0..3` 扫四套 match-finder 数据结构） |
-| 线性代数（Eigen） | `eigen_gemm_*`、`eigen_sparse`、`eigen_svd*`（含 `_cdouble_sve`；14 个 SVE 用例各有 `_sve2` 配套——armv8.2-a+sve2 编译目标（GCC 10+ 可编；march 切换与 objdump A/B 审计链见[SVE2 配套审计](docs/evidence/sve2-companion-objdump-audit.md)），门控 SVE2） | GEMM、稀疏 Cholesky、SVD（BDCSVD/Jacobi）施压 FMA/向量 |
+| 线性代数（Eigen） | `eigen_gemm_*`、`eigen_sparse`、`eigen_svd*`（含 `_cdouble_sve`；14 个 SVE 用例各有 `_sve2` 配套——armv8.2-a+sve2 编译目标（GCC 10+ 可编；march 切换与 objdump A/B 审计链原载 SVE2 配套审计 `docs/evidence/sve2-companion-objdump-audit.md`，已随 `fbb84c2b` 清理出库，git 历史 `fbb84c2b^` 可取回），门控 SVE2） | GEMM、稀疏 Cholesky、SVD（BDCSVD/Jacobi）施压 FMA/向量 |
 | 线性代数（OpenBLAS） | `openblas_dgemm`、`openblas_sgemm`、`openblas_zgemm`、`openblas_cgemm`、`openblas_lu` | NEON FMA 微内核 GEMM 四种 lane 组织，每迭代 copy/compute/verify；`openblas_lu` = LAPACK dgesv 主元分支 + 三重 golden 比对；knob 语义见「Test knob」总表 |
 | 超越函数（SLEEF） | `sleef_neon`、`sleef_sve` | 多项式 FMA 依赖链 × 宽向量，逐字节 golden 比对；u10 + u35 双精度档 + asin/atan/cbrt/log10/sinh/tanh/pow 函数族；`sleef_sve` 需 SVE 硬件（无则干净 skip），all-VL 128..1024-bit 真 VLA；足迹旋钮见「Test knob」总表 |
 | FFT（pocketfft） | `pocketfft_fft` | 复数 FFT + 实数 rfft 前向 golden 比对：位反转抽取重排 + 旋转因子 FMA 蝶形链；`-O pocketfft_fft.n=N` 扫因子谱系（pow2 / Bluestein 质数 / 混合 radix） |
@@ -419,7 +419,7 @@ sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/
 | 2 | PROD（默认）| `quality >= 2` | 571 |
 | | **合计** | | **689** |
 
-> 上表为 ARM64 gcc 构建的源码全量口径（2026-11-03 merge 复核，口径为构建出的 sdcshield 二进制 `tests` section 实例机械计数）。运行时实际数量随芯片 spec 过滤，各主机带日期实测、merge 审计与推算口径说明以实测为准——完整链见[用例计数台账](docs/evidence/test-count-ledger.md)，SVE2 配套的 WHILEWR 诚实边界与 gem5 功能验证链见[SVE2 配套审计](docs/evidence/sve2-companion-objdump-audit.md)。
+> 上表为 ARM64 gcc 构建的源码全量口径（2026-11-03 merge 复核，口径为构建出的 sdcshield 二进制 `tests` section 实例机械计数）。运行时实际数量随芯片 spec 过滤，各主机带日期实测、merge 审计与推算口径说明以实测为准——完整链与 SVE2 配套的 WHILEWR 诚实边界、gem5 功能验证链原载 `docs/evidence/` 台账与审计两文档（已随 `fbb84c2b` 清理出库，git 历史 `fbb84c2b^` 可取回）。
 
 - **BETA（`--quality=0`）**：`arm64_sdc`、`arm64_sdc_sve`、`arm_crypto`、`ist_sbaf`、`neon_add`、`neon_add_sve`、`sched_storm×4`、`sdc_fuzz_000`–`sdc_fuzz_099`（100 个 core179 复现器，2026-11-02 迁移）
 - **SKIP（`--quality=-1`）**：`eigen_svd_jacobi`、`eigen_svd_jacobi_cdouble`、`eigen_svd_jacobi_double`、`eigen_svd_jacobi_fvectors`、`eigen_svd_jacobi_sve`、`eigen_svd_jacobi_cdouble_sve`、`eigen_svd_jacobi_double_sve`、`eigen_svd_jacobi_fvectors_sve`、`eigen_svd_jacobi_sve2`、`eigen_svd_jacobi_cdouble_sve2`、`eigen_svd_jacobi_double_sve2`、`eigen_svd_jacobi_fvectors_sve2`

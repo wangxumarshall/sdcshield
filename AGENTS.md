@@ -35,6 +35,24 @@ Corruption）**——即计算不崩溃、但产生错误比特。其检测原�
    `git commit -s`，`Signed-off-by` 为最后一行，其后不得再有内容。
 5. **文档同步**：大颗粒度修改必须同步更新 `README.md` 与 `docs/` 下对应文档，确保内容 100% 准确。
 
+## 构建入口（AI 一切「编译 / 构建」请求的规范路径）
+
+- **aarch64 新环境的规范入口是 `./scripts/bootstrap.sh`**，不是裸 `meson setup`：五依赖
+  （openssl/openblas/sleef/isa-l/acl）从**仓内 tarball** 现场构建（本地自闭环，零外部
+  下载）→ `meson setup` / `--reconfigure` → `scripts/build.sh` → **vendored 硬校验门**。
+- **为什么必须走它**：`third-party/*/install/` 不入 git；`install/` 缺失时构建**照样绿**
+  （openssl/isa-l 回退系统库，openblas/sleef/acl 整族测试被静默禁用）——「构建 exit 0」
+  完全不等于「用上了 third-party」。bootstrap 的门把成功定义成可验证判据：build.ninja
+  含全部 third-party 路径、`ldd` 无动态 `libcrypto.so`、`openblas_/sleef_/acl_gemm/isal_`
+  四测试族在册——**任一缺失即 exit 1**。
+- **meson 的 vendored 探测是 setup 期一次性裁决**并缓存在 builddir：先 setup 后补依赖而
+  不 `--reconfigure` 会静默沿用旧裁决；bootstrap 对已配置 builddir 自动 reconfigure。
+  系统无 meson 时自动改用仓内 `third-party/meson/meson-0.59.4`（纯 Python）。
+- **x86-64 参考架构不走 bootstrap**（五个 build.sh 均为 linux-aarch64 目标）：按 README
+  直接 `meson setup`，保持不动。
+- 手动等价序列与逐依赖产物说明见 [README.md](README.md)「从源码构建」；构建并行度保护
+  （共享服务器 nproc/2 上限）见 `scripts/build.sh` 头注。
+
 ## 代码检视重点：SDC 激发能力
 
 SDC 检视的独特之处在于——不仅看代码「对不对」，更看它**是否真的能把计算单元逼出错比特**。

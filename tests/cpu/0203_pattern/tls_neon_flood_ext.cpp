@@ -3,9 +3,14 @@
 // tls_neon_flood_ext — tls_neon_flood 的 ext 化激发件（打/抓互补工程
 // 2/4，2026-12-10；底盘 = V5a TLS 件）。
 //
-// 角色定位：**打**方——带宽饱和形态钥匙候选（tpidr 基址路线上的极限
-// 密度纯读洪流），与原件（抓方：burst 尾比 + ROT-ALU 验证面）同窗互补，
+// 角色定位：**打**方——带宽饱和形态钥匙候选（TLS 阵地址域上的纯读
+// 洪流），与原件（抓方：burst 尾比 + ROT-ALU 验证面）同窗互补，
 // 绝不替换。原件一字未动。
+// 【诚实声明（2026-12-10 0203 跨机审计纠偏）】：块阵经指针数组钉死
+// 后，热循环走通用 [base+index] 寻址——mrs tpidr 仅入口物化一次
+// （objdump 实证 2 处），**不是** tpidr 密度路线；tpidr 密度轴由
+// 谱系 A 的 tls_index_vortex（asm 钉 mrs 直通）承担。本件实际轴 =
+// TLS 地址域 + L1/L2 供数的读洪流密度。
 //
 // ext 化三件套（承 1/4 件设计 + 首件静态审计升级的硬约束）：
 // 1. 热循环只跑被测访存指令——**多个 __thread 块**（TLS 块阵，非原
@@ -199,7 +204,7 @@ static int tls_neon_flood_ext_cleanup(struct test *test)
     return EXIT_SUCCESS;
 }
 
-DECLARE_TEST(tls_neon_flood_ext, "TLS read flood EXTENSION (0203 flood-ext project 2/4, chassis = V5a tls_neon_flood): pure ldr q stream over a multi-block __thread array (8192 blocks x 16B = 128KB/thread TLS block-matrix, compiler-materialized tpidr-relative addressing — the sequence-1 victim route itself), advancing address per load (fixes the parent's same-block forwarding-window boundary — every load is a fresh L1/L2-served fetch at tpidr density), hot loop carries ZERO RNG/compare/protocol (bandwidth-saturation key candidate on the tpidr route, complementary to the L3/DRAM axis of ldp_neon_flood_ext), golden verify out of loop every 20s (TLSF_EXT_VERIFY_SEC knob) + exit verify; expected = the read-only TLS matrix itself (never written post-init — no recompute blind spot); complements, never replaces, the burst-verified parent (the catcher); RED arm TLSF_EXT_RED flips one dst word with sticky block exemption; zero-sweep guard; house pins (single ldr q / str q asm forms, zero literal register numbers)")
+DECLARE_TEST(tls_neon_flood_ext, "TLS read flood EXTENSION (0203 flood-ext project 2/4, chassis = V5a tls_neon_flood): pure ldr q stream over a multi-block __thread array (8192 blocks x 16B = 128KB/thread TLS block-matrix), advancing address per load (fixes the parent's same-block forwarding-window boundary — every load is a fresh L1/L2-served fetch), hot loop carries ZERO RNG/compare/protocol (bandwidth-saturation key candidate on the TLS address domain, complementary to the L3/DRAM axis of ldp_neon_flood_ext; honest note 2026-12-10: the block matrix is accessed via pinned pointers so the loop runs generic [base+index] addressing — mrs tpidr materializes once at entry, this is NOT the tpidr-density route; that axis belongs to the lineage-A tls_index_vortex), golden verify out of loop every 20s (TLSF_EXT_VERIFY_SEC knob) + exit verify; expected = the read-only TLS matrix itself (never written post-init — no recompute blind spot); complements, never replaces, the burst-verified parent (the catcher); RED arm TLSF_EXT_RED flips one dst word with sticky block exemption; zero-sweep guard; house pins (single ldr q / str q asm forms, zero literal register numbers)")
     .groups = DECLARE_TEST_GROUPS(&group_math),
     .test_init = tls_neon_flood_ext_init,
     .test_run = tls_neon_flood_ext_run,

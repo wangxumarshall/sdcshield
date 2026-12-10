@@ -9,7 +9,7 @@
 // 同窗互补，绝不替换。原件一字未动。
 //
 // ext 化改法（按计划表：机制保留、比对出圈）：
-// 1. 热循环 = 机制灌注本体：mmap 批（PAGES_EXT=64 页 × 4KB = 256KB/
+// 1. 热循环 = 机制灌注本体：mmap 批（PAGES_EXT=64 页，页大小 sysconf 派生
 //    轮，8 倍于原件批量）→ fault-in 写（首触走蹦床）→ mprotect 双翻
 //    （PTE 走线流量）→ 钉死 ldr q 扫读全批 → munmap。**逐页比对
 //    出圈**：热循环内零 memcmp（原版每页 load_vec 后立即比对）；
@@ -48,8 +48,10 @@
 #if defined(__aarch64__)
 #include <arm_neon.h>
 
-#define PAGES_EXT        64          /* 每轮批深：64 页 × 4KB = 256KB（原件 8 页的 8 倍） */
-#define VWORDS_PER_PAGE  256         /* 每页 16B 向量数：4KB/16 */
+#define PAGES_EXT        64          /* 每轮批深：64 页（页大小运行时 sysconf 派生——零硬编码，
+                                     * 2026-12-10 0203 跨机审计抓红：VWORDS_PER_PAGE=256 硬编码
+                                     * 4KB 假设在 64KB 页机上每页只扫前 1/16，其余区域 golden
+                                     * 已记未读 → 终验确定性假红；本机 0102=4K 页测过不算过） */
 #define DEFAULT_VERIFY_SEC 20
 
 namespace {
@@ -136,7 +138,8 @@ static int trampoline_flood_ext_run(struct test *test, int cpu)
     }
     const size_t page_sz = (size_t)page_sz_l;
     const size_t batch_bytes = page_sz * PAGES_EXT;
-    const size_t vecs_total = PAGES_EXT * VWORDS_PER_PAGE;   /* 16B 向量数/轮 */
+    const size_t vecs_per_page = page_sz / 16;             /* 16B 向量数/页（sysconf 派生） */
+    const size_t vecs_total = PAGES_EXT * vecs_per_page;   /* 16B 向量数/轮 */
     const size_t words_total = 2 * vecs_total;               /* 64b 字数/轮 */
 
     /* 持久 RED 见证缓冲（注入轮冻结——跨轮存活到终验）+ 普通轮的
@@ -173,10 +176,11 @@ static int trampoline_flood_ext_run(struct test *test, int cpu)
          * golden，轮局部冻结表同步记） */
         for (size_t p = 0; p < PAGES_EXT; ++p) {
             uint64_t *pg = reinterpret_cast<uint64_t *>(pages + p * page_sz);
-            for (size_t w = 0; w < 2 * VWORDS_PER_PAGE; ++w)
+            const size_t words_per_page = page_sz / sizeof(uint64_t);
+            for (size_t w = 0; w < words_per_page; ++w)
                 pg[w] = random64();
-            memcpy(golden + p * 2 * VWORDS_PER_PAGE, pg,
-                   2 * VWORDS_PER_PAGE * sizeof(uint64_t));
+            memcpy(golden + p * words_per_page, pg,
+                   words_per_page * sizeof(uint64_t));
         }
 
         /* PTE 走线流量：双翻面（PROT_NONE 往返，无信号） */

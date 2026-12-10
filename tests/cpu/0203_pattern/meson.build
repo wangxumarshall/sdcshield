@@ -75,6 +75,7 @@ if host_machine.cpu_family() == 'aarch64'
         'chase_neon_numa.cpp',
         'chase_neon_tlbwalk.cpp',
         'ldp_neon_flood.cpp',
+        'ldp_neon_flood_ext.cpp',
         'ring_update_chase.cpp',
         'rw_flood_chase.cpp',
         'tls_neon_flood.cpp',

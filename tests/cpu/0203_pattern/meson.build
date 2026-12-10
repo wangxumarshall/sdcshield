@@ -79,6 +79,7 @@ if host_machine.cpu_family() == 'aarch64'
         'ring_update_chase.cpp',
         'rw_flood_chase.cpp',
         'tls_neon_flood.cpp',
+        'tls_neon_flood_ext.cpp',
         'trampoline_flood.cpp',
     )
 

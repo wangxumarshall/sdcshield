@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796841352163,
+  "lastUpdate": 1796933363866,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -6360,6 +6360,81 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 8.91,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "wangxumarshall",
+            "email": "wangxumarshall@qq.com"
+          },
+          "committer": {
+            "name": "wangxumarshall",
+            "email": "wangxumarshall@qq.com"
+          },
+          "id": "b7b9c48662331bc7f172751b6a0c36c22109ff66",
+          "message": "docs: unify repository instructions for coding agents\n\nSigned-off-by: wangxumarshall <wangxumarshall@qq.com>",
+          "timestamp": "2026-12-09T11:40:53Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/b7b9c48662331bc7f172751b6a0c36c22109ff66"
+        },
+        "date": 1796933361652,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 85808.413,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 44514.102,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 45.111,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 34.35,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 2.143,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 2.12,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 2.921,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 4.352,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 22294.416,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 2.09,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 11.743,
             "unit": "s"
           }
         ]

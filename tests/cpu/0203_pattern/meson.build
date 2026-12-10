@@ -76,6 +76,7 @@ if host_machine.cpu_family() == 'aarch64'
         # vortex 谱系 A（序列①②③现场形状直译——2026-12-01~03 建于
         # feat/memcpy-alu-neon-20261130，12-11 自该分支入库本目录）
         'chase_neon_vortex.cpp',
+        'tls_index_vortex.cpp',
         'chase_neon_numa.cpp',
         'chase_neon_tlbwalk.cpp',
         'ldp_neon_flood.cpp',

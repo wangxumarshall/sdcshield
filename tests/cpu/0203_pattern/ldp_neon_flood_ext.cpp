@@ -56,12 +56,13 @@
 #define DEFAULT_VERIFY_SEC 20     /* 校验出圈周期（用户指令口径） */
 
 namespace {
+/* 仅 init 冻结配置（run 只读）。全部可变 run 状态（sticky/sweeps/
+ * injected）为 run() 局部：全核多 worker 各持各份，零共享零竞争。
+ * 2026-12-10 静态审计修复：v1 把它们放 ExtData 被多线程并发写 = UB，
+ * 且全核 RED 下各线程注入互相覆盖 sticky、别人注入的损坏被 heal。 */
 struct ExtData {
     int verify_sec;
     bool red_inject;
-    bool sticky_active;   /* RED sticky：损坏块豁免重写 */
-    size_t sticky_pair;
-    uint64_t sweeps;
 };
 }
 
@@ -97,9 +98,6 @@ static int ldp_neon_flood_ext_init(struct test *test)
     if (const char *e = getenv("LDPF_EXT_VERIFY_SEC"))
         ed->verify_sec = atoi(e);      /* 权衡曲线扫描：1s/5s/20s 三档 */
     ed->red_inject = (getenv("LDPF_EXT_RED") != nullptr);
-    ed->sticky_active = false;
-    ed->sticky_pair = 0;
-    ed->sweeps = 0;
     test->data = ed;
     return EXIT_SUCCESS;
 #endif
@@ -112,7 +110,6 @@ static bool verify_out_of_loop(struct test *test, const uint64_t *dst,
 {
     for (size_t w = 0; w < 4 * SRC_VECS; ++w) {   /* 每向量对 4 字：全表 = 4*SRC_VECS 字 */
         if (dst[w] != src[w]) {
-            const size_t p = w / 2;
             report_fail_msg(
                 "%s data miscompare (verify#%llu sweep=%llu word=%zu "
                 "got=0x%016llx want=0x%016llx — ldp flood pair read "
@@ -149,13 +146,14 @@ static int ldp_neon_flood_ext_run(struct test *test, int cpu)
                  test->id);
         return EXIT_SKIP;
     }
-    for (size_t p = 0; p < 2 * SRC_VECS; ++p)
+    for (size_t p = 0; p < 4 * SRC_VECS; ++p)   /* 全表 4*SRC_VECS 字：半表填充会把上半表留成零页，stuck-at-zero 类故障在上半表盲 */
         src[p] = random64();
     memset(dst, 0x5A, SRC_VECS * 32);
 
-    uint64_t verifies = 0;
+    uint64_t verifies = 0, sweeps = 0;
     double last_verify = monotonic_sec();
-    bool injected = false;
+    bool injected = false, sticky_active = false;
+    size_t sticky_pair = 0;
 
     do {
         /* 热循环（ext 化核心）：LDP 对式洪流跨行推进，零 RNG 零比对
@@ -170,13 +168,13 @@ static int ldp_neon_flood_ext_run(struct test *test, int cpu)
         uint64x2_t *const srcv = reinterpret_cast<uint64x2_t *>(src);
         uint64x2_t *const dstv = reinterpret_cast<uint64x2_t *>(dst);
         for (size_t p = 0; p < PAIRS_PER_SWEEP; ++p) {
-            if (ed->sticky_active && p == ed->sticky_pair)
-                continue;   /* RED sticky：损坏对独占 32B，豁免无泄漏 */
+            if (sticky_active && p == sticky_pair)
+                continue;   /* RED sticky：损坏对独占 32B，豁免无泄漏（线程局部） */
             uint64x2_t a, b;
             load_pair(a, b, srcv + 2 * p);
             store_pair(dstv + 2 * p, a, b);
         }
-        ++ed->sweeps;
+        ++sweeps;
 
         if (ed->red_inject && !injected) {
             /* RED 臂：首 sweep 后翻 dst 一个字 + sticky 豁免整块——
@@ -184,14 +182,14 @@ static int ldp_neon_flood_ext_run(struct test *test, int cpu)
             const size_t pair = (size_t)(random64() % SRC_VECS);
             uint64_t *dw = reinterpret_cast<uint64_t *>(dstv) + 4 * pair;
             dw[0] = ~dw[0];   /* 该对首字——豁免的对 = 32B 独占，无邻居跨界 */
-            ed->sticky_pair = pair;
-            ed->sticky_active = true;
+            sticky_pair = pair;
+            sticky_active = true;
             injected = true;
         }
 
         const double now = monotonic_sec();
         if (ed->verify_sec > 0 && now - last_verify >= (double)ed->verify_sec) {
-            if (!verify_out_of_loop(test, dst, src, ed->sweeps, ++verifies)) {
+            if (!verify_out_of_loop(test, dst, src, sweeps, ++verifies)) {
                 free(src);
                 free(dst);
                 return EXIT_FAILURE;
@@ -201,14 +199,14 @@ static int ldp_neon_flood_ext_run(struct test *test, int cpu)
     } while (test_time_condition(test));
 
     /* 零参与守卫：no-op 静默 pass 是 bug。 */
-    if (ed->sweeps == 0) {
+    if (sweeps == 0) {
         report_fail_msg("%s: zero sweeps executed — no-op run", test->id);
         free(src);
         free(dst);
         return EXIT_FAILURE;
     }
     /* 退出终验：短窗也保证 >=1 次比对。 */
-    if (!verify_out_of_loop(test, dst, src, ed->sweeps, ++verifies)) {
+    if (!verify_out_of_loop(test, dst, src, sweeps, ++verifies)) {
         free(src);
         free(dst);
         return EXIT_FAILURE;

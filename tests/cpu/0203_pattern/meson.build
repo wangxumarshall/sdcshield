@@ -77,6 +77,7 @@ if host_machine.cpu_family() == 'aarch64'
         # feat/memcpy-alu-neon-20261130，12-11 自该分支入库本目录）
         'chase_neon_vortex.cpp',
         'tls_index_vortex.cpp',
+        'printk_text_vortex.cpp',
         'chase_neon_numa.cpp',
         'chase_neon_tlbwalk.cpp',
         'ldp_neon_flood.cpp',

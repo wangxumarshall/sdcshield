@@ -79,6 +79,7 @@ if host_machine.cpu_family() == 'aarch64'
         'tls_index_vortex.cpp',
         'printk_text_vortex.cpp',
         'printk_neon_vortex.cpp',
+        'tls_neon_vortex.cpp',
         'chase_neon_numa.cpp',
         'chase_neon_tlbwalk.cpp',
         'ldp_neon_flood.cpp',

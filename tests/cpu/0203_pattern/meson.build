@@ -81,6 +81,7 @@ if host_machine.cpu_family() == 'aarch64'
         'tls_neon_flood.cpp',
         'tls_neon_flood_ext.cpp',
         'trampoline_flood.cpp',
+        'trampoline_flood_ext.cpp',
     )
 
     pattern_lib = static_library(

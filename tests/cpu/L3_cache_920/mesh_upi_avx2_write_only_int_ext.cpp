@@ -62,8 +62,10 @@ struct TestData {
     std::atomic<uint64_t> thread_idx;
     int verify_sec;
     bool red_inject;
-    bool sticky_active;   /* RED 臂：损坏豁免重写，持续到比对点 */
-    size_t sticky_iter;   /* RED sticky：损坏元素所在迭代块基址（元素空间） */
+    /* sticky/sweeps 等 run 可变状态已下沉 run() 局部（2026-12-10 静态
+     * 审计修复：放共享 TestData 被全核多 worker 并发写 = UB，且全核
+     * RED 下各线程注入互相覆盖 sticky、别人注入的损坏被 heal——
+     * ldp_neon_flood_ext 同日同族病灶，两件同修）。 */
 };
 }
 
@@ -88,8 +90,6 @@ static int mesh_upi_avx2_write_only_int_ext_init(struct test *test) {
     if (const char *e = getenv("MESHWO_INT_EXT_VERIFY_SEC"))
         td->verify_sec = atoi(e);      /* 冒烟压短用；<=0 = 关周期比对（退出终验仍在） */
     td->red_inject = (getenv("MESHWO_INT_EXT_RED") != nullptr);
-    td->sticky_active = false;
-    td->sticky_iter = 0;
     test->data = td;
     return EXIT_SUCCESS;
 }
@@ -164,6 +164,8 @@ static int mesh_upi_avx2_write_only_int_ext_run(struct test *test, int cpu) {
     const size_t stride = (size_t)VECTOR_SIZE * STREAMS;
 
     uint64_t sweeps = 0, verifies = 0;
+    bool sticky_active = false;
+    size_t sticky_iter = 0;
     double last_verify = monotonic_sec();
     bool injected = false;
 
@@ -172,7 +174,7 @@ static int mesh_upi_avx2_write_only_int_ext_run(struct test *test, int cpu) {
          * vld1q->vaddq->vst1q 链 = 64 B 纯数据面，零 RNG 零内联比对。
          * RED sticky 豁免：被注坏向量跳过 store，损坏存活到比对点。 */
         for (size_t i = 0; i + stride <= (size_t)PER_THREAD_INTS; i += stride) {
-            if (td->sticky_active && i == td->sticky_iter)
+            if (sticky_active && i == sticky_iter)
                 continue;   /* RED sticky：该 64 B 迭代块豁免重写，损坏存活到比对点 */
             const int32x4_t v0 = vld1q_s32(src + i + 0 * VECTOR_SIZE);
             const int32x4_t v1 = vld1q_s32(src + i + 1 * VECTOR_SIZE);
@@ -196,8 +198,8 @@ static int mesh_upi_avx2_write_only_int_ext_run(struct test *test, int cpu) {
              * 被 RED 门实跑抓红（十门第 4 层价值三连实录）。 */
             const size_t elem = (size_t)(random64() % (uint64_t)PER_THREAD_INTS);
             dst[elem] = (int32_t)~(uint32_t)dst[elem];
-            td->sticky_iter = (elem / (VECTOR_SIZE * STREAMS)) * (VECTOR_SIZE * STREAMS);
-            td->sticky_active = true;
+            sticky_iter = (elem / (VECTOR_SIZE * STREAMS)) * (VECTOR_SIZE * STREAMS);
+            sticky_active = true;
             injected = true;
         }
 

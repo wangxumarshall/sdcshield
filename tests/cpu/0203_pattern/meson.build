@@ -59,6 +59,7 @@ if host_machine.cpu_family() == 'aarch64'
         # E2 族（L2/L3 滑窗+0x5A 污染+即时校验——11-07+memcpy+11-01
         # 三配方）5 件
         'rw_l2_slide.cpp',
+        'rw_l2_slide_ext.cpp',
         'rw_l2_slide_rnd.cpp',
         'rw_l2_slide_pingpong.cpp',
         'rw_l2_slide_alu.cpp',

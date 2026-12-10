@@ -112,6 +112,13 @@
 | V7 cascade_text_chase | ✅ 2026-12-04(单件,验证门全过,五注入臂含分层归因双向闭环) | 见 git log | — |
 | V12 trampoline_flood | ✅ 2026-12-04(单件,验证门全过,单线程先行风险纪律执行) | 见 git log | — |
 
+| **vortex 谱系 A（12-11 自 feat/memcpy-alu-neon-20261130 搬运,序列①②③现场形状直译）** | | | |
+| chase/tls_index/printk_text 三母件 | ✅ 2026-12-11(双门全过:全核 30s 零误报+RED 3 臂全红+objdump+逐字节还原 diff+zstd19) | d57c3d97/2ef3082d/39efa02e | — |
+| NEON 面 3 件(printk/tls_neon_vortex) | ✅ 2026-12-11(同门;STALE 历史追查臂) | 6beba268/78773d12 | — |
+| _intr rowmajor 钉装载 3 件 | ✅ 2026-12-11(同门+INJ4 ROT-ALU 第四臂) | cc96cd6f/b16d3a94/fda8b2eb | — |
+| fp64 双面 3 件 + _intr 3 件 | ✅ 2026-12-11(同门+INJ4 FP64-ALU 面) | 66352eaf..99f3bfab 六笔 | — |
+| chase_neon_mlp K2/K4/K8 三档 | ✅ 2026-12-11(三档全核门+RED 四臂分置三档+K8 objdump K 连硬门) | d2e79841 | — |
+
 实现优先级:V1→V4→V9→V6→V8→V5a/V5b→V10/V11→V3→V2→V7→V12。
 
 **全部完成(2026-12-04)**:13 件 19 件次全部落地+验证门全过+推送

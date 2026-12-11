@@ -118,6 +118,11 @@
 | _intr rowmajor 钉装载 3 件 | ✅ 2026-12-11(同门+INJ4 ROT-ALU 第四臂) | cc96cd6f/b16d3a94/fda8b2eb | — |
 | fp64 双面 3 件 + _intr 3 件 | ✅ 2026-12-11(同门+INJ4 FP64-ALU 面) | 66352eaf..99f3bfab 六笔 | — |
 | chase_neon_mlp K2/K4/K8 三档 | ✅ 2026-12-11(三档全核门+RED 四臂分置三档+K8 objdump K 连硬门) | d2e79841 | — |
+| **纯 C++ GPR 谱系(12-11,两 SDC 命中显形点 glibc memcmp 忠实形状,0203 审阅确认全矩阵空档)** | | | |
+| gpr_load_mlp_storm | ✅ 2026-12-11(8MB 风暴+双金身+memcmp 判决字段;20s+RED+objdump 40 ldp 零 NEON) | 0ee9ea35 | — |
+| cache_miss_gpr_load | ✅ 2026-12-11(64MB 跨页追逐 sysconf 动态页;逐跳 tag 寄存器直出+RED 双臂) | 3f049fe8 | — |
+| sync_gpr_burst | ✅ 2026-12-11(barrier 纯 C++ yield;-n1/全核双跑+RED;独立库禁向量化) | e1414e2d | — |
+| tls_branch_stress | ✅ 2026-12-11(noinline 调用返回×thread_local;objdump tpidr+stp/ldp lr 铁证+RED) | 261af7bd | — |
 
 实现优先级:V1→V4→V9→V6→V8→V5a/V5b→V10/V11→V3→V2→V7→V12。
 

@@ -90,8 +90,6 @@ if host_machine.cpu_family() == 'aarch64'
         'tls_neon_fp64_vortex_intr.cpp',
         'printk_neon_fp64_vortex_intr.cpp',
         'chase_neon_mlp.cpp',
-        'gpr_load_mlp_storm.cpp',
-        'cache_miss_gpr_load.cpp',
         'chase_neon_numa.cpp',
         'chase_neon_tlbwalk.cpp',
         'ldp_neon_flood.cpp',
@@ -125,5 +123,41 @@ if host_machine.cpu_family() == 'aarch64'
 
     sandstone_tests += [
         pattern_lib,
+    ]
+
+    # 纯 C++ GPR 谱系（2026-12-11 四件套）：零 asm 零 NEON 内建之外，
+    # 还必须禁编译器自动向量化——否则 GCC 把 8 槽连续归约模式自动
+    # 向量化成 ldr q + NEON 归约（gpr_load_mlp_storm 提交版实测 6 处
+    # ldr q 混入热循环），"纯 GPR"轴被静默换掉。独立库 per-file 生效，
+    # 不触碰 pattern_lib 其余 75 件的已验证编码。
+    gpr_storm_sources = files(
+        'gpr_load_mlp_storm.cpp',
+        'cache_miss_gpr_load.cpp',
+        'sync_gpr_burst.cpp',
+        # 'tls_branch_stress.cpp',   /* Task 4 落盘时启用 */
+    )
+    gpr_storm_lib = static_library(
+        'tests_0203_gpr_storm',
+        gpr_storm_sources,
+        build_by_default: false,
+        include_directories: [
+            framework_incdir,
+        ],
+        dependencies: [
+            boost_dep,
+        ],
+        cpp_args: [
+            debug_c_flags,
+            default_cpp_warn,
+            default_cpp_flags,
+            march_generic_flags,
+            '-march=armv8.1-a',
+            '-fno-tree-vectorize',
+            '-fno-tree-slp-vectorize',
+        ],
+    )
+
+    sandstone_tests += [
+        gpr_storm_lib,
     ]
 endif

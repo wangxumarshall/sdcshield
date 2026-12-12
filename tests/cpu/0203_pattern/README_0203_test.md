@@ -123,6 +123,7 @@
 | cache_miss_gpr_load | ✅ 2026-12-11(64MB 跨页追逐 sysconf 动态页;逐跳 tag 寄存器直出+RED 双臂) | 3f049fe8 | — |
 | sync_gpr_burst | ✅ 2026-12-11(barrier 纯 C++ yield;-n1/全核双跑+RED;独立库禁向量化) | e1414e2d | — |
 | tls_branch_stress | ✅ 2026-12-11(noinline 调用返回×thread_local;objdump tpidr+stp/ldp lr 铁证+RED) | 261af7bd | — |
+| gpr_multi_str{2,3} | ✅ 2026-12-12(写侧补位:同值多路 str+延迟终值+四归因链;RED 四臂全归因+objdump 背靠背双存) | 482f4b47 | — |
 
 实现优先级:V1→V4→V9→V6→V8→V5a/V5b→V10/V11→V3→V2→V7→V12。
 

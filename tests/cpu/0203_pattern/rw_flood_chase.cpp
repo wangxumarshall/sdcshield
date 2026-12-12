@@ -54,6 +54,7 @@
  */
 
 #include <sandstone.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -361,6 +362,226 @@ static int rw_flood_chase_run(struct test *test, int cpu)
     return EXIT_SUCCESS;
 #endif /* __aarch64__ */
 }
+
+/* ---- batch-1 directive 1.5: the same-address-pair write-flood variant ----
+ * Each quadruple-store group becomes TWO same-address PAIRS: pair A (stores
+ * #0/#1, dst[1]=dst[0]) carries value v, pair B (stores #2/#3, dst[3]=dst[2])
+ * carries v^0xA5 — same value WITHIN a pair (the dstr4 same-value flood shape
+ * preserved), distinct values BETWEEN pairs (the discriminator).  The
+ * next-round read-back asks "did the LAST group win": B's slot reading v
+ * (pair A's value) = the earlier pair's data won the last position —
+ * reorder/mis-steer evidence (hypothesis a'). */
+static int rw_flood_chase_waw_run(struct test *test, int cpu)
+{
+    (void)cpu;
+#if !defined(__aarch64__)
+    (void)test;
+    return EXIT_SKIP;
+#else
+    static_assert(K >= 2 && K <= SLOTS, "K rings must fit the slot table");
+
+    const size_t cargo_words = (size_t)((SLOTS - 1) * SLOT_STRIDE + CARGO_OFF + 16) / 8;
+    std::vector<uint64_t> cargo(cargo_words);
+    uint64_t *base = cargo.data();
+    std::vector<uint64_t> tbl(SLOTS);
+    for (size_t i = 0; i < SLOTS; ++i)
+        tbl[i] = (uint64_t)(i * SLOT_STRIDE);
+    std::vector<uint64_t> shadow(SLOTS * 2);
+    for (size_t i = 0; i < SLOTS * 2; ++i)
+        shadow[i] = random64();
+    for (size_t i = 0; i < SLOTS; ++i)
+        memcpy(base + (i * SLOT_STRIDE + CARGO_OFF) / 8, &shadow[i * 2], 16);
+
+    std::vector<uint64_t> scratch(SCRATCH_VECS * 2, 0x5A5A5A5A5A5A5A5AULL);
+    std::vector<uint64_t> temp(K * 2);
+    std::vector<uint64_t> results(K * 2);
+
+    /* write-flood destinations: per group TWO same-address pairs (slots
+     * A=g*4+0 and B=g*4+2 — the +1/+3 store slots alias them).  Init
+     * 0x5A-poisoned, one honest round written + shadowed. */
+    std::vector<uint64_t> wdst(W_TOTAL * 2, 0x5A5A5A5A5A5A5A5AULL);
+    std::vector<uint64_t> last_val(W_TOTAL * 2, 0);
+    for (size_t g = 0; g < W_GROUPS; ++g) {
+        uint64_t va[2] = { random64(), random64() };
+        uint64_t vb[2] = { va[0] ^ 0xA5A5A5A5A5A5A5A5ULL, va[1] ^ 0xA5A5A5A5A5A5A5A5ULL };
+        const size_t sa = (g * W_DESTS + 0) * 2;
+        const size_t sb = (g * W_DESTS + 2) * 2;
+        store_vec(&wdst[sa], *(const uint64x2_t *)va);
+        store_vec(&wdst[sa], *(const uint64x2_t *)va);   /* dst[1]=dst[0] */
+        store_vec(&wdst[sb], *(const uint64x2_t *)vb);
+        store_vec(&wdst[sb], *(const uint64x2_t *)vb);   /* dst[3]=dst[2] */
+        memcpy(&last_val[sa], va, sizeof(va));
+        memcpy(&last_val[sb], vb, sizeof(vb));
+    }
+
+    size_t round = 0;
+    TEST_LOOP(test, 1 << 16) {
+        const int phase = (int)(round & 3);
+
+        /* 0. WRITE-SIDE READ-BACK a full round later, with the
+         * same-address-pair attribution: each pair's slot must return ITS
+         * OWN value; the OTHER pair's value at a slot = the pair data
+         * crossed (reorder/mis-steer); ZERO/GARBAGE inherited. */
+        for (size_t g = 0; g < W_GROUPS; ++g) {
+            const size_t sa = (g * W_DESTS + 0) * 2;
+            const size_t sb = (g * W_DESTS + 2) * 2;
+            for (int which = 0; which < 2; ++which) {
+                const size_t s = which ? sb : sa;
+                const size_t other = which ? sa : sb;
+                const uint64x2_t back = load_vec(&wdst[s]);
+                uint64_t b[2];
+                memcpy(b, &back, sizeof(b));
+                if (b[0] != last_val[s] || b[1] != last_val[s + 1]) {
+                    const bool crossed = (b[0] == last_val[other]
+                                          && b[1] == last_val[other + 1]);
+                    if (b[0] == 0 && b[1] == 0)
+                        report_fail_msg("%s: WAW write-face read-back round=%zu "
+                                        "pair=%c ZERO capture (stores lost)",
+                                        test->id, round, which ? 'B' : 'A');
+                    else if (crossed)
+                        report_fail_msg("%s: WAW write-face read-back round=%zu "
+                                        "pair=%c got=0x%016lx%016lx — the OTHER "
+                                        "pair's value (want=0x%016lx%016lx) won "
+                                        "this slot: CROSS-PAIR store data "
+                                        "crossed (reorder/mis-steer evidence)",
+                                        test->id, round, which ? 'B' : 'A',
+                                        (unsigned long)b[1], (unsigned long)b[0],
+                                        (unsigned long)last_val[s + 1],
+                                        (unsigned long)last_val[s]);
+                    else
+                        report_fail_msg("%s: WAW write-face read-back round=%zu "
+                                        "pair=%c got=0x%016lx%016lx "
+                                        "want=0x%016lx%016lx — GARBAGE "
+                                        "(corrupted store or read-back)",
+                                        test->id, round, which ? 'B' : 'A',
+                                        (unsigned long)b[1], (unsigned long)b[0],
+                                        (unsigned long)last_val[s + 1],
+                                        (unsigned long)last_val[s]);
+                    return EXIT_FAILURE;
+                }
+            }
+        }
+
+        /* 1..4: the chase machinery verbatim (distinct-slot draw, goldens,
+         * dead load, K leg-1 issue). */
+        uint64_t want_idx[K];
+        for (size_t k = 0; k < K; ++k) {
+            size_t redraws = 0;
+            for (;;) {
+                const uint64_t d = random64() % SLOTS;
+                bool dup = false;
+                for (size_t j = 0; j < k; ++j)
+                    dup = dup || (want_idx[j] == d);
+                if (!dup) { want_idx[k] = d; break; }
+                if (++redraws > MAX_REDRAW) {
+                    report_fail_msg("%s: slot redraw budget exhausted at ring=%zu",
+                                    test->id, k);
+                    return EXIT_FAILURE;
+                }
+            }
+        }
+        uint64_t golden[K][2];
+        uint64_t src2[K][2];
+        uint64_t golden_op[K][2];
+        for (size_t k = 0; k < K; ++k) {
+            golden[k][0] = random64();
+            golden[k][1] = random64();
+            src2[k][0] = random64();
+            src2[k][1] = random64();
+            golden_op[k][0] = rot_op_scalar(golden[k][0], src2[k][0], phase);
+            golden_op[k][1] = rot_op_scalar(golden[k][1], src2[k][1], phase);
+            memcpy(base + (want_idx[k] * SLOT_STRIDE + CARGO_OFF) / 8, golden[k], 16);
+            memcpy(&shadow[want_idx[k] * 2], golden[k], 16);
+        }
+        (void)load_vec(&scratch[(round & (SCRATCH_VECS - 1)) * 2]);
+        uint64_t off[K];
+        for (size_t k = 0; k < K; ++k)
+            off[k] = load_u64(&tbl[want_idx[k]]) & OFFSET_MASK;
+
+        /* 5. WRITE FLOOD — the same-address-pair quadruple: pair A same
+         *    value v twice to one slot, pair B same value v^0xA5 twice to
+         *    another; between pairs the values differ (the discriminator). */
+        for (size_t g = 0; g < W_GROUPS; ++g) {
+            uint64_t va[2] = { random64(), random64() };
+            uint64_t vb[2] = { va[0] ^ 0xA5A5A5A5A5A5A5A5ULL,
+                               va[1] ^ 0xA5A5A5A5A5A5A5A5ULL };
+            const size_t sa = (g * W_DESTS + 0) * 2;
+            const size_t sb = (g * W_DESTS + 2) * 2;
+            store_vec(&wdst[sa], *(const uint64x2_t *)va);
+            store_vec(&wdst[sa], *(const uint64x2_t *)va);
+#ifdef INJ6    /* pair B's slot receives pair A's value while the shadow keeps
+                * vb — the CROSS arm (one-sided injection: shadow must NOT
+                * follow the injected data, or it compares self-consistent) */
+            if (g == 0) {
+                store_vec(&wdst[sb], *(const uint64x2_t *)va);
+                store_vec(&wdst[sb], *(const uint64x2_t *)va);
+            } else
+#endif
+            {
+                store_vec(&wdst[sb], *(const uint64x2_t *)vb);
+                store_vec(&wdst[sb], *(const uint64x2_t *)vb);
+            }
+            memcpy(&last_val[sa], va, sizeof(va));
+            memcpy(&last_val[sb], vb, sizeof(vb));
+        }
+
+        /* 6..8: PHASE B + stage-1 + stage-2 verbatim. */
+        uint64x2_t got[K];
+        for (size_t k = 0; k < K; ++k)
+            got[k] = load_vec(base + (off[k] + CARGO_OFF) / 8);
+        for (size_t k = 0; k < K; ++k) {
+            uint64_t back[2];
+            memcpy(back, &got[k], sizeof(back));
+            if (back[0] != golden[k][0] || back[1] != golden[k][1]) {
+                if (back[0] == 0 && back[1] == 0)
+                    report_fail_msg("%s: ring=%zu waw-flood cargo miscompare "
+                                    "round=%zu slot=%zu ZERO capture",
+                                    test->id, k, round, (size_t)want_idx[k]);
+                else
+                    report_fail_msg("%s: ring=%zu waw-flood cargo miscompare "
+                                    "round=%zu slot=%zu got=0x%016lx%016lx "
+                                    "want=0x%016lx%016lx — GARBAGE",
+                                    test->id, k, round, (size_t)want_idx[k],
+                                    (unsigned long)back[1], (unsigned long)back[0],
+                                    (unsigned long)golden[k][1],
+                                    (unsigned long)golden[k][0]);
+                return EXIT_FAILURE;
+            }
+        }
+        for (size_t k = 0; k < K; ++k) {
+            const uint64x2_t t = rot_op_vec(got[k], load_vec(src2[k]), phase);
+            vst1q_u64(&temp[k * 2], t);
+            vst1q_u64(&results[k * 2], t);
+            uint64_t lanes[2];
+            memcpy(lanes, &t, sizeof(lanes));
+            for (size_t j = 0; j < 2; ++j) {
+                if (lanes[j] != golden_op[k][j]) {
+                    report_fail_msg("%s: ring=%zu ROT-ALU miscompare round=%zu "
+                                    "phase=%d got=0x%016lx want=0x%016lx",
+                                    test->id, k, round, phase,
+                                    (unsigned long)lanes[j],
+                                    (unsigned long)golden_op[k][j]);
+                    return EXIT_FAILURE;
+                }
+            }
+        }
+        ++round;
+    }
+    return EXIT_SUCCESS;
+#endif /* __aarch64__ */
+}
+
+static int rw_waw_init(struct test *test) { (void)test; return EXIT_SUCCESS; }
+static int rw_waw_cleanup(struct test *test) { (void)test; return EXIT_SUCCESS; }
+
+DECLARE_TEST(rw_flood_chase_waw, "same-address-pair write flood around the dependent-chain chase (0203 batch-1 write-side arm): each quadruple-store group becomes TWO same-address pairs — pair A (dst[1]=dst[0]) stores value v twice to one slot, pair B (dst[3]=dst[2]) stores v^0xA5 twice to another (same value WITHIN a pair preserves the dstr4 same-value flood shape; distinct values BETWEEN pairs make ordering visible); the K=8 leg-1 fetches fly while the pairs hammer the store path; next-round read-back with pair attribution: a slot returning the OTHER pair's value = the pair data crossed (reorder/mis-steer evidence, the a' hypothesis face), ZERO = stores lost, GARBAGE = corruption; chase machinery (distinct-slot draw, stage-1 compare, stage-2 ROT-ALU) inherited; the original rw_flood_chase stays the pure-dstr4 control arm; house pins, random data, NEON cargo")
+    .groups = DECLARE_TEST_GROUPS(&group_math),
+    .test_init = rw_waw_init,
+    .test_run = rw_flood_chase_waw_run,
+    .test_cleanup = rw_waw_cleanup,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
+    .quality_level = TEST_QUALITY_BETA,
+END_DECLARE_TEST
 
 DECLARE_TEST(rw_flood_chase, "read-write both-directions flood around the dependent-chain chase (0203_test family variant V9): K=8 leg-1 fetches issued in flight, then — before any is consumed — 8 groups of back-to-back QUADRUPLE same-value stores (the dstr4 memcpy-broadcast x store-density shape) hammer the store path while the loads fly, the LSU running both directions saturated — the recipe shape closest to this machine's only 6/6-crashing load (memcpy_l2_cache_size, read/write mixed flood); write-side face: fresh random value per group per round, read back a FULL ROUND later (no store-to-load forwarding shelter) against a pure-C last_val shadow with ZERO/GARBAGE triage, 0x5A-poisoned init; read-side face inherited from the mlp chassis: stage-1 ZERO/WRONG-SLOT/GARBAGE triage with ring attribution + stage-2 ROT-ALU vs pure-scalar #373 golden + dead load at round top + back-to-back double store; house pins (single ldr q / ldr GPR / str q asm forms, compiler-allocated registers, zero literal register numbers), random data, NEON cargo; known boundary inherited: post-mask composed-address corruption is a wild-address crash, as it was for its victims")
     .groups = DECLARE_TEST_GROUPS(&group_math),

@@ -1,12 +1,19 @@
 // wr_shared.h — C 族五件共享底盘（0203_pattern 工程）。
 // 写后读回环：N 连写 → N 连读回核对（序列③"公告栏链"完整保真——
 // 零命中版只有 ldp 半保丢掉了写读核对）。值 = rnd^round^slot 派生。
+//
+// 批 1 规格 1.4（2026-12-12）：同槽 WAW 档——burst 新增 same_slot 模式
+//（env WR_WAW_SAME_SLOT=1 显式开，默认关不破坏原形态判读连续性）：
+// N 连写同地址、值随 s 演进 v_s = val(rnd,round,0)^s（异值链），N 连读
+// 回只验末值 v_{NW-1}；读回==v_k(k<NW-1)=更旧写覆盖末写（换序谱系，
+// 报文带 k 归位）；读回==异值=值损坏。wr5/wr8/wr16 三件一改三得。
 #ifndef WR_SHARED_H
 #define WR_SHARED_H
 
 #include <sandstone.h>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <sched.h>
 #include <unistd.h>
 
@@ -20,6 +27,7 @@ struct State {
     int      ncpu = 0;
     uint64_t *rounds = nullptr;
     uint64_t *bad_cnt = nullptr;
+    bool     same_slot = false;        // 批 1 同槽 WAW 档（env 开关）
 };
 
 static inline uint64_t val(uint64_t rnd, uint64_t round, int slot)
@@ -46,15 +54,66 @@ static inline int init(struct test *test)
     st->ncpu = ncpu;
     st->rounds = new uint64_t[ncpu]();
     st->bad_cnt = new uint64_t[ncpu]();
+    st->same_slot = (getenv("WR_WAW_SAME_SLOT") != nullptr);   // 批 1 档
     test->data = st;
     return EXIT_SUCCESS;
 }
 
 // N 连写→N 连读回（C 族核心序列）。写值/期望 val 派生。返回 false=坏。
+// same_slot=true 时走批 1 同槽 WAW 档（见头注）。
 template <int NW>
 static inline bool burst(uint64_t *z, uint64_t rnd, uint64_t round, int cpu,
-                         const char *id)
+                         const char *id, bool same_slot = false)
 {
+    if (same_slot) {
+        /* ---- 批 1 同槽 WAW 档：同址 N 连异值写，读回只验末值 ---- */
+        uint64_t vals[NW];
+        for (int s = 0; s < NW; ++s)
+            vals[s] = val(rnd, round, 0) ^ (uint64_t)s;
+#ifdef INJ1    /* 写序反转——换序谱系臂：读回退化为 v_0 */
+        for (int s = NW - 1; s >= 0; --s)
+            __asm__ volatile("str %0, [%1]" : : "r" (vals[s]), "r" (z)
+                             : "memory");
+#else
+        for (int s = 0; s < NW; ++s)
+            __asm__ volatile("str %0, [%1]" : : "r" (vals[s]), "r" (z)
+                             : "memory");
+#endif
+#ifdef INJ2    /* 末写值污染——值损坏臂 */
+        __asm__ volatile("str %0, [%1]" : : "r" (vals[NW - 1] ^ 0xA5A5A5A5A5A5A5A5ULL),
+                         "r" (z) : "memory");
+#endif
+        /* N 连读回（序列③形状保留），只验末值 */
+        uint64_t got = 0;
+        for (int s = 0; s < NW; ++s)
+            __asm__ volatile("ldr %0, [%1]" : "=r" (got) : "r" (z)
+                             : "memory");
+        if (got != vals[NW - 1]) {
+            int k = -1;
+            for (int s = 0; s < NW - 1; ++s)
+                if (got == vals[s]) { k = s; break; }
+            if (k >= 0)
+                report_fail_msg(
+                    "%s: same-slot WAW round %llu cpu %d got=%016llx "
+                    "last-want=%016llx — STALE-k=%d: the write of v_%d "
+                    "(an OLDER value) overwrote the last write — "
+                    "store-buffer reorder lineage",
+                    id, (unsigned long long)round, cpu,
+                    (unsigned long long)got,
+                    (unsigned long long)vals[NW - 1], k, k);
+            else
+                report_fail_msg(
+                    "%s: same-slot WAW round %llu cpu %d got=%016llx "
+                    "last-want=%016llx — VALUE-CORRUPTION: read-back "
+                    "matches no written value",
+                    id, (unsigned long long)round, cpu,
+                    (unsigned long long)got,
+                    (unsigned long long)vals[NW - 1]);
+            return false;
+        }
+        return true;
+    }
+
     // 写阶段：N 连写（asm 钉死写序——背靠背 str）。
     uint64_t vals[NW];
     for (int s = 0; s < NW; ++s)

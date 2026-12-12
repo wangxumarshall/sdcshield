@@ -16,7 +16,7 @@ static int c1_run(struct test *test, int /*cpu*/)
     uint64_t rnd = random64();
     uint64_t rounds = 0, bad = 0;
     do {
-        if (!wr::burst<5>(z, rnd, rounds, self_cpu, "wr5_reload"))
+        if (!wr::burst<5>(z, rnd, rounds, self_cpu, "wr5_reload", st->same_slot))
             ++bad;
         if (bad)
             break;

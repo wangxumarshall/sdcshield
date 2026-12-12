@@ -135,6 +135,7 @@ if host_machine.cpu_family() == 'aarch64'
         'cache_miss_gpr_load.cpp',
         'sync_gpr_burst.cpp',
         'tls_branch_stress.cpp',
+        'gpr_multi_str.cpp',
     )
     gpr_storm_lib = static_library(
         'tests_0203_gpr_storm',

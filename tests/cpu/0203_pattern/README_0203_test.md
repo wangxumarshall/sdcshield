@@ -124,6 +124,12 @@
 | sync_gpr_burst | ✅ 2026-12-11(barrier 纯 C++ yield;-n1/全核双跑+RED;独立库禁向量化) | e1414e2d | — |
 | tls_branch_stress | ✅ 2026-12-11(noinline 调用返回×thread_local;objdump tpidr+stp/ldp lr 铁证+RED) | 261af7bd | — |
 | gpr_multi_str{2,3} | ✅ 2026-12-12(写侧补位:同值多路 str+延迟终值+四归因链;RED 四臂全归因+objdump 背靠背双存) | 482f4b47 | — |
+| **批 1（12-12 晚，0203 出规格：多读末次+判决字段+同址 WAW）** | | | |
+| ldp_neon_flood_reread{2,3} | ✅ 2026-12-12(同源 N 次 burst 夹洪流只验末次;RED:CLEAN+TRANSIENT/DIRTY+PERSISTENT/死装载) | 16d7b1bb | 原件加死装载校验+环读回 verdict |
+| cascade_tls_chase_reread | ✅ 2026-12-12(TLS 双读末次门;RED:CLEAN/DIRTY/stage-1) | dfa95ef1 | 原件 stage-1 加双 verdict |
+| rot_consume_wb_waw{,_d1,_d3} | ✅ 2026-12-12(同址异值双存三档;RED:WAW-REORDER/VALUE-CORRUPTION;objdump 同基址双存) | 85f393ca | — |
+| wr_shared same_slot 档 | ✅ 2026-12-12(env WR_WAW_SAME_SLOT=1 开;RED:STALE-k/VALUE-CORRUPTION;wr5/8/16 一改三得) | b0543150 | — |
+| rw_flood_chase_waw | ✅ 2026-12-12(两同址对组间异值;RED:CROSS-PAIR;objdump str q 同基址双存) | 6b4de222 | — |
 
 实现优先级:V1→V4→V9→V6→V8→V5a/V5b→V10/V11→V3→V2→V7→V12。
 

@@ -60,6 +60,11 @@
  */
 
 #include <sandstone.h>
+
+
+
+
+
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -210,16 +215,37 @@ static int cascade_tls_chase_run(struct test *test, int cpu)
 
         /* 7. stage 1 — LSU face: byte-exact compare + triage carrying the
          *    WHOLE cascade chain (TLS want/got, folded slot) for layered
-         *    attribution. */
+         *    attribution.  Batch-1 directive B: every branch appends the
+         *    CLEAN/DIRTY verdict — a fresh re-read of the cargo slot and of
+         *    the TLS block vs their write-time goldens decides in-flight
+         *    (memory clean, registers wrong — hit2 locate signature) vs
+         *    resident/store-path (memory itself differs). */
         if (back[0] != golden[0] || back[1] != golden[1]) {
             const bool tls_bad = (got_tls[0] != want_tls0) || (got_tls[1] != want_tls1);
+            /* verdict evidence: fresh re-reads of the two memories */
+            const uint64x2_t cargo_re = load_vec(base + (want_slot * SLOT_STRIDE + CARGO_OFF) / 8);
+            uint64_t cargo_re_w[2];
+            memcpy(cargo_re_w, &cargo_re, sizeof(cargo_re_w));
+            const bool cargo_clean = cargo_re_w[0] == golden[0] && cargo_re_w[1] == golden[1];
+            const uint64x2_t tls_re = load_vec(tls_casc);
+            uint64_t tls_re_w[2];
+            memcpy(tls_re_w, &tls_re, sizeof(tls_re_w));
+            const bool tls_clean = tls_re_w[0] == want_tls0 && tls_re_w[1] == want_tls1;
+            const char *const cargo_verdict = cargo_clean
+                ? "cargo VERDICT: CLEAN (slot memory re-read matches golden — in-flight)"
+                : "cargo VERDICT: DIRTY (slot memory differs — store/memory path)";
+            const char *const tls_verdict = tls_clean
+                ? "tls VERDICT: CLEAN (TLS re-read matches write — in-flight)"
+                : "tls VERDICT: DIRTY (TLS block differs from write — resident)";
             if (back[0] == 0 && back[1] == 0) {
                 report_fail_msg("%s: cascade TLS->chase NEON cargo miscompare "
                                 "round=%zu want slot=%zu ZERO capture "
-                                "(tls want=0x%016lx%016lx got=0x%016lx%016lx)",
+                                "(tls want=0x%016lx%016lx got=0x%016lx%016lx) "
+                                "%s; %s",
                                 test->id, round, want_slot,
                                 (unsigned long)want_tls1, (unsigned long)want_tls0,
-                                (unsigned long)got_tls[1], (unsigned long)got_tls[0]);
+                                (unsigned long)got_tls[1], (unsigned long)got_tls[0],
+                                cargo_verdict, tls_verdict);
             } else {
                 /* wrong-slot hunt: locate the read-back among all slots'
                  * shadows — a folded garbage offset lands on a real slot */
@@ -233,7 +259,7 @@ static int cascade_tls_chase_run(struct test *test, int cpu)
                                     "round=%zu WRONG-SLOT capture (got matches "
                                     "slot=%ld cargo; want slot=%zu; tls want=0x%016lx "
                                     "got=0x%016lx) — %s got=0x%016lx%016lx "
-                                    "want=0x%016lx%016lx",
+                                    "want=0x%016lx%016lx %s; %s",
                                     test->id, round, hit_slot, want_slot,
                                     (unsigned long)want_tls0, (unsigned long)got_tls[0],
                                     tls_bad ? "corruption on the SEQUENCE-1 TLS leg "
@@ -241,17 +267,19 @@ static int cascade_tls_chase_run(struct test *test, int cpu)
                                              "corruption on the SEQUENCE-2 table/compose "
                                              "leg (TLS read-back clean)",
                                     (unsigned long)back[1], (unsigned long)back[0],
-                                    (unsigned long)golden[1], (unsigned long)golden[0]);
+                                    (unsigned long)golden[1], (unsigned long)golden[0],
+                                    cargo_verdict, tls_verdict);
                 else
                     report_fail_msg("%s: cascade TLS->chase NEON cargo miscompare "
                                     "round=%zu slot=%zu got=0x%016lx%016lx "
                                     "want=0x%016lx%016lx — GARBAGE (in-flight raw "
                                     "corruption on the pinned leg-3 NEON load; tls "
-                                    "want=0x%016lx got=0x%016lx)",
+                                    "want=0x%016lx got=0x%016lx) %s; %s",
                                     test->id, round, want_slot,
                                     (unsigned long)back[1], (unsigned long)back[0],
                                     (unsigned long)golden[1], (unsigned long)golden[0],
-                                    (unsigned long)want_tls0, (unsigned long)got_tls[0]);
+                                    (unsigned long)want_tls0, (unsigned long)got_tls[0],
+                                    cargo_verdict, tls_verdict);
             }
             return EXIT_FAILURE;
         }
@@ -291,7 +319,172 @@ static int cascade_tls_chase_run(struct test *test, int cpu)
 #endif /* __aarch64__ */
 }
 
-DECLARE_TEST(cascade_tls_chase, "sequence-1 x sequence-2 cascade (0203_test family variant V6): the two highest-frequency victim shapes chained head-to-tail — the TLS name-tag read (mrs-addressed thread block, house-pinned 128-bit load, its read-back playing the role thread_num played for the six-SIGSEGV victims) feeds DIRECTLY into the champion chain (the read-back picks the table entry, the entry composes the address, the NEON fetch collects the cargo) — a corrupted TLS read-back propagates THREE hops before surfacing, and the triage message carries the whole chain (want/got TLS, folded slot) for layered attribution: tls want!=got blames the sequence-1 leg, a clean TLS read-back blames the sequence-2 table/compose leg; stage-1 ZERO/WRONG-SLOT/GARBAGE triage against the all-slots shadow + stage-2 ROT-ALU face vs pure-scalar #373 golden + dead load at round top + back-to-back double store; house pins (single ldr q / ldr GPR asm forms, compiler-allocated registers, zero literal register numbers), fresh random TLS data every round, NEON cargo; cascade boundary disclosed: the TLS read-back is consumed by the chain, not pre-compared — attribution is by the chain values in the message; known boundary inherited: post-mask composed-address corruption is a wild-address crash, as it was for its victims")
+/* ---- batch-1 directive A/B: the TLS multi-read deferred-final arm ---------
+ * leg-0 loads the TLS block TWICE: read#1 feeds the chain (the original
+ * consumption — six-SIGSEGV victim shape), the FULL cascade chain runs as the
+ * interposed load between the two reads, then read#2 is the ONLY verified
+ * gate.  The fail message carries read#1/read#2/want — read#1 wrong + read#2
+ * clean = transient in-flight (the chain's own faces would have caught #1);
+ * both wrong = persistent/resident.  Verdict: a third fresh TLS read vs the
+ * write-time golden decides CLEAN (in-flight) / DIRTY (resident). */
+static int cascade_tls_chase_reread_run(struct test *test, int cpu)
+{
+    (void)cpu;
+#if !defined(__aarch64__)
+    (void)test;
+    return EXIT_SKIP;
+#else
+    const size_t cargo_words = (size_t)((SLOTS - 1) * SLOT_STRIDE + CARGO_OFF + 16) / 8;
+    std::vector<uint64_t> cargo(cargo_words);
+    uint64_t *base = cargo.data();
+    std::vector<uint64_t> tbl(SLOTS);
+    for (size_t i = 0; i < SLOTS; ++i)
+        tbl[i] = (uint64_t)(i * SLOT_STRIDE);
+    std::vector<uint64_t> shadow(SLOTS * 2);
+    for (size_t i = 0; i < SLOTS * 2; ++i)
+        shadow[i] = random64();
+    for (size_t i = 0; i < SLOTS; ++i)
+        memcpy(base + (i * SLOT_STRIDE + CARGO_OFF) / 8, &shadow[i * 2], 16);
+    std::vector<uint64_t> scratch(SCRATCH_VECS * 2, 0x5A5A5A5A5A5A5A5AULL);
+    std::vector<uint64_t> temp(2);
+    std::vector<uint64_t> results(2);
+
+    size_t round = 0;
+    TEST_LOOP(test, 1 << 16) {
+        const int phase = (int)(round & 3);
+
+        /* 1. refresh the TLS block — the write-time values are the goldens */
+        const uint64_t want_tls0 = random64();
+        const uint64_t want_tls1 = random64();
+        tls_casc[0] = want_tls0;
+        tls_casc[1] = want_tls1;
+        const size_t want_slot = (size_t)(want_tls0 & SLOT_MASK);
+
+        /* 2. fresh cargo + second source + scalar golden at the intended slot */
+        uint64_t golden[2];
+        uint64_t src2[2];
+        uint64_t golden_op[2];
+        {
+            golden[0] = random64(); golden[1] = random64();
+            src2[0] = random64();   src2[1] = random64();
+            golden_op[0] = rot_op_scalar(golden[0], src2[0], phase);
+            golden_op[1] = rot_op_scalar(golden[1], src2[1], phase);
+            memcpy(base + (want_slot * SLOT_STRIDE + CARGO_OFF) / 8, golden, 16);
+            memcpy(&shadow[want_slot * 2], golden, 16);
+        }
+
+        /* 3. dead load at the top (family signature, value discarded here) */
+        (void)load_vec(&scratch[(round & (SCRATCH_VECS - 1)) * 2]);
+
+        /* 4. TLS read#1 — feeds the chain (the original consumption) */
+        const uint64x2_t tls1_v = load_vec(tls_casc);
+        uint64_t read1[2];
+        memcpy(read1, &tls1_v, sizeof(read1));
+        const size_t got_slot = (size_t)(read1[0] & SLOT_MASK);
+
+        /* 5. the chain legs — the interposed load between the two TLS reads */
+        uint64_t off_use = load_u64(&tbl[got_slot]) & OFFSET_MASK;
+        const uint64x2_t got = load_vec(base + (off_use + CARGO_OFF) / 8);
+        uint64_t back[2];
+        memcpy(back, &got, sizeof(back));
+#ifdef INJ8    /* the reread copy's own stage-1 arm: cargo garbage */
+        back[0] = 0xfeedfacecafebabeULL; back[1] = 0xdeadbeefdeadbeefULL;
+#endif
+
+        /* 6. stage-1 LSU face (with the batch-1 verdict fields) */
+        if (back[0] != golden[0] || back[1] != golden[1]) {
+            const bool tls_bad = (read1[0] != want_tls0) || (read1[1] != want_tls1);
+            const uint64x2_t cargo_re = load_vec(base + (want_slot * SLOT_STRIDE + CARGO_OFF) / 8);
+            uint64_t cargo_re_w[2];
+            memcpy(cargo_re_w, &cargo_re, sizeof(cargo_re_w));
+            const bool cargo_clean = cargo_re_w[0] == golden[0] && cargo_re_w[1] == golden[1];
+            report_fail_msg("%s: reread stage-1 cargo miscompare round=%zu slot=%zu "
+                            "got=0x%016lx%016lx want=0x%016lx%016lx tls read#1=0x%016lx "
+                            "%s — %s",
+                            test->id, round, want_slot,
+                            (unsigned long)back[1], (unsigned long)back[0],
+                            (unsigned long)golden[1], (unsigned long)golden[0],
+                            (unsigned long)read1[0],
+                            tls_bad ? "(sequence-1 TLS leg)" : "(sequence-2 leg)",
+                            cargo_clean ? "cargo VERDICT: CLEAN (slot memory re-read "
+                                           "matches golden — in-flight)"
+                                        : "cargo VERDICT: DIRTY (slot memory differs "
+                                           "— store/memory path)");
+            return EXIT_FAILURE;
+        }
+
+        /* 7. TLS read#2 — the DEFERRED-FINAL gate: a fresh load of the same
+         *    block AFTER the whole chain; only this read is the TLS gate. */
+#ifdef INJ7    /* TLS block clobbered in memory AFTER the chain — the DIRTY arm:
+                * read#1 and the chain ran clean, the deferred read sees dirt */
+        tls_casc[0] = want_tls0 ^ 0x1;
+#endif
+        const uint64x2_t tls2_v = load_vec(tls_casc);
+        uint64_t read2[2];
+        memcpy(read2, &tls2_v, sizeof(read2));
+#ifdef INJ6    /* read#2's register value bitten — the CLEAN arm */
+        read2[0] ^= 0x1;
+#endif
+        if (read2[0] != want_tls0 || read2[1] != want_tls1) {
+            const uint64x2_t tls3_v = load_vec(tls_casc);
+            uint64_t read3[2];
+            memcpy(read3, &tls3_v, sizeof(read3));
+            const bool mem_clean = read3[0] == want_tls0 && read3[1] == want_tls1;
+            report_fail_msg("%s: TLS multi-read deferred-final miscompare round=%zu "
+                            "tls read#1=0x%016lx%016lx read#2=0x%016lx%016lx "
+                            "want=0x%016lx%016lx %s — %s",
+                            test->id, round,
+                            (unsigned long)read1[1], (unsigned long)read1[0],
+                            (unsigned long)read2[1], (unsigned long)read2[0],
+                            (unsigned long)want_tls1, (unsigned long)want_tls0,
+                            mem_clean ? "VERDICT: CLEAN (third re-read matches write — "
+                                         "read#2 bitten in flight)"
+                                      : "VERDICT: DIRTY (TLS block differs from write — "
+                                         "resident corruption)",
+                            (read1[0] == want_tls0 && read1[1] == want_tls1)
+                                ? "TRANSIENT: read#1 clean, read#2 wrong — the "
+                                  "deferred load was bitten in flight"
+                                : "PERSISTENT: both TLS reads wrong");
+            return EXIT_FAILURE;
+        }
+
+        /* 8. stage-2 ROT-ALU face */
+        {
+            const uint64x2_t t = rot_op_vec(got, load_vec(src2), phase);
+            vst1q_u64(&temp[0], t);
+            vst1q_u64(&results[0], t);
+            uint64_t lanes[2];
+            memcpy(lanes, &t, sizeof(lanes));
+            for (size_t j = 0; j < 2; ++j) {
+                if (lanes[j] != golden_op[j]) {
+                    report_fail_msg("%s: reread ROT-ALU miscompare round=%zu "
+                                    "phase=%d got=0x%016lx want=0x%016lx",
+                                    test->id, round, phase,
+                                    (unsigned long)lanes[j],
+                                    (unsigned long)golden_op[j]);
+                    return EXIT_FAILURE;
+                }
+            }
+        }
+        ++round;
+    }
+    return EXIT_SUCCESS;
+#endif /* __aarch64__ */
+}
+
+static int cascade_reread_init(struct test *test) { (void)test; return EXIT_SUCCESS; }
+static int cascade_reread_cleanup(struct test *test) { (void)test; return EXIT_SUCCESS; }
+
+DECLARE_TEST(cascade_tls_chase_reread, "sequence-1 TLS multi-read deferred-final arm (batch-1): the TLS name-tag block loaded TWICE — read#1 feeds the cascade chain exactly as in the original (the six-SIGSEGV victim shape), the full chain (table leg, compose, NEON cargo fetch, stage-1 compare, ROT-ALU) is the interposed load, then read#2 is the ONLY verified TLS gate; fail message carries read#1/read#2/want so transient-vs-persistent is answered in one line, plus the CLEAN/DIRTY verdict from a third fresh re-read vs the write-time golden (CLEAN = read#2 bitten in flight, hit2 signature; DIRTY = resident block corruption); stage-1 face with cargo verdict retained; the original cascade_tls_chase remains the single-read control arm")
+    .groups = DECLARE_TEST_GROUPS(&group_math),
+    .test_init = cascade_reread_init,
+    .test_run = cascade_tls_chase_reread_run,
+    .test_cleanup = cascade_reread_cleanup,
+    .fracture_loop_count = -1,   /* never fracture (arm_add convention) */
+    .quality_level = TEST_QUALITY_BETA,
+END_DECLARE_TEST
+
+DECLARE_TEST(cascade_tls_chase, "sequence-1 x sequence-2 cascade (0203_test family variant V6): the two highest-frequency victim shapes chained head-to-tail — the TLS name-tag read (mrs-addressed thread block, house-pinned 128-bit load, its read-back playing the role thread_num played for the six-SIGSEGV victims) feeds DIRECTLY into the champion chain (the read-back picks the table entry, the entry composes the address, the NEON fetch collects the cargo) — a corrupted TLS read-back propagates THREE hops before surfacing, and the triage message carries the whole chain (want/got TLS, folded slot) for layered attribution: tls want!=got blames the sequence-1 leg, a clean TLS read-back blames the sequence-2 table/compose leg; stage-1 ZERO/WRONG-SLOT/GARBAGE triage against the all-slots shadow + stage-2 ROT-ALU face vs pure-scalar #373 golden + dead load at round top + back-to-back double store; every stage-1 branch carries the batch-1 CLEAN/DIRTY verdicts (fresh cargo-slot and TLS re-reads vs write-time goldens: memory clean + wrong registers = in-flight, memory differs = store/resident path); house pins (single ldr q / ldr GPR asm forms, compiler-allocated registers, zero literal register numbers), fresh random TLS data every round, NEON cargo; cascade boundary disclosed: the TLS read-back is consumed by the chain, not pre-compared — attribution is by the chain values in the message; known boundary inherited: post-mask composed-address corruption is a wild-address crash, as it was for its victims")
     .groups = DECLARE_TEST_GROUPS(&group_math),
     .test_init = cascade_tls_chase_init,
     .test_run = cascade_tls_chase_run,

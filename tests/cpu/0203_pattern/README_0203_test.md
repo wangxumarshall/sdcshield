@@ -130,6 +130,9 @@
 | rot_consume_wb_waw{,_d1,_d3} | ✅ 2026-12-12(同址异值双存三档;RED:WAW-REORDER/VALUE-CORRUPTION;objdump 同基址双存) | 85f393ca | — |
 | wr_shared same_slot 档 | ✅ 2026-12-12(env WR_WAW_SAME_SLOT=1 开;RED:STALE-k/VALUE-CORRUPTION;wr5/8/16 一改三得) | b0543150 | — |
 | rw_flood_chase_waw | ✅ 2026-12-12(两同址对组间异值;RED:CROSS-PAIR;objdump str q 同基址双存) | 6b4de222 | — |
+| **批 2（12-13，0203 瘦身版：per-core 复制+GPR 重读档）** | | | |
+| chase_neon_mlp_pc{2,4,8} | ✅ 2026-12-13(per-core 复制修并发度:186 vs 111 核 A/B 实测;RED 带 seed) | 8f52eca3 | 原 k{2,4,8} 共享对照 |
+| gpr_load_mlp_storm_reread{2,3} | ✅ 2026-12-13(多读末次门+verdict+seed;**有效性门 179 真命中 9 fail 全落 179 CLEAN+TRANSIENT+2 SEGV VA55:48**) | 4f5273e9 | — |
 
 实现优先级:V1→V4→V9→V6→V8→V5a/V5b→V10/V11→V3→V2→V7→V12。
 

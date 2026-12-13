@@ -57,9 +57,11 @@ static int ptms_run(struct test *test, int /*cpu*/)
 {
     auto *d = static_cast<msx::Data *>(test->data);
     const int self = sched_getcpu();
-    if (self < 0 || self >= d->ncpu || (size_t)self >= msx::MAX_CPUS_GUESS)
+    if (self < 0)
         return EXIT_SUCCESS;
-    uint64_t *z = msx::zone_of(d, self);
+    /* per-worker PRIVATE zone (batch-2 pc precedent — see variants note) */
+    std::vector<uint64_t> zpriv(d->zone_groups * d->group_elems, 0);
+    uint64_t *z = zpriv.data();
 
     /* the corpse-shaped ring buffer (write pointer + mask wrap) */
     std::vector<uint64_t> ring((RING_MASK + 1) / 8 + 8, 0);  /* +8 slack: the five-store at the wrap writes up to 32B past (inherited from the original corpse geometry) */
@@ -78,7 +80,7 @@ static int ptms_run(struct test *test, int /*cpu*/)
         memcpy(golden_snap, golden, sizeof(golden));   /* write-time SNAPSHOT */
 
         /* 2. poison the N target slots — a lost write reads 0x5A */
-        const size_t group = msx::group_of(round) % d->zone_groups;
+        const size_t group = msx::group_of(round, self) % d->zone_groups;
         const size_t base = group * N;
         for (int k = 0; k < N; ++k)
             z[base + k] = msx::POISON;

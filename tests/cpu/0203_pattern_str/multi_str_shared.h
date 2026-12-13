@@ -106,9 +106,17 @@ static inline uint64_t *zone_of(Data *d, int self)
 {
     return d->zone + (size_t)self * d->zone_groups * d->group_elems;
 }
-static inline size_t group_of(uint64_t round)
+static inline size_t group_of(uint64_t round, int self)
 {
-    return (size_t)((round * 7919u + (round >> 16)) & 1023u);
+    /* group advances per round within the worker's OWN zone slice
+     * (zone_of already strides by self — no cross-worker term needed;
+     * the v2/v3 all-core race came from worker-pair collision deltas in
+     * the *7919 mixer, not from sharing).  Plain round modulo: a group
+     * is reused after zone_groups(1024) rounds — beyond every defer
+     * window (defer_long 64 / rls 16), so pending records never see
+     * their slots rewritten before verification. */
+    (void)self;
+    return (size_t)(round % 1024u);
 }
 
 /* fail-time four-way attribution, one packed message (first-call-aborts

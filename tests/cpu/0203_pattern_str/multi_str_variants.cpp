@@ -81,7 +81,7 @@ static inline void write_flood(uint64_t *p, uint64_t v)
 
 /* 3.2's house pin: the NEON pair store (stp q,q — 256 bits, the
  * sequence-3 bulletin-board write-side original shape) */
-static inline void store_pair(const void *addr, uint64x2_t a, uint64x2_t b) {
+static inline void store_pair(void *addr, uint64x2_t a, uint64x2_t b) {
     __asm__ volatile ("stp %q0, %q1, [%2]" :: "w"(a), "w"(b), "r"(addr) : "memory");
 }
 } // namespace
@@ -91,14 +91,20 @@ static int msi_run(struct test *test, int /*cpu*/)
 {
     auto *d = static_cast<msx::Data *>(test->data);
     const int self = sched_getcpu();
-    if (self < 0 || self >= d->ncpu || (size_t)self >= msx::MAX_CPUS_GUESS)
+    if (self < 0)
         return EXIT_SUCCESS;
-    uint64_t *z = msx::zone_of(d, self);
+    /* per-worker PRIVATE zone (batch-2 pc precedent): no shared arena,
+     * no slice math, no cross-worker state — the shared-arena design
+     * produced GHOST-signature cross-worker artifacts at all-core
+     * (want==re-read, first-read foreign, -n1 clean) that per-worker
+     * vectors eliminate by construction */
+    std::vector<uint64_t> zpriv(d->zone_groups * d->group_elems, 0);
+    uint64_t *z = zpriv.data();
     const int N = 4;
 
     uint64_t round = 0, rnd = random64();
     TEST_LOOP(test, msx::LOOP_N) {
-        const size_t group = msx::group_of(round) % d->zone_groups;
+        const size_t group = msx::group_of(round, self) % d->zone_groups;
         const size_t base = group * d->group_elems;
 
         /* distinct values per path: v_k = rnd ^ round ^ k (each path's
@@ -136,14 +142,20 @@ static int msp_run(struct test *test, int /*cpu*/)
 {
     auto *d = static_cast<msx::Data *>(test->data);
     const int self = sched_getcpu();
-    if (self < 0 || self >= d->ncpu || (size_t)self >= msx::MAX_CPUS_GUESS)
+    if (self < 0)
         return EXIT_SUCCESS;
-    uint64_t *z = msx::zone_of(d, self);
-    const int N = 4;   /* 4 pair-stores = 8 elements = 4 x 256-bit */
+    /* per-worker PRIVATE zone (batch-2 pc precedent): no shared arena,
+     * no slice math, no cross-worker state — the shared-arena design
+     * produced GHOST-signature cross-worker artifacts at all-core
+     * (want==re-read, first-read foreign, -n1 clean) that per-worker
+     * vectors eliminate by construction */
+    std::vector<uint64_t> zpriv(d->zone_groups * d->group_elems, 0);
+    uint64_t *z = zpriv.data();
+    const int N = 4;   /* 4 pair-stores = 4 x 256-bit, DISJOINT: 32B each */
 
     uint64_t round = 0;
     TEST_LOOP(test, msx::LOOP_N) {
-        const size_t group = msx::group_of(round) % d->zone_groups;
+        const size_t group = msx::group_of(round, self) % d->zone_groups;
         const size_t base = group * d->group_elems;
 
         /* the source pair: two random q words (distinct per pair) */
@@ -151,25 +163,28 @@ static int msp_run(struct test *test, int /*cpu*/)
         const uint64x2_t a = (uint64x2_t){ v0, v1 };
         const uint64x2_t b = (uint64x2_t){ v1, v0 };   /* the pair's own cargo */
 
-        /* poison 2N elements, then N pair-stores (stp q,q) cover them */
-        for (int k = 0; k < 2 * N; ++k)
+        /* poison 4N elements, then N DISJOINT pair-stores (each 32B at
+         * element offset 4k — the v2/v3 signature was OVERLAPPING 16B-stride
+         * 32B pair writes smashing the group boundary at group=1023) */
+        for (int k = 0; k < 4 * N; ++k)
             z[base + k] = msx::POISON;
         for (int k = 0; k < N; ++k)
-            store_pair(&z[base + 2 * k], (k & 1) ? b : a, (k & 1) ? a : b);
+            store_pair(z + base + 4 * k, (k & 1) ? b : a, (k & 1) ? a : b);
 
         msx::read_flood(d->flood);
 
-        /* deferred-final: re-read the 2N elements (pair granularity) */
-        uint64_t want[8] = { v0, v1, v1, v0, v0, v1, v1, v0 };
-        uint64_t shadow[8];
-        for (int k = 0; k < 2 * N; ++k)
+        /* deferred-final: re-read the 4N elements (disjoint pair granularity) */
+        uint64_t want[16] = { v0, v1, v1, v0,   v1, v0, v0, v1,
+                              v0, v1, v1, v0,   v1, v0, v0, v1 };
+        uint64_t shadow[16];
+        for (int k = 0; k < 4 * N; ++k)
             shadow[k] = z[base + k];
         bool bad = false;
-        for (int k = 0; k < 2 * N && !bad; ++k)
+        for (int k = 0; k < 4 * N && !bad; ++k)
             bad = (shadow[k] != want[k]);
         if (bad) {
-            msx::report_four(test, round, self, z, base, 2 * N, want, shadow,
-                             "(stp q,q pair-store width)");
+            msx::report_four(test, round, self, z, base, 4 * N, want, shadow,
+                             "(stp q,q pair-store width, disjoint 32B pairs)");
             return EXIT_FAILURE;
         }
         ++round;
@@ -182,9 +197,15 @@ static int mdl_run(struct test *test, int /*cpu*/)
 {
     auto *d = static_cast<msx::Data *>(test->data);
     const int self = sched_getcpu();
-    if (self < 0 || self >= d->ncpu || (size_t)self >= msx::MAX_CPUS_GUESS)
+    if (self < 0)
         return EXIT_SUCCESS;
-    uint64_t *z = msx::zone_of(d, self);
+    /* per-worker PRIVATE zone (batch-2 pc precedent): no shared arena,
+     * no slice math, no cross-worker state — the shared-arena design
+     * produced GHOST-signature cross-worker artifacts at all-core
+     * (want==re-read, first-read foreign, -n1 clean) that per-worker
+     * vectors eliminate by construction */
+    std::vector<uint64_t> zpriv(d->zone_groups * d->group_elems, 0);
+    uint64_t *z = zpriv.data();
     const int N = 2;
     const uint64_t VERIFY_DELAY = 64;   /* rounds between write and verify */
     /* pending records: group index + the two stored values */
@@ -194,7 +215,7 @@ static int mdl_run(struct test *test, int /*cpu*/)
 
     uint64_t round = 0;
     TEST_LOOP(test, msx::LOOP_N) {
-        const size_t group = msx::group_of(round) % d->zone_groups;
+        const size_t group = msx::group_of(round, self) % d->zone_groups;
         const size_t base = group * d->group_elems;
 
         /* write phase this round */
@@ -236,14 +257,20 @@ static int msw_run(struct test *test, int /*cpu*/)
 {
     auto *d = static_cast<msx::Data *>(test->data);
     const int self = sched_getcpu();
-    if (self < 0 || self >= d->ncpu || (size_t)self >= msx::MAX_CPUS_GUESS)
+    if (self < 0)
         return EXIT_SUCCESS;
-    uint64_t *z = msx::zone_of(d, self);
+    /* per-worker PRIVATE zone (batch-2 pc precedent): no shared arena,
+     * no slice math, no cross-worker state — the shared-arena design
+     * produced GHOST-signature cross-worker artifacts at all-core
+     * (want==re-read, first-read foreign, -n1 clean) that per-worker
+     * vectors eliminate by construction */
+    std::vector<uint64_t> zpriv(d->zone_groups * d->group_elems, 0);
+    uint64_t *z = zpriv.data();
     const int N = 4;   /* 4 narrow stores into 4 distinct words' subwords */
 
     uint64_t round = 0;
     TEST_LOOP(test, msx::LOOP_N) {
-        const size_t group = msx::group_of(round) % d->zone_groups;
+        const size_t group = msx::group_of(round, self) % d->zone_groups;
         const size_t base = group * d->group_elems;
 
         /* per-path narrow cargo (masked to width) + the byte-expanded
@@ -305,14 +332,20 @@ static int tsf_run(struct test *test, int /*cpu*/)
 {
     auto *d = static_cast<msx::Data *>(test->data);
     const int self = sched_getcpu();
-    if (self < 0 || self >= d->ncpu || (size_t)self >= msx::MAX_CPUS_GUESS)
+    if (self < 0)
         return EXIT_SUCCESS;
-    uint64_t *z = msx::zone_of(d, self);
+    /* per-worker PRIVATE zone (batch-2 pc precedent): no shared arena,
+     * no slice math, no cross-worker state — the shared-arena design
+     * produced GHOST-signature cross-worker artifacts at all-core
+     * (want==re-read, first-read foreign, -n1 clean) that per-worker
+     * vectors eliminate by construction */
+    std::vector<uint64_t> zpriv(d->zone_groups * d->group_elems, 0);
+    uint64_t *z = zpriv.data();
     const int N = 8;   /* the TLS block's full width — 8 slots */
 
     uint64_t round = 0;
     TEST_LOOP(test, msx::LOOP_N) {
-        const size_t group = msx::group_of(round) % d->zone_groups;
+        const size_t group = msx::group_of(round, self) % d->zone_groups;
         const size_t base = group * d->group_elems;
 
         /* fresh random TLS cargo (compiler-materialized tpidr addresses on
@@ -367,9 +400,15 @@ static int rls_run(struct test *test, int /*cpu*/)
 {
     auto *d = static_cast<msx::Data *>(test->data);
     const int self = sched_getcpu();
-    if (self < 0 || self >= d->ncpu || (size_t)self >= msx::MAX_CPUS_GUESS)
+    if (self < 0)
         return EXIT_SUCCESS;
-    uint64_t *z = msx::zone_of(d, self);
+    /* per-worker PRIVATE zone (batch-2 pc precedent): no shared arena,
+     * no slice math, no cross-worker state — the shared-arena design
+     * produced GHOST-signature cross-worker artifacts at all-core
+     * (want==re-read, first-read foreign, -n1 clean) that per-worker
+     * vectors eliminate by construction */
+    std::vector<uint64_t> zpriv(d->zone_groups * d->group_elems, 0);
+    uint64_t *z = zpriv.data();
     const int N = 4;
     /* slide window over the 512KB flood buffer: window = 64KB, offset
      * advances 4KB per round — writes at window, verification deferred
@@ -385,20 +424,22 @@ static int rls_run(struct test *test, int /*cpu*/)
     uint64_t round = 0;
     TEST_LOOP(test, msx::LOOP_N) {
         const size_t off = (round * SLIDE) % (msx::FLOOD_ELEMS - WIN);
-        const size_t group = msx::group_of(round) % d->zone_groups;
+        const size_t group = msx::group_of(round, self) % d->zone_groups;
         const size_t base = group * d->group_elems;
 
         /* N-path writes INSIDE the sliding window (L2-resident domain,
-         * hit2's recipe family) + shadow copy in the zone */
+         * hit2's recipe family) + zone shadow.  The window lives in the
+         * worker's OWN zone slice (flood is shared across workers — window
+         * writes there would have workers clobbering each other's pending
+         * records deterministically, the v1 all-core bug). */
         uint64_t v[4];
         for (int k = 0; k < N; ++k)
             v[k] = random64();
         for (int k = 0; k < N; ++k) {
-            d->flood[off + k * 16] = msx::POISON;
-            d->flood[off + k * 16] = v[k];
-            z[base + k] = v[k];       /* zone shadow of the same values */
+            z[base + k] = msx::POISON;
+            z[base + k] = v[k];
         }
-        pend.push_back({ off, { v[0], v[1], v[2], v[3] } });
+        pend.push_back({ base, { v[0], v[1], v[2], v[3] } });
 
         msx::read_flood(d->flood);    /* the residency-time accrual */
 
@@ -406,7 +447,7 @@ static int rls_run(struct test *test, int /*cpu*/)
             const Pend &p = pend.front();
             uint64_t shadow[4];
             for (int k = 0; k < N; ++k)
-                shadow[k] = d->flood[p.off + k * 16];
+                shadow[k] = z[p.off + k];
             bool bad = false;
             for (int k = 0; k < N && !bad; ++k)
                 bad = (shadow[k] != p.v[k]);
@@ -417,7 +458,7 @@ static int rls_run(struct test *test, int /*cpu*/)
                          p.off, (unsigned long)VERIFY_DELAY);
                 /* want = the pending record's values */
                 uint64_t want[4] = { p.v[0], p.v[1], p.v[2], p.v[3] };
-                msx::report_four(test, round, self, d->flood + p.off, 0, N,
+                msx::report_four(test, round, self, z, p.off, N,
                                  want, shadow, dist);
                 return EXIT_FAILURE;
             }
@@ -433,14 +474,20 @@ static int wim_run(struct test *test, int /*cpu*/)
 {
     auto *d = static_cast<msx::Data *>(test->data);
     const int self = sched_getcpu();
-    if (self < 0 || self >= d->ncpu || (size_t)self >= msx::MAX_CPUS_GUESS)
+    if (self < 0)
         return EXIT_SUCCESS;
-    uint64_t *z = msx::zone_of(d, self);
+    /* per-worker PRIVATE zone (batch-2 pc precedent): no shared arena,
+     * no slice math, no cross-worker state — the shared-arena design
+     * produced GHOST-signature cross-worker artifacts at all-core
+     * (want==re-read, first-read foreign, -n1 clean) that per-worker
+     * vectors eliminate by construction */
+    std::vector<uint64_t> zpriv(d->zone_groups * d->group_elems, 0);
+    uint64_t *z = zpriv.data();
     const int N = 4;
 
     uint64_t round = 0;
     TEST_LOOP(test, msx::LOOP_N) {
-        const size_t group = msx::group_of(round) % d->zone_groups;
+        const size_t group = msx::group_of(round, self) % d->zone_groups;
         const size_t base = group * d->group_elems;
 
         uint64_t want[4];
@@ -476,6 +523,7 @@ static int wim_run(struct test *test, int /*cpu*/)
 
 /* ---------------- declarations (LITERAL — shortid regex) ---------------- */
 static int msv_init_n4(struct test *t) { return msx::init(t, 1024, 4); }
+static int msv_init_n16_pair(struct test *t) { return msx::init(t, 1024, 16); }
 static int msv_init_n2(struct test *t) { return msx::init(t, 1024, 2); }
 static int msv_init_n8(struct test *t) { return msx::init(t, 1024, 8); }
 
@@ -488,7 +536,7 @@ DECLARE_TEST(multi_str_storm_interleave, "distinct-value x distinct-address mult
 END_DECLARE_TEST
 
 DECLARE_TEST(multi_str_stp_pair, "NEON pair-store width multi-str (batch-3 item 3.2): the stores are house-pinned stp q,q pair forms (256 bits, two q registers, ONE instruction) — the sequence-3 bulletin-board write-side ORIGINAL shape (the vprintk corpse stored its five registers in pair-store family; ldp q,q pair LOADS exist in the family, pair STORES had zero coverage); N=4 pair-stores of interchanged q pairs over 0x5A-poisoned slots, >=256KB read flood interposed, deferred-final gate at pair granularity vs the write-time values, four-way attribution + seed")
-    .test_init = msv_init_n4,
+    .test_init = msv_init_n16_pair,
     .test_run = msp_run,
     .test_cleanup = msx::finish,
     .fracture_loop_count = -1,

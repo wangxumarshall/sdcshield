@@ -4,7 +4,7 @@
 // 写读切换——0203_pattern C5）。str→ldr→str→ldr 连续交替，写读
 // 切换频率是 C1（五连写）的 5 倍。
 
-#include "wr_shared.h"
+#include "../0203_pattern_str/wr_shared.h"
 
 static int c5_run(struct test *test, int /*cpu*/)
 {

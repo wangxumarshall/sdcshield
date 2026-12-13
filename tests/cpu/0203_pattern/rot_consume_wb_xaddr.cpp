@@ -3,7 +3,7 @@
 // rot_consume_wb_xaddr — D 族 3/5：异址写回（读 A 区→ALU→写 B 区）。
 // 写址分离——读源与写目标不同缓冲区（0203_pattern D3）。
 
-#include "rot_shared.h"
+#include "../0203_pattern_str/rot_shared.h"
 
 static int d3_run(struct test *test, int /*cpu*/)
 {

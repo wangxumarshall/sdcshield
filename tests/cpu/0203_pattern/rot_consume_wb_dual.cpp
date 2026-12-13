@@ -5,7 +5,7 @@
 // ——转发窗距离第三档（与 D1 零距、D2 隔 1 构成三档咬合窗扫描）。
 // 0203_pattern D4。
 
-#include "rot_shared.h"
+#include "../0203_pattern_str/rot_shared.h"
 
 static int d4_run(struct test *test, int /*cpu*/)
 {

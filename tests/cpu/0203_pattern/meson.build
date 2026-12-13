@@ -27,9 +27,6 @@ if host_machine.cpu_family() == 'aarch64'
         'dep_chain_ring.cpp',
         'dep_chain_mixed_alu.cpp',
         # C 族（写后读回环）5 件
-        'wr5_reload.cpp',
-        'wr8_reload.cpp',
-        'wr16_reload.cpp',
         'wr_cross_core.cpp',
         'wr_interleave_tight.cpp',
         # D 族（读→ALU→写回）5 件
@@ -38,7 +35,6 @@ if host_machine.cpu_family() == 'aarch64'
         'rot_consume_wb_xaddr.cpp',
         'rot_consume_wb_dual.cpp',
         'rot_consume_wb_gpr.cpp',
-        'rot_consume_wb_waw.cpp',
         # E 族（读写交织吞吐）5 件
         'rw_ldp_stp_1to1.cpp',
         'rw_double_read.cpp',
@@ -97,7 +93,6 @@ if host_machine.cpu_family() == 'aarch64'
         'ldp_neon_flood.cpp',
         'ldp_neon_flood_ext.cpp',
         'ring_update_chase.cpp',
-        'rw_flood_chase.cpp',
         'tls_neon_flood.cpp',
         'tls_neon_flood_ext.cpp',
         'trampoline_flood.cpp',
@@ -137,7 +132,6 @@ if host_machine.cpu_family() == 'aarch64'
         'cache_miss_gpr_load.cpp',
         'sync_gpr_burst.cpp',
         'tls_branch_stress.cpp',
-        'gpr_multi_str.cpp',
         'gpr_load_mlp_storm_reread.cpp',
     )
     gpr_storm_lib = static_library(

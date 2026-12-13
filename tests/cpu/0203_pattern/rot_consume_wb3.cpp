@@ -5,7 +5,7 @@
 // （隔 1 窗）：asm 钉窗 str→1 条 veorq 填充→ldr——转发窗距离第二档
 // （与 D1 零距窗、D4 深度窗构成三档咬合窗扫描）。0203_pattern D2。
 
-#include "rot_shared.h"
+#include "../0203_pattern_str/rot_shared.h"
 
 static int d2_run(struct test *test, int /*cpu*/)
 {

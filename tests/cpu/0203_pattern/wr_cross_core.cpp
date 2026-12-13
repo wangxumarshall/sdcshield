@@ -10,7 +10,7 @@
 // ——0102 全核 8s 1933 行假 torn、0203 机 117/126 核 3.81s 同源实证。检测
 // 面不变（5×str/双×ldr asm 原样）；本修法只关误报窗、不动被测硬件路径。
 
-#include "wr_shared.h"
+#include "../0203_pattern_str/wr_shared.h"
 
 namespace {
 struct CrossState {

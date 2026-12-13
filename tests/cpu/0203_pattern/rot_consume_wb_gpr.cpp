@@ -3,7 +3,7 @@
 // rot_consume_wb_gpr — D 族 5/5：NEON+GPR 跨域写（q 读→ALU→
 // 结果同时写 NEON 区和 GPR 区）。跨域双写（0203_pattern D5）。
 
-#include "rot_shared.h"
+#include "../0203_pattern_str/rot_shared.h"
 
 static int d5_run(struct test *test, int /*cpu*/)
 {

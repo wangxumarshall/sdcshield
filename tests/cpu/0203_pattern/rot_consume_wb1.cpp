@@ -6,7 +6,7 @@
 // 标量模型先算、后比对（模型计算挪出写→读窗，窗距保持零）。
 // 0203_pattern D1。
 
-#include "rot_shared.h"
+#include "../0203_pattern_str/rot_shared.h"
 
 namespace rot {
 // 源副本（init 存第三块：复位用原始随机源）。

@@ -14,6 +14,8 @@
 if host_machine.cpu_family() == 'aarch64'
     str_sources = files(
         'gpr_multi_str.cpp',
+        'printk_text_vortex_multi_str.cpp',
+        'multi_str_variants.cpp',
         'rot_consume_wb_waw.cpp',
         'rw_flood_chase.cpp',
         'wr5_reload.cpp',

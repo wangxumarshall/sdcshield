@@ -133,6 +133,8 @@
 | **批 2（12-13，0203 瘦身版：per-core 复制+GPR 重读档）** | | | |
 | chase_neon_mlp_pc{2,4,8} | ✅ 2026-12-13(per-core 复制修并发度:186 vs 111 核 A/B 实测;RED 带 seed) | 8f52eca3 | 原 k{2,4,8} 共享对照 |
 | gpr_load_mlp_storm_reread{2,3} | ✅ 2026-12-13(多读末次门+verdict+seed;**有效性门 179 真命中 9 fail 全落 179 CLEAN+TRANSIENT+2 SEGV VA55:48**) | 4f5273e9 | — |
+| **批 3（12-13 午，多次 str 多样性 11 id——0203_pattern_str/ 目录，详见该目录 README）** | | | |
+| printk_text_vortex_multi_str{5,2}+八变体 | ✅ 2026-12-13(双门 12/12+12/12;可靠性门三连红根治实录;RED 四臂;objdump 五门) | c4d8d642+2724de07 | — |
 
 实现优先级:V1→V4→V9→V6→V8→V5a/V5b→V10/V11→V3→V2→V7→V12。
 

@@ -31,6 +31,7 @@ if host_machine.cpu_family() == 'aarch64'
         'l1d_b2_pair_inval.cpp',
         'hpcg_gather_mlp.cpp',
         'l1d_dirty_evict_storm.cpp',
+        'l1d_set_thrash_assoc.cpp',
     )
 
     pattern_lib = static_library(

@@ -137,4 +137,69 @@ panic #7 杀批，console 仅存崩溃记录）。
 
 > 本文档由 2026-12-15 全盘日志普查生成（扫描 /home/sdc + /home/wangxu 全部 sdcshield yaml，
 > 逐块解析 result/线程归属/错误文本）；事件明细可复算：普查 TSV 存 /tmp/sdc_census.tsv、
-> /tmp/sdc_fails_detail.tsv（会话临时文件，重启即失，如需长期保留请另行归档）。
+> /tmp/sdc_fails_detail.tsv（会话临时文件，重启即失，如需长期保留请另行归档）。## 7. 按 SDC 触发频率排序（2026-12-16 补记）
+
+**口径**：触发率 = 确认检出事件数 ÷ 该用例全部日志的实际运行时长（yaml `test-runtime` 求和，
+毫秒单位已换算；含 pass 运行与全频率档，`analyze_keep/` 副本已去重）。事件含 fracture 重试块。
+
+**读表须知（重要）**：
+- 触发率强烈依赖频率/温度/负载条件，跨档平均只作总览；「最快档」列给出该用例历史最高档率。
+- 检出即停/即杀批（halt/skip）的分母≈首错时间，其率≈1/ttf，是「多快触发」而非持续产出率；
+  单事件用例的率噪声极大，只作量级参考。持续高产率以连续运行批为准（见下表后注）。
+- 1.7 GHz 及以下、FAN100 冷臂（69 °C）历史零检出，这些时长计入分母会拉低平均率。
+
+| 排名 | 测试 | 事件 | 累计时长 h | 平均触发率 /h | 最快档（率 /h） |
+|---:|---|---:|---:|---:|---|
+| 1 | neon_rot_ldr_at_top_mla_sve | 105 | 1.21 | 86.91 | 1.9档（1082.7） |
+| 2 | neon_rot_ldr_at_top_str3_checkall_fp64_sve | 1111 | 13.44 | 82.69 | 1.8档（82.7） |
+| 3 | neon_rot_ldr_at_top_str3_checkall_sve | 2330 | 41.66 | 55.93 | 1.9档（181.1） |
+| 4 | neon_rot_ldr_at_top_offdiag_sve | 49 | 2.62 | 18.69 | 1.9档（1099.7） |
+| 5 | neon_rot_ldr_at_top_sub_sve | 124 | 6.70 | 18.51 | 1.9档（836.7） |
+| 6 | neon_rot_ldr_at_top_rowmajor_dualcmp_sve | 56 | 8.73 | 6.42 | 1.9档（677.3） |
+| 7 | neon_rot_ldr_at_top_rowmajor_dump_sve | 3 | 0.88 | 3.43 | 1.9档（1281.6） |
+| 8 | neon_rot_ldr_at_top_str3_sve | 3 | 1.11 | 2.69 | 1.9档（725.5） |
+| 9 | movbe_dump_probe_x_sve | 4 | 1.68 | 2.38 | 2.1档（143.9） |
+| 10 | movbe_dump_probe_h_sve | 4 | 1.69 | 2.37 | 2.1档（72.0） |
+| 11 | movbe_sve | 6 | 2.57 | 2.34 | 2.3档（179.4） |
+| 12 | neon_rot_ldr_at_top_ldr4_sve | 2 | 0.87 | 2.29 | 1.9档（294.0） |
+| 13 | movbe_dump_probe_f_sve | 4 | 1.76 | 2.27 | 2.1档（222.6） |
+| 14 | movbe_dump_probe_d_sve | 4 | 1.76 | 2.27 | 2.1档（143.8） |
+| 15 | neon_rot_ldr_at_top_rowmajor_gps_sve | 2 | 0.88 | 2.27 | 1.9档（242.1） |
+| 16 | movbe_dump_probe_g2_sve | 4 | 1.77 | 2.25 | 2.1档（11.4） |
+| 17 | neon_rot_ldr_at_top_rowmajor_k3res_sve | 2 | 0.90 | 2.22 | 1.9档（337.5） |
+| 18 | mrn_nuke_dense_sve | 15 | 7.61 | 1.97 | 1.9档（26.3） |
+| 19 | movbe_dump_probe_xn_sve | 2 | 1.02 | 1.95 | 2.1档（143.8） |
+| 20 | movbe_dump_probe_e_sve | 3 | 1.60 | 1.88 | 2.1档（143.8） |
+| 21 | movbe_dump_probe_b_sve | 4 | 2.26 | 1.77 | 2.1档（88.1） |
+| 22 | movbe_dump_probe_g1_sve | 3 | 1.80 | 1.67 | 2.5档（4.5） |
+| 23 | movbe_dump_sve | 4 | 2.50 | 1.60 | 2.1档（178.4） |
+| 24 | movbe_dump_probe_a_sve | 4 | 2.55 | 1.57 | 2.5档（4.5） |
+| 25 | neon_rot_ldr_at_top_rowmajor_k7p_rand_sve | 1 | 0.79 | 1.26 | 1.9档（439.3） |
+| 26 | neon_rot_ldr_at_top_rowmajor_k7p_hiham_sve | 1 | 0.80 | 1.26 | 1.9档（94.3） |
+| 27 | movbe_dump_probe_c_sve | 10 | 8.45 | 1.18 | 2.1档（143.9） |
+| 28 | neon_rot_ldr_at_top_rowmajor_k7p_one_sve | 1 | 0.85 | 1.18 | 1.9档（19.8） |
+| 29 | movbe_dump_golden_sve | 1 | 0.87 | 1.15 | 2.1档（712.2） |
+| 30 | neon_rot_ldr_at_top_rowmajor_k5inter_rand_sve | 1 | 0.88 | 1.14 | 1.9档（110.5） |
+| 31 | neon_rot_ldr_at_top_rowmajor_k5far_sve | 1 | 0.89 | 1.12 | 1.9档（55.3） |
+| 32 | mrn_pairs_sve | 1 | 0.98 | 1.02 | 2.1档（9.2） |
+| 33 | movbe_l1d_sve | 1 | 1.00 | 1.00 | 2.1档（478.1） |
+| 34 | mrn_rmw_dump_sve | 1 | 1.00 | 0.99 | 2.1档（115.4） |
+| 35 | mrn_rmw_nop_sve | 1 | 1.02 | 0.98 | 2.1档（182.9） |
+| 36 | mrn_rmw_fwd_sve | 1 | 1.14 | 0.88 | 2.1档（8.1） |
+| 37 | mrn_rmw_diff_64k_sve | 1 | 1.83 | 0.55 | 2.1档（1.2） |
+| 38 | movbe_dump_probe_x | 1 | 2.42 | 0.41 | 2.0档（13.9） |
+| 39 | neon_rot_ldr_at_top_rowmajor_sve | 1 | 3.04 | 0.33 | 2.0档（3.0） |
+| 40 | mrn_rmw_sve | 1 | 9.28 | 0.11 | 2.1档（32.3） |
+| 41 | adaptive_mem_sdc | 1 | 13.55 | 0.07 | 1.8档（0.1） |
+
+**连续运行批的持续产出率（实测锚点）**：
+- str3_checkall_sve @1.8 GHz 风扇 AUTO 热臂（86 °C）：492 发/3 h ≈ **164/h**（11-06，ttf 中位 8 s）；
+  fan40 @95 °C ≈ **290/h**（11-05）；FAN100 冷臂 69 °C = **0**（3 h 零发）。
+- str3_checkall_fp64_sve @1.8 GHz：**82.7/h**（11-08..11-11 连续批，1111 发/13.4 h）。
+- mla_sve @1.9 GHz：5 min 窗 104 发 ≈ **1000/h** 量级（10-19 批，80/80 迭代检出；窗短，量级参考）。
+- movbe 族 @2.5 GHz：13/13 全检出、首错 13~64 s（≈每台每 30 min 窗 2-3 事件）；@2.1 GHz 25~850 s；
+  @1.9 GHz 391 min 零发——movbe 族是「高频档必触发」型，不是持续高产型。
+
+**结论**：持续检出能力排序 = str3_checkall（int）> str3_checkall_fp64 > mla/sub/offdiag/dualcmp（@1.9 秒级）
+> mrn_nuke_dense（稀发独立通道）> movbe 族（≥2.1 GHz 档秒级必触发）> 其余单发配方。
+mrn_rmw 系崩溃形态与 adaptive_mem_sdc 为低频/单发，作补充探针而非主力。

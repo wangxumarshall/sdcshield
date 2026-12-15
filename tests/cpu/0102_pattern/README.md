@@ -12,10 +12,11 @@
   三法交叉：cpu-mask 解码 + thread 字段 + exit 行），其余 191 核零错误；
 - 有可追溯证据（docs 记载或幸存 yaml/日志/dump 落盘）。
 
-**一句话总结**：截至 2026-12-15，0102 上真实检出过 SDC 的用例累计
-**64 件**（09-23 登记册 57 + 后续 7 项）；全部用户空间检出 100% 锁定
-病核 179——**0102 的检出史 = CPU179 的检出史**。健康核从未出红
-（12-14 六件审计 12 轮 × 191 核 × 10min 零误报复证）。
+**一句话总结**：截至 2026-12-15，0102 上真实检出过 SDC 的**测试用例**累计
+**64 件**（09-23 登记册 57 + 后续 7 项）；测试通道的用户空间检出 100% 锁定
+病核 179。健康核从未出红（12-14 六件审计 12 轮 × 191 核 × 10min 零误报复证）。
+**通道边界**：该"100% 锁 179"只覆盖测试通道——应用现场通道另有**唯一一次
+未归因数值异常**（11-20 HPCG，见 §6 末行），零核证据，不得写成 179 的账。
 
 ## 2. 时间线总览
 
@@ -96,6 +97,7 @@ vALU + 背靠背双 str + 冷分支 memcmp。
 | 11-26 | `..._rowmajor_k2pureload_l2_{128,256,512}k` | **34 fail dump 全落 cpu11**（movbe_log/gps_rowmajor_l2/ 落盘），同窗两次整机复位；179 offline 后 6/6 pass | **待裁决**：cpu11 红违反"仅 179 可红"双门纪律——测试逻辑缺陷 / 第二病核 / 复位前系统性塌陷三解未分，不记入有效检出主账 |
 | 12-13 | `gpr_load_mlp_storm_reread3`（0203_pattern 谱系） | **9 fail 全落 thread 179** + 2 SEGV（FAR VA[55:48] 幽灵地址签名）；ttf 最短 2.0s；同 seed 同 round 不同坏值（排除软件确定性） | 双门纪律正例；`docs/reports/2026-12-13-batch2-dual-gate-and-179-hit.md` |
 | 特殊 | `core179_kernel_sdc_repro`（本仓 `tests/cpu/misc/`，PR #356） | 内核面：全核满载下 OS 守护进程迁上 179 → 45× spurious fault WARN + 7+ panic 全 CPU 179，零 MCE | 复现环境配方（neon_rot_ldr_at_top + arm0102_kreg_mask 骨架交替）；F1 遗留=需降 TEST_QUALITY_BETA |
+| 11-20 | **HPCG 现场数值异常（非测试件——应用层 field 事件，不入 64 件账）** | 15 次 CG 中 **Cal1[9] 残差 0.0167069，其余 14 次全部 0.00493961（3.38× 偏离）**；11:29-12:39 用时 70min26s；14/15 逐字节一致=运行自带确定性基线，1/15 偏离=单点坏值消费 | **未归因**：RAS 全静默（0102 一贯）、机器存活、11-21 验收轮未复现（HPL 1759.2 + HPCG 44.07 Gflops 全 healthy）——四特征全中 SDC 嫌疑形态，但零核证据；179 当时在线满载（192 ranks）为首要嫌疑、不得升格结论；first-failure 存证 B0102-numerical-evidence-20261121.tar.gz（原 ~/catmonitor-deploy，2026-12-15 实查目录已不存在；原始 workload-jobs 在 /var/lib/catmonitor/stress-cpu/ root 750 不可读） |
 
 **十一月负空间**（同窗零检出，如实入档）：E2（50 整数件 12.5h）、E3（MA 9 件
 2.4h）、E4（ma_l2evict 4 件）、E5（balsn 双 5h）、E6（fp64_2ldr_4ext_stp

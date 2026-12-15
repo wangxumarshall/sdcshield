@@ -61,10 +61,19 @@
  * KNOWN BOUNDARY (honest): sysfs cacheinfo is the firmware's story —
  * a host reporting wrong geometry degrades the same-set pinning
  * (checks (a)/(b) catch arithmetic lies, not microarchitectural
- * ones); fold fixed-point coincidence ~2^-64/word; the VIPT argument
- * holds for 4 KiB pages with stride a 4 KiB multiple — huge pages
- * would need PA-aware coloring this battery does not do (single
- * window, no aliasing assumption beyond the stride check).
+ * ones); fold fixed-point coincidence ~2^-64/word. The set-pinning
+ * guarantee depends on the cache's indexing scheme: for VIPT the
+ * stride arithmetic pins sets unconditionally; for PIPT the
+ * beyond-bit-[11:6] set bits (a 256-set L1D needs PA[13:12] too)
+ * depend on physical page coloring that this battery neither
+ * controls nor checks — best-effort under page fragmentation
+ * (fresh large allocations make same-colored pages likely, never
+ * guaranteed). Huge pages would need PA-aware coloring this battery
+ * does not do. The probe reads cpu0's geometry only (homogeneous
+ * fleet assumption — big.LITTLE hosts would need per-worker probes).
+ * A runtime address-map invariant guard (8*qw == s*line + j*stride)
+ * refuses to run a fictional geometry if this file's unit math ever
+ * regresses (the first draft's 16B-unit/8B-element trap).
  * @endparblock
  */
 
@@ -73,6 +82,7 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include <cassert>
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
@@ -234,7 +244,17 @@ static int l1d_set_thrash_assoc_run(struct test *test, int cpu)
                 for (size_t jj = 0; jj < nlines_per_set; ++jj) {
                     const size_t j = forward ? jj
                                              : nlines_per_set - 1 - jj;
-                    const size_t qw = s * (line / 16) + j * (stride / 16);
+                    const size_t qw = 2 * (s * (line / 16) + j * (stride / 16));   /* 16B q-word units -> 8B elements (x2) */
+                    /* invariant guard (survives NDEBUG — the 16B-unit
+                     * vs 8B-element trap the first draft fell into):
+                     * w is uint64_t* so the byte address is 8*qw. */
+                    if (8 * qw != s * line + j * stride) {
+                        report_fail_msg("%s: address-map invariant broken "
+                                        "s=%zu j=%zu qw=%zu — refusing to "
+                                        "run a fictional geometry",
+                                        test->id, s, j, qw);
+                        return EXIT_FAILURE;
+                    }
                     uint64x2_t q = vld1q_u64(&w[qw]);
 #ifdef INJ1   /* one load corrupted in flight before the fold */
                     if (rep == 4 && si == 0 && jj == 0)
@@ -259,7 +279,17 @@ static int l1d_set_thrash_assoc_run(struct test *test, int cpu)
                 for (size_t jj = 0; jj < nlines_per_set; ++jj) {
                     const size_t j = forward ? jj
                                              : nlines_per_set - 1 - jj;
-                    const size_t qw = s * (line / 16) + j * (stride / 16);
+                    const size_t qw = 2 * (s * (line / 16) + j * (stride / 16));   /* 16B q-word units -> 8B elements (x2) */
+                    /* invariant guard (survives NDEBUG — the 16B-unit
+                     * vs 8B-element trap the first draft fell into):
+                     * w is uint64_t* so the byte address is 8*qw. */
+                    if (8 * qw != s * line + j * stride) {
+                        report_fail_msg("%s: address-map invariant broken "
+                                        "s=%zu j=%zu qw=%zu — refusing to "
+                                        "run a fictional geometry",
+                                        test->id, s, j, qw);
+                        return EXIT_FAILURE;
+                    }
                     vst1q_u64(&g[qw], fold1(vld1q_u64(&g[qw])));
                 }
             }

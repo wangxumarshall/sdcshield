@@ -132,6 +132,7 @@ static int gather_mlp_run(struct test *test, int cpu)
          *    (32-term sums under 2^51) is inherited unchanged. */
         for (size_t r = 0; r + 2 * (size_t)K <= ROWS; r += 2 * (size_t)K) {
             float64x2_t vacc[8];
+            static_assert(K > 0 && K <= 8, "vacc[8] fixed capacity");
             for (size_t g = 0; g < (size_t)K; ++g)
                 vacc[g] = vdupq_n_f64(0.0);
             for (size_t k = 0; k < NNZ; ++k) {

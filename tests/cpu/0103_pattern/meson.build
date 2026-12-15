@@ -30,6 +30,7 @@ if host_machine.cpu_family() == 'aarch64'
         # 脏回写密度 / L1D 内体三轴（组饱和+反LRU+爆发排干）
         'l1d_b2_pair_inval.cpp',
         'hpcg_gather_mlp.cpp',
+        'l1d_dirty_evict_storm.cpp',
     )
 
     pattern_lib = static_library(

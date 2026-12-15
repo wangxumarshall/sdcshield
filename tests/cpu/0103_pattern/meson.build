@@ -29,6 +29,7 @@ if host_machine.cpu_family() == 'aarch64'
         # B2 跨核失效→回填（locv_b2 113ms 谱系）/ MLP K 阶梯 /
         # 脏回写密度 / L1D 内体三轴（组饱和+反LRU+爆发排干）
         'l1d_b2_pair_inval.cpp',
+        'hpcg_gather_mlp.cpp',
     )
 
     pattern_lib = static_library(

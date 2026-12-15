@@ -25,6 +25,10 @@ if host_machine.cpu_family() == 'aarch64'
         # L1D fill 路径风暴+签名窗扫掠 / SpMV L2 fill gather 双次序
         'l1d_fill_sig_sweep.cpp',
         'hpcg_gather_l2fill.cpp',
+        # 激发压力三批（2026-12-16，wave-3 四轴）：
+        # B2 跨核失效→回填（locv_b2 113ms 谱系）/ MLP K 阶梯 /
+        # 脏回写密度 / L1D 内体三轴（组饱和+反LRU+爆发排干）
+        'l1d_b2_pair_inval.cpp',
     )
 
     pattern_lib = static_library(

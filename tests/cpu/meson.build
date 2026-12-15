@@ -1837,3 +1837,7 @@ subdir('0203_pattern_str')
 # 0203_old/: 0203_pattern 40 件第一版存档（2026-12-08 用户裁决——各创建
 # 提交原样 + _old 命名；两例外见 0203_old/README_0203_old.md）。
 subdir('0203_old')
+# 0103_pattern/: 0103 CPU27 HPCG 序列压力件（2026-12-15 起步四件——
+# gather 链/SymGS RAW 链/L1D 驻留 RMW/FP64 FMA 风暴；画像依据
+# docs/reports/2026-12-15-0103-cpu27-l1d-hpcg-sigbus-pm.md）。
+subdir('0103_pattern')

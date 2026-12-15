@@ -21,6 +21,10 @@ if host_machine.cpu_family() == 'aarch64'
         'l1d_rw_resident.cpp',
         # FP64 FMA 累加风暴（D 族——值面静默注入检测）
         'fma64_accum_storm.cpp',
+        # 激发压力二批（2026-12-15 晚，0103 增量情报落地）：
+        # L1D fill 路径风暴+签名窗扫掠 / SpMV L2 fill gather 双次序
+        'l1d_fill_sig_sweep.cpp',
+        'hpcg_gather_l2fill.cpp',
     )
 
     pattern_lib = static_library(

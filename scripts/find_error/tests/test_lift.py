@@ -1,0 +1,78 @@
+import pathlib
+import unittest
+
+from scripts.find_error import analyze, kernel, lift, records
+
+FX = pathlib.Path(__file__).parent / "fixtures"
+BASE = 0xFFFF80008013AD08
+
+
+def fake_run(argv, timeout=120):
+    if argv[0] == "nm":
+        return (FX / "nm_sample.txt").read_text()
+    return (FX / "find_busiest_group.asm").read_text()
+
+
+def instr(addr, mnemonic, operands):
+    return kernel.Instr(addr=addr, mnemonic=mnemonic, operands=operands, raw="")
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_classes(self):
+        c = lift.classify
+        self.assertEqual(c(instr(0, "ldr", "x20, [x0, w25, sxtw #3]")), "load")
+        self.assertEqual(c(instr(0, "ldp", "x0, x1, [sp, #8]")), "load")
+        self.assertEqual(c(instr(0, "ldr", "q0, [x1]")), "load")
+        self.assertEqual(c(instr(0, "strb", "w6, [x0]")), "store")
+        self.assertEqual(c(instr(0, "stp", "x29, x30, [sp, #-16]!")), "store")
+        self.assertEqual(c(instr(0, "add", "x27, x1, x20")), "alu")
+        self.assertEqual(c(instr(0, "mrs", "x0, tpidr_el0")), "mrs_tpidr")
+        self.assertEqual(c(instr(0, "mrs", "x0, tpidr_el1")), "kernel_only")
+        self.assertEqual(c(instr(0, "dc", "civac, x0")), "kernel_only")
+        self.assertEqual(c(instr(0, "bl", "ffff8000 <f>")), "branch")
+        self.assertEqual(c(instr(0, "ret", "")), "branch")
+
+
+class LiftWindowTest(unittest.TestCase):
+    def setUp(self):
+        self.k = kernel.KernelImage(pathlib.Path("vmlinux"), run=fake_run)
+        self.a = analyze.analyze_record(
+            records.parse((FX / "oops_block.txt").read_text(), pathlib.Path("d"))[0], self.k)
+
+    def test_keeps_suspect_to_victim(self):
+        r = lift.lift_window(self.a)
+        self.assertEqual(r.status, "ok")
+        addrs = [it.instr.addr - BASE for it in r.items]
+        self.assertEqual(addrs, [0x134, 0x13C, 0x140])
+        self.assertEqual([it.role for it in r.items], ["pinned", "pinned", "pinned"])
+        self.assertIn('asm volatile("ldr %0, [%1, %w2, sxtw #3]"', r.items[0].code)
+        self.assertIn('asm volatile("add %0, %1, %2"', r.items[1].code)
+        self.assertEqual(r.expect_instr, "ldr")
+        self.assertGreater(r.compare_bytes, 0)
+
+    def test_truncation_drops_instructions_before_a_call(self):
+        self.a.window = [instr(BASE + 0x134, "ldr", "x20, [x0, w25, sxtw #3]"),
+                         instr(BASE + 0x138, "bl", "ffff8000 <f>"),
+                         instr(BASE + 0x13C, "add", "x27, x1, x20"),
+                         instr(BASE + 0x140, "ldr", "x23, [x27, #288]")]
+        r = lift.lift_window(self.a)
+        self.assertEqual(r.status, "truncated")
+        self.assertEqual([it.instr.addr - BASE for it in r.items], [0x13C, 0x140])
+
+    def test_skip_when_victim_is_kernel_only(self):
+        self.a.suspects = []
+        self.a.window = [instr(BASE + 0x138, "ldr", "x20, [x0]"),
+                         instr(BASE + 0x140, "mrs", "x0, tpidr_el1")]
+        r = lift.lift_window(self.a)
+        self.assertEqual(r.status, "skip")
+        self.assertIn("无法转写", r.reason)
+
+    def test_item_inputs_name_the_registers_read(self):
+        r = lift.lift_window(self.a)
+        self.assertEqual(r.items[0].inputs, ["x0", "x25"])
+        self.assertEqual(r.items[1].inputs, ["x1", "x20"])
+        self.assertEqual(r.items[2].inputs, ["x27"])
+
+
+if __name__ == "__main__":
+    unittest.main()

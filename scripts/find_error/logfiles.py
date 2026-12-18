@@ -22,7 +22,11 @@ def read_text(path) -> str:
     if suffix in _UNSUPPORTED:
         raise FindErrorError(f"不支持的压缩格式: {suffix}（文件 {path}）")
     opener = _OPENERS.get(suffix)
-    if opener is None:
-        return path.read_text(encoding="utf-8", errors="replace")
-    with opener(path, "rb") as handle:
-        return handle.read().decode("utf-8", errors="replace")
+    try:
+        if opener is None:
+            return path.read_text(encoding="utf-8", errors="replace")
+        with opener(path, "rb") as handle:
+            return handle.read().decode("utf-8", errors="replace")
+    except (OSError, lzma.LZMAError, EOFError) as exc:
+        # 无权读取（没有 root 时常见的情形）、文件损坏、解压失败，都变成可报告的错误
+        raise FindErrorError(f"无法读取 {path}: {getattr(exc, 'strerror', None) or exc}") from None

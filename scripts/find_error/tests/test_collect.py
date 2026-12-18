@@ -32,6 +32,18 @@ class CollectTest(unittest.TestCase):
         self.assertNotIn("notes.txt", [s.path.name for s in got])
         self.assertEqual(len(got), 3)
 
+    def test_unsearchable_mount_point_is_ignored(self):
+        # 没有权限查看的挂载点（本机的 /sys/fs/bpf 就是例子）应当跳过，不能让程序崩溃
+        root = pathlib.Path(tempfile.mkdtemp())
+        locked = root / "locked"
+        (locked / "sdc").mkdir(parents=True)
+        locked.chmod(0o000)
+        self.addCleanup(locked.chmod, 0o755)
+        (root / "home/sdc/vmcore").mkdir(parents=True)
+        mounts = "none /locked tmpfs rw 0 0\n/dev/mapper/home /home ext4 rw 0 0\n"
+        self.assertEqual(collect.kdump_dir("path sdc/vmcore\n", mounts, root),
+                         [root / "home/sdc/vmcore"])
+
 
 if __name__ == "__main__":
     unittest.main()

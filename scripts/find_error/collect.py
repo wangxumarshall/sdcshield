@@ -14,6 +14,21 @@ class Source:
     path: pathlib.Path
 
 
+def _is_dir(path: pathlib.Path) -> bool:
+    """没有权限查看的路径（例如某些挂载点）当作不存在，不让程序崩溃。"""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _is_file(path: pathlib.Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def kdump_dir(conf_text, mounts_text=None, root=pathlib.Path("/")) -> list:
     """按 /etc/kdump.conf 的 path 行和挂载表，返回实际存在的 kdump 目录。
 
@@ -51,7 +66,7 @@ def kdump_dir(conf_text, mounts_text=None, root=pathlib.Path("/")) -> list:
             candidates.append(root / mount_slash / KDUMP_DEFAULT / rel_slash)
     found = []
     for candidate in candidates:
-        if candidate.is_dir() and candidate not in found:
+        if _is_dir(candidate) and candidate not in found:
             found.append(candidate)
     return found
 
@@ -72,15 +87,15 @@ def discover(roots) -> list:
     found = {}
     for root in roots:
         root = pathlib.Path(root)
-        if root.is_file():
+        if _is_file(root):
             kind = _classify(root, True)
             if kind:
                 found.setdefault(root, Source(kind, root))
             continue
-        if not root.is_dir():
+        if not _is_dir(root):
             continue
         for path in sorted(root.rglob("*")):
-            if not path.is_file():
+            if not _is_file(path):
                 continue
             kind = _classify(path, False)
             if kind and path not in found:

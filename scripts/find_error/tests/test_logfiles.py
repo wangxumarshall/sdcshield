@@ -1,5 +1,6 @@
 import gzip
 import lzma
+import os
 import pathlib
 import tempfile
 import unittest
@@ -27,6 +28,17 @@ class ReadTextTest(unittest.TestCase):
             logfiles.read_text(d / "c.log.zst")
         with self.assertRaisesRegex(logfiles.FindErrorError, "nope.log"):
             logfiles.read_text(d / "nope.log")
+
+    def test_unreadable_file_is_a_reportable_error(self):
+        # 没有 root 时，有些转储日志无权读取：必须变成可报告的错误，而不是崩溃
+        p = pathlib.Path(tempfile.mkdtemp()) / "root-only.txt"
+        p.write_text("x\n")
+        p.chmod(0o000)
+        self.addCleanup(p.chmod, 0o644)
+        if os.access(p, os.R_OK):
+            self.skipTest("当前用户是 root，无法模拟无权读取")
+        with self.assertRaisesRegex(logfiles.FindErrorError, "无法读取"):
+            logfiles.read_text(p)
 
 
 if __name__ == "__main__":

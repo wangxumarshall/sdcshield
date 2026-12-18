@@ -85,6 +85,16 @@ class AnalyzeSurvivableTest(unittest.TestCase):
         self.assertIsNone(analyze.entry_trigger(r3))
 
 
+class TraceSiteTest(unittest.TestCase):
+    def test_handler_frame_is_not_mistaken_for_the_sync_frame(self):
+        # 真实调用栈里异常入口前面还有一帧 el1h_64_sync_handler，它的名字同样以 el1h_64_sync 开头
+        rec = records.parse((FX / "spurious_block.txt").read_text(), pathlib.Path("d"))[0]
+        rec.trace.insert(6, "el1h_64_sync_handler+0xd8/0xe8")
+        self.assertEqual(analyze.trace_site(rec), "__memcpy+0x80/0x240")
+        rec.trace = ["do_mem_abort+0x4c/0xa8", "el1h_64_sync+0x78/0x80", "el0_da+0x400/0x800", "foo+0x10/0x40"]
+        self.assertIsNone(analyze.trace_site(rec))              # 用户态异常不是内核出错
+
+
 class FarFormTest(unittest.TestCase):
     def test_forms(self):
         self.assertEqual(analyze.far_form(0x20, 0x96000004), "空指针加小偏移")

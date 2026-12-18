@@ -105,7 +105,9 @@ def _address(base_slot: int, imm: int, index_slot, extend, amount) -> str:
     text = f"[%{base_slot}"
     if imm:
         text += f", #{imm}"
-    if index_slot is not None:
+    if index_slot is not None and extend is None:
+        text += f", %{index_slot}"                 # 不带扩展方式和移位的寄存器偏移
+    elif index_slot is not None:
         modifier = "%w" if extend in ("sxtw", "uxtw") else "%"
         text += f", {modifier}{index_slot}, {extend} #{amount}"
     return text + "]"
@@ -140,9 +142,19 @@ def _template(instr: kernel.Instr) -> tuple:
         if kind == "load":
             outs = ", ".join(f'"{"=w" if vector else "=r"}"({_var(_norm(op))})' for op in registers)
             sources = [base] + ([index] if index else [])
-            ins = ", ".join(f'"r"({_var(reg)})' for reg in sources)
+            # 同一个变量不能既做输出又做输入：既是基址又是目的的寄存器先复制到临时变量
+            destinations = [_norm(op) for op in registers]
+            copies, ins_parts = [], []
+            for reg in sources:
+                if reg in destinations:
+                    copies.append(f"uint64_t v_in_{reg} = v_{reg};")
+                    ins_parts.append(f'"r"(v_in_{reg})')
+                else:
+                    ins_parts.append(f'"r"({_var(reg)})')
+            ins = ", ".join(ins_parts)
             address = _address(len(registers), imm, len(registers) + 1 if index else None, extend, amount)
-            code = f'asm volatile("{instr.mnemonic} {values}, {address}" : {outs} : {ins} : "memory");'
+            code = (" ".join(copies) + " " if copies else "") + \
+                f'asm volatile("{instr.mnemonic} {values}, {address}" : {outs} : {ins} : "memory");'
         else:
             sources = [_norm(op) for op in registers] + [base] + ([index] if index else [])
             ins = ", ".join(f'"r"({_var(reg)})' for reg in sources)
@@ -222,6 +234,8 @@ def _c_address(memory_operand) -> str:
             term = f"({reg} << {amount})"
         elif extend == "sxtx":
             term = f"((int64_t){reg} << {amount})"
+        elif extend is None:
+            term = reg                  # 不带扩展和移位的寄存器偏移
         else:
             raise ValueError(f"不支持的索引扩展方式: {extend}")
         text += f" + {term}"

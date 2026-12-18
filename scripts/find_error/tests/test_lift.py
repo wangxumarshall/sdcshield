@@ -67,6 +67,12 @@ class LiftWindowTest(unittest.TestCase):
         self.assertEqual(r.status, "skip")
         self.assertIn("无法转写", r.reason)
 
+    def test_register_offset_without_extension(self):
+        # 不带扩展方式和移位的寄存器偏移；目的寄存器同时是基址寄存器
+        code = lift._template(instr(0, "ldr", "x3, [x3, x2]"))[1]
+        self.assertEqual(code, 'uint64_t v_in_x3 = v_x3; asm volatile("ldr %0, [%1, %2]" : "=r"(v_x3) : '
+                              '"r"(v_in_x3), "r"(v_x2) : "memory");')
+
     def test_item_inputs_name_the_registers_read(self):
         r = lift.lift_window(self.a)
         self.assertEqual(r.items[0].inputs, ["x0", "x25"])
@@ -92,6 +98,8 @@ class ModelCodeTest(unittest.TestCase):
         self.assertEqual(m(instr(0, "sub", "x5, x5, #16")), "m_x5 = m_x5 - 16;")
         self.assertEqual(m(instr(0, "str", "x2, [x28, #8]")),
                          "*(uint64_t *)(uintptr_t)(m_x28 + 8) = m_x2;")
+        self.assertEqual(m(instr(0, "ldr", "x3, [x3, x2]")),
+                         "m_x3 = *(uint64_t *)(uintptr_t)(m_x3 + m_x2);")
         self.assertEqual(m(instr(0, "strb", "w6, [x0]")),
                          "*(uint8_t *)(uintptr_t)(m_x0) = (uint8_t)m_x6;")
 

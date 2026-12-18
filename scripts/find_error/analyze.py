@@ -81,9 +81,10 @@ def derive_esr_far(rec: records.Record):
 def trace_site(rec: records.Record):
     """调用栈里 el1h_64_sync 之后的第一帧，即出错位置；用户态异常时返回 None。"""
     for index, frame in enumerate(rec.trace):
-        if frame.startswith("el1h_64_sync"):
+        # 必须整名相等：异常入口前面还有一帧 el1h_64_sync_handler，名字同样以 el1h_64_sync 开头
+        if frame.split("+")[0] == "el1h_64_sync":
             following = rec.trace[index + 1] if index + 1 < len(rec.trace) else None
-            if following is None or following.startswith("el0"):
+            if following is None or following.split("+")[0].startswith("el0"):
                 return None
             return following
     return None

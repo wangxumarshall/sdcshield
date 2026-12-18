@@ -100,6 +100,18 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(paths[0].stat().st_mtime_ns, before)      # 内容相同不重写
 
 
+class ShapeAndDedupTest(unittest.TestCase):
+    def test_pinned_instruction_shapes_are_recorded_for_the_instruction_check(self):
+        generated = spec()
+        self.assertEqual(generate.instruction_shapes(generated),
+                         ["ldr r, [r, r, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"])
+
+    def test_sequences_differing_only_in_register_numbers_share_one_test(self):
+        first = spec_for([("ldr", "x3, [x3, x2]"), ("ldr", "x1, [x3]")])
+        second = spec_for([("ldr", "x5, [x5, x4]"), ("ldr", "x6, [x5]")])
+        self.assertEqual(first.test_id, second.test_id)
+
+
 class ReadBeforeWriteTest(unittest.TestCase):
     def test_register_read_before_it_is_written_is_an_input(self):
         # ldr x3, [x3, x2] 既读又写 x3：x3 必须先有一份输入数据（指向缓冲区），不能从 0 开始
@@ -160,6 +172,22 @@ class PointerChainTest(unittest.TestCase):
         text = generate.render(spec)
         self.assertIn("state->actual[0] = fe_normalize(v_x3, state->bufs_a);", text)
         self.assertIn("state->expected[0] = fe_normalize(m_x3, state->bufs_b);", text)
+
+
+class StaleFileTest(unittest.TestCase):
+    def test_stale_generated_files_are_removed_but_hand_written_ones_are_kept(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        generated = spec()
+        generate.write_tests(d, [generated])
+        stale = d / generate.GEN_DIR / f"{generated.test_id}.cpp"
+        self.assertTrue(stale.exists())
+        hand_written = d / generate.GEN_DIR / "find_error_00000001.cpp"
+        hand_written.write_text("// 手写的测试，不是 find_error 生成的\n")
+        removed = generate.remove_stale(d, keep_ids=[])
+        self.assertEqual([path.name for path in removed], [f"{generated.test_id}.cpp"])
+        self.assertFalse(stale.exists())
+        self.assertTrue(hand_written.exists())                 # 不是程序生成的文件不动
+        self.assertEqual(generate.remove_stale(d, keep_ids=[]), [])
 
 
 class NegativeControlsTest(unittest.TestCase):

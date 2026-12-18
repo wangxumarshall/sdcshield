@@ -19,9 +19,9 @@ class LocalCorpusTest(unittest.TestCase):
         self.assertEqual((surv.total, surv.top_cpu, surv.top_ratio), (520, 179, 1.0))
         self.assertEqual(sum(r.kind is records.RecKind.OOPS for r in rs), 30)
         fatal = census.census(rs, kinds=(records.RecKind.OOPS,))
-        self.assertEqual((fatal.total, fatal.top_cpu), (29, 179))
+        self.assertEqual((fatal.total, fatal.top_cpu), (30, 179))      # 与另一核的打印交织的那条也能读出 CPU
         other = census.census(rs, kinds=(records.RecKind.OTHER_WARN,))
-        self.assertEqual(other.total, 583)
+        self.assertEqual(other.total, 583)      # 原始行数 584 里有一条是交织碎片，与后面的完整告警是同一次
         self.assertEqual(set(other.by_cpu), {50, 55, 168, 169, 180})
 
 

@@ -72,8 +72,12 @@ class ParseTest(unittest.TestCase):
                 "[   1.2] Internal error: Oops: 0000000096000007 [#1] SMP\n"
                 "[   1.3] Modules linked in:\n")
         recs = records.parse(text, self.src)
-        self.assertEqual([r.kind for r in recs], [records.RecKind.OOPS, records.RecKind.UNKNOWN])
-        self.assertIsNone(recs[0].cpu)
+        # 两片致命碎片合成一条（没有寄存器现场，所以仍不完整）；中间那条只有标题的告警碎片随之并入
+        self.assertEqual([r.kind for r in recs], [records.RecKind.OOPS])
+        fatal = recs[0]
+        self.assertIsNone(fatal.cpu)
+        self.assertIn("Unable to handle kernel paging request", fatal.text)
+        self.assertIn("Internal error: Oops", fatal.text)
 
     def test_dedup(self):
         text = (FX / "oops_block.txt").read_text()
@@ -81,10 +85,11 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(len(records.dedup(recs)), 1)
 
     def test_dedup_keeps_different_timestamps(self):
-        # 不同次开机里进程号、CPU 相同是常事：时间戳不同的记录是不同的事故，不能合并
+        # 同一个文件里，内核时间戳不同的记录是不同的事故，哪怕进程号、CPU、寄存器现场都一样
+        # （同一个进程会周期性地在同一个地址出错）
         text = (FX / "oops_block.txt").read_text()
         other = text.replace("[ 1456.", "[ 9966.")
-        recs = records.parse(text, pathlib.Path("a")) + records.parse(other, pathlib.Path("b"))
+        recs = records.parse(text, self.src) + records.parse(other, self.src)
         self.assertEqual(len(records.dedup(recs)), 2)
 
 
@@ -97,3 +102,103 @@ class StripPrefixTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NestedPrefixTest(unittest.TestCase):
+    """日志行前面可能叠着多层前缀（syslog 前缀 + 内核时间戳，或 journalctl 导出的时间）。"""
+
+    def _check_fatal(self, line_prefix):
+        text = line_prefix + "Unable to handle kernel paging request at virtual address ffffd77069c697e0\n"
+        text += line_prefix + "Internal error: Oops: 0000000096000006 [#1] SMP\n"
+        text += line_prefix + "CPU: 179 PID: 56263 Comm: sftp-server Kdump: loaded Not tainted 6.6.0-145.3.23.154.oe2403sp3.aarch64 #1\n"
+        text += line_prefix + "pc : find_busiest_group+0x140/0xb60\n"
+        text += line_prefix + "sp : ffff8000e6f6b740\n"
+        text += line_prefix + "x29: ffff8000e6f6b8c0 x28: ffff8000e6f6b770 x27: ffffd77069c696c0\n"
+        text += line_prefix + "x20: 0000000000000000 x19: ffff8000e6f6b950 x18: 0000000000000000\n"
+        text += line_prefix + "Call trace:\n"
+        text += line_prefix + " find_busiest_group+0x140/0xb60\n"
+        text += line_prefix + "---[ end trace 0000000000000000 ]---\n"
+        (rec,) = records.parse(text, pathlib.Path("d"))
+        self.assertIs(rec.kind, records.RecKind.OOPS)
+        self.assertEqual(rec.pc_sym, "find_busiest_group+0x140/0xb60")
+        self.assertEqual(len(rec.trace), 1)
+        self.assertEqual(rec.regs["x27"], 0xFFFFD77069C696C0)
+        self.assertTrue(rec.complete, "叠了多层前缀的记录应当完整")
+
+    def test_syslog_plus_kernel_timestamp(self):
+        self._check_fatal("Sep  4 12:33:31 host kernel: [ 397.285155] ")
+
+    def test_journalctl_short_iso(self):
+        self._check_fatal("2026-09-04T12:33:31+08:00 host kernel: ")
+
+
+class DedupAcrossSourcesTest(unittest.TestCase):
+    def test_same_event_in_dump_and_messages_counts_once(self):
+        dump = (FX / "oops_block.txt").read_text()
+        messages = "\n".join("Sep  4 12:33:31 host kernel: " + line for line in dump.splitlines()) + "\n"
+        recs = records.parse(dump, pathlib.Path("vmcore-dmesg.txt"))
+        recs += records.parse(messages, pathlib.Path("messages"))
+        self.assertEqual(len(records.dedup(recs)), 1)
+
+
+class BadModeTest(unittest.TestCase):
+    def test_bad_mode_is_fatal(self):
+        text = ("[   1.0] Bad mode in SError handler detected on CPU5, code 0xbf000000 -- SError\n"
+                "[   1.1] CPU: 5 PID: 10 Comm: bash Kdump: loaded Not tainted 6.6.0-1.aarch64 #1\n"
+                "[   1.2] pstate: 60400009 (nZCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)\n"
+                "[   1.3] pc : foo+0x10/0x40\n"
+                "[   1.4] sp : ffff800000000000\n"
+                "[   1.5] x29: ffff800000000010 x28: 0000000000000001 x27: 0000000000000002\n"
+                "[   1.6] Call trace:\n"
+                "[   1.7]  foo+0x10/0x40\n"
+                "[   1.8] ---[ end trace 0000000000000000 ]---\n")
+        (rec,) = records.parse(text, pathlib.Path("d"))
+        self.assertIs(rec.kind, records.RecKind.OOPS)
+        self.assertEqual(rec.cpu, 5)
+
+
+class InterleavedDumpsTest(unittest.TestCase):
+    def _block(self):
+        return ("[ 397.268529] Unable to handle kernel paging request at virtual address ffffb75e3dfa97e0\n"
+                "[ 397.338855] Internal error: Oops: 0000000096000007 [#1] SMP\n"
+                "[ 397.375316] CPU: 180 PID: 73728 Comm: in:imjournal Kdump: loaded Tainted: G        W 6.6.0-1.aarch64 #1\n"
+                "[ 397.376663] pc : __list_add_valid_or_report+0x8c/0xe0\n"
+                "[ 397.377602] sp : ffff8001dfc5b650\n"
+                "[ 397.380000] x29: ffff8001dfc5b650 x28: ffff6057fffbe990 x27: 0000000000000001\n"
+                "[ 397.381000] x22: 0000000000000025 x21: ffff6057fffbe990 x19: 0000000096000007\n"
+                "\n"
+                "[ 397.384566] CPU: 179 PID: 73729 Comm: rs:main Q:Reg Kdump: loaded Tainted: G        W 6.6.0-1.aarch64 #1\n"
+                "[ 397.386585] pc : find_busiest_group+0x140/0xb60\n"
+                "[ 397.387900] sp : ffff8001dfc63740\n"
+                "[ 397.388000] x29: ffff8001dfc63740 x28: ffff6057fffbe991 x27: ffffb75e3dfa96c0\n"
+                "[ 397.389000] x22: 0000000000000025 x21: ffffb75e3dfa97e0 x19: 0000000096000007\n"
+                "[ 397.400604] Call trace:\n"
+                "[ 397.400610]  find_busiest_group+0x140/0xb60\n"
+                "[ 397.410503] ---[ end trace 0000000000000000 ]---\n")
+
+    def test_fatal_takes_the_dump_whose_far_matches(self):
+        # 两个核同时打印：致命运氧记录的现场是 x21 等于出错地址的那一份
+        (rec,) = records.parse(self._block(), pathlib.Path("d"))
+        self.assertIs(rec.kind, records.RecKind.OOPS)
+        self.assertEqual(rec.cpu, 179)
+        self.assertEqual(rec.comm, "rs:main Q:Reg")
+        self.assertEqual(rec.pc_sym, "find_busiest_group+0x140/0xb60")
+        self.assertEqual(rec.regs["x27"], 0xFFFFB75E3DFA96C0)
+        self.assertTrue(rec.complete)
+
+    def test_leading_fragment_merges_into_the_complete_record(self):
+        # 出错地址行单独成了一片，后面才是带寄存器现场的完整记录：两片应合成一条完整的致命记录
+        fragment = "[ 397.268529] Unable to handle kernel paging request at virtual address ffffb75e3dfa97e0\n"
+        recs = records.parse(fragment + self._block().replace("[ 397.268529] Unable to handle kernel paging request at virtual address ffffb75e3dfa97e0\n", ""), pathlib.Path("d"))
+        fatals = [r for r in recs if r.kind is records.RecKind.OOPS]
+        self.assertEqual(len(fatals), 1)
+        self.assertTrue(fatals[0].complete)
+        self.assertEqual(fatals[0].cpu, 179)
+        self.assertEqual(fatals[0].far, 0xFFFFB75E3DFA97E0)
+
+    def test_blank_line_does_not_end_a_record(self):
+        text = (FX / "oops_block.txt").read_text().replace(
+            "[ 1456.454163] x29:", "\n[ 1456.454163] x29:")
+        (rec,) = records.parse(text, pathlib.Path("d"))
+        self.assertTrue(rec.complete)
+        self.assertIn("x29", rec.regs)

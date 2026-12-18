@@ -95,6 +95,7 @@ def run_analyze(args, recs) -> tuple:
     release = next((rec.kernel_release for rec in recs if rec.kernel_release), None)
     vmlinux = pathlib.Path(args.vmlinux) if args.vmlinux else kernel.find_vmlinux(release)
     kern = None
+    image_release = None
     if vmlinux is None:
         if recs:
             warnings.append(f"没有找到内核 {release or ''} 的 vmlinux，只能做不依赖反汇编的分析")
@@ -116,6 +117,18 @@ def run_analyze(args, recs) -> tuple:
             analyses.append(analyze.analyze_record(rec, kern))
         except kernel.ToolError as exc:
             analyses.append(analyze.Analysis(record=rec, notes=[f"工具错误：{exc}"]))
+    # 记录里可能不止一个内核版本（日志跨了一次升级）：每个版本都要和 vmlinux 核对，
+    # 版本不一致的记录逐条注明
+    releases = sorted({rec.kernel_release for rec in recs if rec.kernel_release})
+    mismatch_warnings = []
+    for release in releases:
+        if image_release and release != image_release:
+            mismatch_warnings.append(f"有记录来自内核 {release}，与 vmlinux 的版本 {image_release} 不一致，"
+                                    "这些记录的反汇编结果仅供参考")
+    for rec, analysis in zip(recs, analyses):
+        if rec.kernel_release and image_release and rec.kernel_release != image_release:
+            analysis.notes.append(f"这条记录来自内核 {rec.kernel_release}，vmlinux 是 {image_release}，"
+                                 "反汇编结果仅供参考")
     kinds = records.RecKind
     censuses = {
         "fault": census.census(recs),
@@ -123,7 +136,7 @@ def run_analyze(args, recs) -> tuple:
         "fatal": census.census(recs, kinds=(kinds.OOPS,)),
         "other": census.census(recs, kinds=(kinds.OTHER_WARN,)),
     }
-    return censuses, analyses, warnings
+    return censuses, analyses, warnings + mismatch_warnings
 
 
 def _reconfigure(repo: pathlib.Path) -> None:
@@ -180,8 +193,11 @@ def run_generate(args, recs, analyses) -> tuple:
         return generated, skipped, failed
     paths = generate_module.write_tests(repo, [item["spec"] for item in generated])
     _reconfigure(repo)
-    for item, path in zip(generated, paths):
+    # 写出的文件按用例名排序，与记录顺序不同：按用例名对应，不能按位置
+    paths_by_id = {path.stem: path for path in paths}
+    for item in generated:
         spec = item["spec"]
+        path = paths_by_id[spec.test_id]
         item.update(test_id=spec.test_id, entry_kind=spec.entry_kind)
         if args.no_verify:
             item.update(gates=[], kept=True)
@@ -197,9 +213,11 @@ def run_generate(args, recs, analyses) -> tuple:
                                                    for gate in gates if not gate.ok)))
     removed = [item for item in generated if not item["kept"]]
     if removed:
-        for path, item in zip(paths, generated):
-            if not item["kept"]:
-                path.unlink(missing_ok=True)
+        for item in removed:
+            paths_by_id[item["test_id"]].unlink(missing_ok=True)
+    # 以前生成、这次没有保留的旧文件也清掉，构建脚本按磁盘上实际剩下的文件重写
+    stale = generate_module.remove_stale(repo, [item["test_id"] for item in generated if item["kept"]])
+    if removed or stale:
         generate_module.write_tests(repo, [item["spec"] for item in generated if item["kept"]])
         _reconfigure(repo)
         if (repo / "builddir").is_dir():

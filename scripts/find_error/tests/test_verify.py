@@ -37,9 +37,42 @@ def gates_for(script, **kwargs):
                              body=kwargs.pop("body", "x"),
                              check=generate.CHECK_STATEMENT, compare_bytes=4096,
                              entry_kind=kwargs.pop("entry_kind", "pinned"),
-                             expect_instr=kwargs.pop("expect_instr", "ldr"))
+                             expect_instr=kwargs.pop("expect_instr", "ldr"),
+                             instr_shapes=kwargs.pop("instr_shapes", ["ldr r, [r]"]))
     return verify.run_gates(repo, spec, run=FakeRun(script, evidence=kwargs.pop("evidence_written", None)),
                             check_user_time=kwargs.pop("check_user_time", False), **kwargs)
+
+
+class InstructionShapeTest(unittest.TestCase):
+    """验证门第六项必须逐条核对钉住的指令形状，不能只看助记符。"""
+
+    LINES_RIGHT = ("ffff80008013ae3c:\tb9402260 \tldr\tx1, [x0, w2, sxtw #3]\n"
+                   "ffff80008013ae44:\t8b140020 \tadd\tx0, x1, x2\n"
+                   "ffff80008013ae48:\tf9409377 \tldr\tx23, [x23, #288]\n")
+    LINES_WRONG = ("ffff80008013ae3c:\tb9402260 \tldr\tx1, [x0]\n"
+                   "ffff80008013ae44:\t8b010000 \tadd\tx0, x1, x2\n"
+                   "ffff80008013ae48:\tf9400340 \tldr\tx0, [x26]\n")
+
+    def _gates(self, lines, shapes):
+        return gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+                          ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS]), ("-d", [lines])],
+                         entry_kind="pinned", expect_instr="ldr", instr_shapes=shapes)
+
+    def test_all_shapes_present_passes(self):
+        shapes = ["ldr r, [r, r, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"]
+        g = self._gates(self.LINES_RIGHT, shapes)
+        self.assertTrue(g[5].ok, g[5].detail)
+
+    def test_sequence_replaced_by_plain_cpp_fails(self):
+        # 用例里还有别的 ldr 和 add，但嫌疑指令序列那三条已经不在：必须拦下
+        shapes = ["ldr r, [r, r, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"]
+        g = self._gates(self.LINES_WRONG, shapes)
+        self.assertFalse(g[5].ok)
+        self.assertIn("ldr r, [r, r, sxtw #3]", g[5].detail)
+
+    def test_missing_shapes_fails(self):
+        g = self._gates(self.LINES_RIGHT, [])
+        self.assertFalse(g[5].ok)
 
 
 class EntryGateTest(unittest.TestCase):

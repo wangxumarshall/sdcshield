@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 
 from . import analyze, census, records
 
@@ -44,19 +45,86 @@ def _row(number: int, rec: records.Record, analysis) -> str:
     return "| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |"
 
 
+_OPERAND_REG_RE = re.compile(r"\b([xw]\d+|sp)\b")
+
+
+def _window_lines(analysis) -> list:
+    """出错指令前后的指令窗口，操作数里的寄存器尽量填上现场值。"""
+    rec = analysis.record
+    window = analysis.window
+    if not window or analysis.victim is None:
+        return []
+    victim_index = next((i for i, instr in enumerate(window) if instr.addr == analysis.victim.addr), None)
+    if victim_index is None:
+        return []
+    if analysis.suspects:
+        start_addr = min(suspect.addr for suspect in analysis.suspects)
+    else:
+        start_addr = window[max(0, victim_index - 8)].addr
+    lines = []
+    for instr in window:
+        if instr.addr < start_addr or instr.addr > analysis.victim.addr:
+            continue
+        values = []
+        for name in _OPERAND_REG_RE.findall(instr.operands):
+            key = "x" + name[1:] if name.startswith("w") else name
+            value = rec.sp if key == "sp" else rec.regs.get(key)
+            if value is not None and f"{key}=" not in " ".join(values):
+                values.append(f"{key}={value:#x}")
+        text = f"{instr.addr:#x}: {instr.mnemonic} {instr.operands}".rstrip()
+        if instr.addr == analysis.victim.addr:
+            text += "   ← 出错指令"
+        elif analysis.suspects and instr.addr == analysis.suspects[0].addr:
+            text += "   ← 嫌疑指令"
+        lines.append(text + ("    " + " ".join(values) if values else ""))
+    return lines
+
+
 def _analysis_markdown(recs, analyses) -> str:
     by_id = {id(analysis.record): analysis for analysis in analyses}
     lines = ["# 逐条记录的分析", "", ANALYSIS_HEADER,
              "|---|---|---|---|---|---|---|---|---|---|---|"]
+    details = []
     for number, rec in enumerate(recs, start=1):
         analysis = by_id.get(id(rec))
         lines.append(_row(number, rec, analysis))
-        if analysis is not None:
-            for note in analysis.notes:
-                lines.append(f"    - 备注（第 {number} 条）：{note}")
-        for rank, suspect in enumerate(analysis.suspects, start=1) if analysis else []:
-            lines.append(f"    - 嫌疑 {rank}（第 {number} 条）：{suspect.reason}")
+        if analysis is None:
+            continue
+        items = [f"备注：{note}" for note in rec.notes + analysis.notes]
+        items += [f"嫌疑 {rank}：{suspect.reason}" for rank, suspect in enumerate(analysis.suspects, start=1)]
+        items += [f"寄存器关系：{item}" for item in analysis.register_math]
+        items += [f"指令窗口：{line}" for line in _window_lines(analysis)]
+        if items:
+            details.append((number, rec, items))
+    if details:
+        lines += ["", "## 逐条备注", ""]
+        for number, rec, items in details:
+            lines += [f"### 第 {number} 条（{rec.source.name}:{rec.line_no}）", ""] + \
+                     [f"- {item}" for item in items] + [""]
     return "\n".join(lines) + "\n"
+
+
+def escalation_chains(recs) -> list:
+    """升级链：同一次开机、同一个核上，可幸存记录之后出现了致命记录。"""
+    chains = []
+    offset = 0
+    for boot, group in enumerate(census.by_boot(recs), start=1):
+        numbers = list(range(offset + 1, offset + len(group) + 1))
+        offset += len(group)
+        for position, rec in enumerate(group):
+            if rec.kind is not records.RecKind.OOPS or rec.cpu is None or rec.timestamp is None:
+                continue
+            earlier = [numbers[i] for i, other in enumerate(group[:position])
+                       if other.kind is records.RecKind.SURVIVABLE and other.cpu == rec.cpu
+                       and other.timestamp is not None and other.timestamp <= rec.timestamp]
+            if not earlier:
+                continue
+            first = group[earlier[0] - numbers[0]]
+            span = rec.timestamp - first.timestamp if first.timestamp is not None else None
+            listed = "、".join(str(number) for number in earlier)
+            chains.append(f"- 第 {boot} 次开机，CPU {rec.cpu}：可幸存记录 第 {listed} 条 → 致命记录 第 {numbers[position]} 条"
+                          + (f"（从第一次可幸存记录到致命记录 {span:.1f} 秒）" if span is not None else ""))
+    return chains
 
 
 def _census_markdown(recs, censuses, warnings) -> str:
@@ -79,6 +147,9 @@ def _census_markdown(recs, censuses, warnings) -> str:
     groups = census.by_boot(recs)
     lines += ["", f"按开机分组：共 {len(groups)} 组，各组条数："
                   + "，".join(str(len(group)) for group in groups)]
+    chains = escalation_chains(recs)
+    lines += ["", f"## 升级链（可幸存记录之后出现致命记录）：{len(chains)} 条", ""]
+    lines += chains or ["- 无"]
     unknown = [f"{rec.source.name}:{rec.line_no}" for rec in recs if rec.kind is records.RecKind.UNKNOWN]
     lines += ["", f"无法识别的记录 {len(unknown)} 条" + ("：" + "，".join(unknown) if unknown else "")]
     incomplete = [f"{rec.source.name}:{rec.line_no}" for rec in recs

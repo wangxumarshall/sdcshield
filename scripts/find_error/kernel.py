@@ -12,7 +12,7 @@ from .logfiles import FindErrorError
 
 _NM_RE = re.compile(r"^([0-9a-f]+)\s+(?:([0-9a-f]+)\s+)?([a-zA-Z])\s+(\S+)$")
 _OBJDUMP_LINE_RE = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$")
-_FRAME_OFF_RE = re.compile(r"^(.+?)\+0x([0-9a-f]+)(?:/0x[0-9a-f]+)?$")
+_FRAME_OFF_RE = re.compile(r"^(.+?)\+0x([0-9a-f]+)(?:/0x([0-9a-f]+))?$")
 _BANNER_RE = re.compile(r"Linux version (\S+)")
 
 
@@ -32,8 +32,11 @@ def run_cmd(argv, timeout: int = 120, env=None) -> str:
         raise ToolError(f"{argv[0]} 超时（{timeout} 秒）") from None
     stdout = proc.stdout.decode("utf-8", errors="replace")
     if proc.returncode != 0:
-        lines = (proc.stderr.decode("utf-8", errors="replace") or stdout).strip().splitlines()
-        raise ToolError(f"{argv[0]} 执行失败: {lines[-1] if lines else proc.returncode}")
+        stderr = proc.stderr.decode("utf-8", errors="replace")
+        lines = (stderr or stdout).strip().splitlines()
+        error = ToolError(f"{argv[0]} 执行失败: {lines[-1] if lines else proc.returncode}")
+        error.output = stdout + "\n" + stderr       # 完整输出留给调用方取用
+        raise error
     return stdout
 
 
@@ -78,7 +81,7 @@ class KernelImage:
         self.vmlinux = pathlib.Path(vmlinux)
         self.run = run
         self._symbols = []
-        self._by_name = {}
+        self._by_name = {}          # 名字 -> 符号列表（内核里有很多同名函数）
         self._addrs = []
         self._loaded = False
 
@@ -94,20 +97,29 @@ class KernelImage:
                             int(match.group(2), 16) if match.group(2) else 0,
                             match.group(4))
             self._symbols.append(symbol)
-            self._by_name.setdefault(symbol.name, symbol)
+            self._by_name.setdefault(symbol.name, []).append(symbol)
         self._symbols.sort(key=lambda item: item.addr)
         self._addrs = [item.addr for item in self._symbols]
         self._loaded = True
 
-    def symbol(self, name: str) -> Symbol:
+    def symbol(self, name: str, size: int | None = None) -> Symbol:
+        """按名字取符号；同名的不止一个时，用函数长度挑出正确的那一个。找不到时抛 KeyError。"""
         self._load()
-        return self._by_name[name]
+        candidates = self._by_name.get(name)
+        if not candidates:
+            raise KeyError(name)
+        if size is not None:
+            same_size = [item for item in candidates if item.size == size]
+            if same_size:
+                return same_size[0]
+        return candidates[0]
 
     def resolve(self, frame: str) -> int:
         """把“名字+0x偏移/0x长度”这样的栈帧换算成地址。"""
         match = _FRAME_OFF_RE.match(frame)
         if match:
-            return self.symbol(match.group(1)).addr + int(match.group(2), 16)
+            size = int(match.group(3), 16) if match.group(3) else None
+            return self.symbol(match.group(1), size).addr + int(match.group(2), 16)
         return self.symbol(frame).addr
 
     def function_range(self, addr: int):

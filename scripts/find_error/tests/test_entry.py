@@ -40,6 +40,51 @@ class EntrySpecTest(unittest.TestCase):
         a.trigger = None
         self.assertIsNone(entry.spec_from_trigger(a, pressure.PressureConfig()))
 
+    def test_trampoline_flood_fallback(self):
+        # 调用栈里没有系统调用帧：沿用 0203 的做法，在用户态制造缺页，让内核反复走进缺页异常处理路径
+        a = survivable()
+        a.trigger = ("trampoline_flood", "")
+        s = entry.spec_from_trigger(a, pressure.PressureConfig())
+        self.assertIn("mprotect(", s.body)
+        self.assertIn("MADV_DONTNEED", s.body)
+        self.assertIn("ru_minflt", s.final_extra)          # 运行证据取自本线程的次要缺页次数
+        self.assertNotIn("SIGSEGV", s.body)                 # 不靠信号：读不可读的页面会让进程真的崩溃
+        self.assertEqual(s.evidence, "page_faults")
+
+
+class RenderTrampolineTest(unittest.TestCase):
+    def test_rendered_trampoline_test_compiles_with_the_project_flags(self):
+        import json, shlex, subprocess
+        from scripts.find_error import generate
+        a = survivable()
+        a.trigger = ("trampoline_flood", "")
+        spec = entry.spec_from_trigger(a, pressure.PressureConfig())
+        compile_commands = pathlib.Path("builddir/compile_commands.json")
+        if not compile_commands.exists():
+            self.skipTest("没有 builddir/compile_commands.json")
+        for item in json.loads(compile_commands.read_text()):
+            if item["file"].endswith("supplement/spinlock_same_core_real.cpp"):
+                args, directory = shlex.split(item["command"]), item["directory"]
+                break
+        source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
+        (source.parent / "find_error_inject.h").write_text("/* off */\n")
+        source.write_text(generate.render(spec), encoding="utf-8")
+        kept, skip = [], False
+        for arg in args:
+            if skip:
+                skip = False
+                continue
+            if arg == "-o":
+                skip = True
+                continue
+            if arg == item["file"]:
+                continue
+            kept.append(arg)
+        proc = subprocess.run(kept + [f"-DTEST_ID_{spec.test_id}=1", "-fsyntax-only", str(source)],
+                              capture_output=True, text=True, cwd=directory)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
+
+
     def test_evidence_names(self):
         self.assertEqual(entry.EVIDENCE["procfs_read"], "bytes_read")
         self.assertEqual(entry.EVIDENCE["futex_pingpong"], "ctx_switches")

@@ -16,7 +16,7 @@ import pathlib
 import re
 import tempfile
 
-from . import generate, kernel
+from . import generate, kernel, lift
 
 # 预载的替换程序：当比较的字节数等于环境变量 FIND_ERROR_FLIP_SIZE 时，先把第二个缓冲区
 # 的最后一个字节异或 1，再比较。比较由本程序自己完成，不借用系统库，避免预载时的递归问题。
@@ -42,6 +42,28 @@ int memcmp(const void *a, const void *b, unsigned long n)
     return 0;
 }
 """
+
+_OBJDUMP_RE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
+# 机器码固定打印成 8 位十六进制；助记符（如 add）本身也可能是十六进制字符，所以按长度区分
+_HEX_TOKEN_RE = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{8})?$")
+
+
+def shapes_in(disassembly: str) -> set:
+    """反汇编文本里每条指令的形状（助记符加操作数，寄存器编号统一写成 r）。"""
+    found = set()
+    for line in disassembly.splitlines():
+        match = _OBJDUMP_RE.match(line)
+        if not match:
+            continue
+        tokens = match.group(2).split()
+        while tokens and _HEX_TOKEN_RE.match(tokens[0]):
+            tokens.pop(0)                     # objdump 默认在助记符前打印机器码字节
+        if not tokens:
+            continue
+        operands = " ".join(tokens[1:]).split("//")[0].strip()
+        found.add(f"{tokens[0]} {lift._REGISTER_RE.sub('r', operands)}".rstrip())
+    return found
+
 
 _RESULT_RE = re.compile(r"-\s*\{\s*test:\s*([A-Za-z0-9_]+)\s*,\s*result:\s*(\w+)")
 _EVIDENCE_RE = r"find_error evidence: {name}=([1-9][0-9]*)"
@@ -206,14 +228,16 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
             objects = glob.glob(str(repo / "builddir" / "**" / f"{spec.test_id}.cpp.o"), recursive=True)
             if not objects:
                 record("V6", False, "找不到用例的目标文件，无法核对指令")
+            elif not spec.instr_shapes:
+                record("V6", False, "没有给出要核对的指令形状，无法确认钉住的指令序列还在")
             else:
-                disassembly = _run(run, ["objdump", "-d", objects[0]])
-                # objdump 默认在助记符前面打印机器码字节，匹配时允许这一段存在
-                pattern = re.compile(r"^\s*[0-9a-f]+:\s+(?:[0-9a-f]{2,16}\s+)?"
-                                     + re.escape(spec.expect_instr) + r"\s", re.M)
-                record("V6", pattern.search(disassembly) is not None,
-                       f"反汇编里有钉住的 {spec.expect_instr} 指令" if pattern.search(disassembly)
-                       else f"反汇编里没有钉住的 {spec.expect_instr} 指令")
+                # 逐条核对钉住的指令形状（助记符加操作数）：只看助记符的话，
+                # 把序列换成普通 C++ 后文件里别的同类指令也能让它通过
+                found = shapes_in(_run(run, ["objdump", "-d", objects[0]]))
+                missing = [shape for shape in spec.instr_shapes if shape not in found]
+                record("V6", not missing,
+                       f"反汇编里有全部 {len(spec.instr_shapes)} 条钉住的指令"
+                       if not missing else "反汇编里缺少这些钉住的指令：" + "；".join(missing))
         else:
             record("V6", False, "既没有要核对的指令，也没有运行证据的要求")
         if not results[-1].ok:

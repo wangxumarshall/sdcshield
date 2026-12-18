@@ -5,10 +5,12 @@ from __future__ import annotations
 
 from . import generate, pressure
 
-EVIDENCE = {"procfs_read": "bytes_read", "futex_pingpong": "ctx_switches"}
+EVIDENCE = {"procfs_read": "bytes_read", "futex_pingpong": "ctx_switches",
+            "trampoline_flood": "page_faults"}
 DESCRIPTION = {
     "procfs_read": "反复读取内核导出的文件，让内核反复走过出错的那条路径",
     "futex_pingpong": "两个线程之间反复等待和唤醒，让内核反复走过调度器里出错的那条路径",
+    "trampoline_flood": "在用户态反复制造缺页，让内核反复走过缺页异常处理路径",
 }
 
 READ_BODY = """\
@@ -59,6 +61,41 @@ FUTEX_BODY = """\
         state->ctx_switches += 1;"""
 
 
+TRAMPOLINE_MEMBERS = """\
+    unsigned char *page = nullptr;      // 每轮重新缺页的一页内存
+    uint64_t page_faults = 0;           // 本线程运行期间的次要缺页次数"""
+
+TRAMPOLINE_BODY = """\
+        /* 制造入口：先把这页丢弃，再读它。每次读取都是一次缺页，内核要走一遍缺页异常处理；
+         * 做法沿用 0203 的 trampoline_flood，不去读不可读的页面（那会让进程真的崩溃） */
+        if (state->page != nullptr) {
+            madvise(state->page, FE_PAGE_BYTES, MADV_DONTNEED);
+            volatile unsigned char fe_value = state->page[0];
+            (void)fe_value;
+            mprotect(state->page, FE_PAGE_BYTES, PROT_NONE);
+            mprotect(state->page, FE_PAGE_BYTES, PROT_READ | PROT_WRITE);
+        }"""
+
+TRAMPOLINE_INIT = """\
+    state->page = static_cast<unsigned char *>(aligned_alloc(65536, FE_PAGE_BYTES));
+    if (state->page == nullptr) {
+        fe_release(state);
+        delete state;
+        return -ENOMEM;
+    }"""
+
+TRAMPOLINE_FINAL = """\
+    {
+        rusage usage{};
+        if (getrusage(RUSAGE_THREAD, &usage) == 0)
+            state->page_faults = static_cast<uint64_t>(usage.ru_minflt);
+    }"""
+
+TRAMPOLINE_CLEANUP = """\
+    free(state->page);
+    state->page = nullptr;"""
+
+
 def spec_from_trigger(analysis, cfg: pressure.PressureConfig):
     """按调用栈决定的触发方式生成用例规格；没有触发方式时返回 None。"""
     if not analysis.trigger:
@@ -78,6 +115,12 @@ def spec_from_trigger(analysis, cfg: pressure.PressureConfig):
                     "#include <thread>")
         members = FUTEX_MEMBERS
         init_extra, cleanup_extra = FUTEX_INIT, FUTEX_CLEANUP
+    elif kind == "trampoline_flood":
+        body = TRAMPOLINE_BODY
+        granularity = 1 << 14
+        includes = "#include <sys/mman.h>\n#include <sys/resource.h>"
+        members = TRAMPOLINE_MEMBERS
+        init_extra, cleanup_extra = TRAMPOLINE_INIT, TRAMPOLINE_CLEANUP
     else:
         return None
     first = analysis.suspects[0] if analysis.suspects else None
@@ -105,4 +148,5 @@ def spec_from_trigger(analysis, cfg: pressure.PressureConfig):
         cleanup_extra=cleanup_extra,
         compare_interval_s=cfg.compare_interval_s,
         loop_granularity=granularity,
+        final_extra=TRAMPOLINE_FINAL if kind == "trampoline_flood" else "",
     )

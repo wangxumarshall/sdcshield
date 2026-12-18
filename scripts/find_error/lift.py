@@ -204,6 +204,13 @@ def memory(instr: kernel.Instr):
 
 
 _ALU_OPERATORS = {"add": "+", "sub": "-", "orr": "|", "and": "&", "eor": "^", "lsl": "<<", "lsr": ">>"}
+_REGISTER_RE = re.compile(r"\b(?:[xwqdszh]\d+|wsp|sp)\b")
+
+
+def shape(instr: kernel.Instr) -> str:
+    """指令的形状：助记符加上操作数，寄存器编号统一写成 r。寄存器编号不同、形状相同的指令算同一种。"""
+    operands = _REGISTER_RE.sub("r", instr.operands)
+    return f"{instr.mnemonic} {operands}".rstrip()
 
 
 def _access_type(instr: kernel.Instr) -> str:
@@ -363,19 +370,23 @@ def lift_window(analysis) -> LiftResult:
     start_index = next((i for i, instr in enumerate(window) if instr.addr == start_addr), victim_index)
     kept, truncated, dropped = [], False, None
     for instr in window[start_index:victim_index + 1]:
-        if classify(instr) in ("branch", "kernel_only"):
+        # 分支、调用、只能在内核态执行的指令，以及现在还不会转写的指令：都是一道边界，
+        # 把它和它之前的指令全部丢弃，从它之后重新开始
+        try:
+            role, code = ("boundary", None) if classify(instr) in ("branch", "kernel_only") \
+                else _template(instr)
+        except ValueError:
+            role, code = "boundary", None
+        if role == "boundary":
             kept, truncated, dropped = [], True, instr
             continue
-        kept.append(instr)
+        kept.append((instr, role, code))
     if not kept:
         return LiftResult("skip", f"无法转写：{_text(dropped) if dropped else ''}".strip())
     items = []
-    for instr in _drop_dead(kept):
-        try:
-            role, code = _template(instr)
-        except ValueError as exc:
-            return LiftResult("skip", f"无法转写：{exc}")
-        items.append(LiftItem(instr=instr, role=role, code=code, inputs=_reads(instr)))
+    for instr in _drop_dead([entry[0] for entry in kept]):
+        index = next(i for i, entry in enumerate(kept) if entry[0] is instr)
+        items.append(LiftItem(instr=instr, role=kept[index][1], code=kept[index][2], inputs=_reads(instr)))
     first_load = next((item for item in items if classify(item.instr) == "load"), items[0])
     return LiftResult("truncated" if truncated else "ok", "", items,
                       expect_instr=first_load.instr.mnemonic)

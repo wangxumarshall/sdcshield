@@ -9,13 +9,16 @@ import re
 
 _TS_RE = re.compile(r"^\[\s*(\d+\.\d+)\]\s?(.*)$")
 _SYSLOG_RE = re.compile(r"^[A-Z][a-z]{2}\s+\d{1,2}\s\d\d:\d\d:\d\d\s\S+\s(?:kernel:\s)?(.*)$")
+_ISO_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:[+-]\d\d:\d\d|Z)?\s+\S+\s(?:kernel:\s)?(.*)$")
+_BADMODE_RE = re.compile(r"Bad mode in \w+ handler detected on CPU(\d+)")
 _FRAME_RE = re.compile(r"([A-Za-z_][\w.]*)\+0x([0-9a-f]+)/0x([0-9a-f]+)")
 _SPURIOUS_RE = re.compile(r"Ignoring spurious kernel (?:translation )?fault at virtual address ([0-9a-f]{8,16})")
 _PAGING_RE = re.compile(r"Unable to handle kernel (?:paging request|access) at virtual address ([0-9a-f]{8,16})")
 _OOPS_RE = re.compile(r"Internal error: Oops: ([0-9a-f]{8,16})")
 _WARN_FAULT_RE = re.compile(r"WARNING: CPU: (\d+) PID: (\d+) at arch/arm64/mm/fault\.c:\d+ (.*)")
 _WARN_RE = re.compile(r"WARNING: CPU: (\d+) PID: (\d+) at (\S+) (.*)")
-_CPU_RE = re.compile(r"CPU: (\d+) PID: (\d+) Comm: (\S+)")
+# 进程名里可以有空格（如 “rs:main Q:Reg”），到 Kdump: 或 Tainted: 之前为止
+_CPU_RE = re.compile(r"CPU: (\d+) PID: (\d+) Comm: (.*?)\s+(?:Kdump:|Tainted:|Not tainted)")
 _RELEASE_RE = re.compile(r"(\d+\.\d+\.\d+[\w.\-]*\.aarch64)(?: #\d+)?")
 _PC_RE = re.compile(r"^pc :\s*(?:\[<([0-9a-f]+)>\]\s*)?(.*)$")
 _SP_RE = re.compile(r"^sp :\s*([0-9a-f]+)")
@@ -57,27 +60,34 @@ class Record:
     spurious_addr: int | None = None
     complete: bool = False
     text: str = ""
+    notes: list = dataclasses.field(default_factory=list)
 
 
 def strip_prefix(line: str):
-    """去掉内核时间戳或 syslog 前缀，返回 (时间戳或 None, 正文)。"""
-    match = _TS_RE.match(line)
-    if match:
-        return float(match.group(1)), match.group(2)
-    match = _SYSLOG_RE.match(line)
-    if match:
-        return None, match.group(1)
-    return None, line
+    """去掉行首叠着的各层前缀（syslog 前缀、journalctl 导出的时间、内核时间戳），返回 (内核时间戳或 None, 正文)。"""
+    timestamp, body = None, line
+    while True:
+        match = _TS_RE.match(body)
+        if match:
+            timestamp = float(match.group(1)) if timestamp is None else timestamp
+            body = match.group(2)
+            continue
+        match = _SYSLOG_RE.match(body) or _ISO_RE.match(body)
+        if match:
+            body = match.group(1)
+            continue
+        return timestamp, body
 
 
 def _is_trigger(body: str) -> bool:
     return bool(_SPURIOUS_RE.search(body) or _PAGING_RE.search(body)
-                or _OOPS_RE.search(body) or _WARN_RE.match(body))
+                or _OOPS_RE.search(body) or _WARN_RE.match(body) or _BADMODE_RE.search(body))
 
 
 def _classify(bodies) -> RecKind:
     text_lines = list(bodies)
-    if any(_PAGING_RE.search(line) or _OOPS_RE.search(line) for line in text_lines):
+    if any(_PAGING_RE.search(line) or _OOPS_RE.search(line) or _BADMODE_RE.search(line)
+           for line in text_lines):
         return RecKind.OOPS
     if any(_SPURIOUS_RE.search(line) or _WARN_FAULT_RE.match(line) for line in text_lines):
         return RecKind.SURVIVABLE
@@ -90,44 +100,45 @@ def _build(bodies, raw_lines, source, line_no, timestamp) -> Record:
     kind = _classify(bodies)
     record = Record(kind=kind, source=source, line_no=line_no, timestamp=timestamp,
                     text="\n".join(raw_lines))
+    # 块里可能出现不止一份寄存器现场：别的核的打印与这条记录逐行交织时，
+    # 每份现场都按同样的顺序打印寄存器，所以同一个寄存器的第 i 个值属于第 i 份现场
+    dumps = []
     for line in bodies:
         match = _CPU_RE.search(line)
         if match:
-            record.cpu, record.pid, record.comm = int(match.group(1)), int(match.group(2)), match.group(3)
-            break
-    for line in bodies:
-        match = _RELEASE_RE.search(line)
-        if match:
-            record.kernel_release = match.group(1)
-            break
-    for line in bodies:
+            dumps.append({"cpu": int(match.group(1)), "pid": int(match.group(2)),
+                          "comm": match.group(3), "pc": None, "sp": None, "regs": {}})
+        current = dumps[-1] if dumps else None
         match = _PC_RE.match(line)
         if match:
-            record.pc_sym = match.group(2).strip() or None
-            record.pc_addr = int(match.group(1), 16) if match.group(1) else None
+            for dump in dumps:
+                if dump["pc"] is None:
+                    dump["pc"] = match.group(2).strip() or None
+                    dump["pc_addr"] = int(match.group(1), 16) if match.group(1) else None
+                    break
         match = _SP_RE.match(line)
         if match:
-            record.sp = int(match.group(1), 16)
+            for dump in dumps:
+                if dump["sp"] is None:
+                    dump["sp"] = int(match.group(1), 16)
+                    break
+        if current is not None:
+            for reg, value in _REG_RE.findall(line):
+                current["regs"][reg] = int(value, 16)
         match = _ESR_RE.search(line)
         if match:
             record.esr = int(match.group(1), 16)
         match = _WNR_RE.search(line)
         if match:
             record.wnr = match.group(1) == "1"
-        for reg, value in _REG_RE.findall(line):
-            record.regs[reg] = int(value, 16)
         match = _CODE_RE.match(line)
         if match:
             record.code_words = [word.strip("()") for word in match.group(1).split()]
-    in_trace = False
     for line in bodies:
-        if line.startswith("Call trace:"):
-            in_trace = True
-            continue
-        if in_trace:
-            match = _FRAME_RE.search(line)
-            if match:
-                record.trace.append(f"{match.group(1)}+0x{match.group(2)}/0x{match.group(3)}")
+        match = _RELEASE_RE.search(line)
+        if match:
+            record.kernel_release = match.group(1)
+            break
     for line in bodies:
         match = _PAGING_RE.search(line)
         if match:
@@ -140,6 +151,33 @@ def _build(bodies, raw_lines, source, line_no, timestamp) -> Record:
             if record.far is None:
                 record.far = record.spurious_addr
             break
+    in_trace = False
+    for line in bodies:
+        if line.startswith("Call trace:"):
+            in_trace = True
+            continue
+        if in_trace:
+            match = _FRAME_RE.search(line)
+            if match:
+                record.trace.append(f"{match.group(1)}+0x{match.group(2)}/0x{match.group(3)}")
+    if dumps:
+        chosen = dumps[-1]                       # 只有一份现场时就是它
+        if len(dumps) > 1 and record.far is not None:
+            # 交织时按出错地址挑：致命运氧记录的现场里 x21 就是出错地址
+            for dump in dumps:
+                if dump["regs"].get("x21") == record.far:
+                    chosen = dump
+                    break
+            else:
+                for dump in dumps:
+                    if dump["regs"].get("x21") == record.spurious_addr:
+                        chosen = dump
+                        break
+            record.notes.append(f"这条记录里交织着 {len(dumps)} 个核的打印，"
+                               f"按出错地址选用了 CPU {chosen['cpu']} 的寄存器现场")
+        record.cpu, record.pid, record.comm = chosen["cpu"], chosen["pid"], chosen["comm"]
+        record.pc_sym, record.pc_addr = chosen["pc"], chosen.get("pc_addr")
+        record.sp, record.regs = chosen["sp"], chosen["regs"]
     # 标题行就能确定类别的记录（致命记录，或带 spurious 行的可幸存记录），即使字段残缺也保留类别，
     # 只标为不完整；仅凭一行告警标题、又没有 "CPU: … PID: … Comm:" 行的块，只能算无法识别
     identifiable = (kind is RecKind.OOPS
@@ -153,29 +191,27 @@ def _build(bodies, raw_lines, source, line_no, timestamp) -> Record:
 
 
 def _merge_split_fatal(records: list) -> list:
-    """同一次致命事故的碎片合并为一条：前后两条不完整的致命记录之间只隔着“无法识别”的块时，
-    把后一条并入前一条（它们之间通常插进了别的内核打印）。"""
+    """同一次致命事故的碎片合并为一条。出错地址行（以及插在中间的别的告警的碎片）之后
+    才出现 Oops 标题和寄存器现场时，把前面的碎片并进后面那条记录。"""
     merged = []
     for record in records:
         index = len(merged) - 1
         while index >= 0 and merged[index].kind is RecKind.UNKNOWN:
             index -= 1
-        if (index >= 0 and record.kind is RecKind.OOPS and not record.complete
-                and record.cpu is None):
+        if (index >= 0 and record.kind is RecKind.OOPS):
             previous = merged[index]
-            if previous.kind is RecKind.OOPS and not previous.complete and previous.cpu is None:
-                previous.text += "\n" + record.text
-                for name in ("far", "esr", "wnr", "pc_sym", "pc_addr", "cpu", "pid", "comm",
-                             "kernel_release"):
-                    if getattr(previous, name) is None:
-                        setattr(previous, name, getattr(record, name))
-                if not previous.regs:
-                    previous.regs = record.regs
-                if not previous.trace:
-                    previous.trace = record.trace
-                if not previous.code_words:
-                    previous.code_words = record.code_words
-                continue
+            fragment = (previous.kind is RecKind.OOPS and previous.cpu is None
+                        and not previous.complete
+                        and (record.far is None or previous.far is None or previous.far == record.far))
+            if fragment:
+                record.text = previous.text + "\n" + record.text
+                record.line_no = previous.line_no
+                if record.timestamp is None:
+                    record.timestamp = previous.timestamp
+                for name in ("far", "esr", "wnr"):
+                    if getattr(record, name) is None:
+                        setattr(record, name, getattr(previous, name))
+                del merged[index:]
         merged.append(record)
     return merged
 
@@ -216,30 +252,43 @@ def parse(text: str, source: pathlib.Path) -> list:
                 current = (number, timestamp, [])
         if current is not None:
             current[2].append((body, raw))
-            if not body.strip() or any(body.startswith(marker) for marker in _END_MARKERS):
+            # 空行不结束一条记录：与别的核的打印交织时，寄存器现场中间会出现空行
+            if any(body.startswith(marker) for marker in _END_MARKERS):
                 flush()
     flush()
     return _merge_split_fatal(records)
 
 
 def _dedup_key(record: Record):
-    # 同一条记录出现在转储日志和内核日志里时，内核时间戳相同；不同次开机里进程号和 CPU
-    # 相同是常事，所以时间戳不同的记录必须算作不同的事故。没有时间戳的记录只在同一个
-    # 文件之内去重。
+    # 记录的身份 = 类别、核、进程、出错位置、内核版本，再加上寄存器现场。没有现场时退回到
+    # 内核时间戳，并且只在同一个文件之内去重。
     base = (record.kind, record.cpu, record.pid, record.comm, record.pc_sym or record.far,
             record.kernel_release)
+    if record.regs or record.sp is not None:
+        return base + (tuple(sorted(record.regs.items())), record.sp)
     if record.timestamp is not None:
         return base + (record.timestamp,)
     return base + (None, record.source)
 
 
+def _same_incident(first: Record, second: Record) -> bool:
+    """身份相同的两条记录是不是同一次事故。同一次开机里，同一个进程周期性地在同一个地址
+    出错时，寄存器现场可以一模一样，所以同一个文件里内核时间戳不同的记录是不同的事故。"""
+    if first.source != second.source:
+        return True                     # 转储日志和内核日志里各有一条
+    if first.timestamp is None or second.timestamp is None:
+        return True
+    return first.timestamp == second.timestamp
+
+
 def dedup(records: list) -> list:
-    """同一条记录可能同时出现在转储日志和内核日志里：按关键字段去重，保留第一条。"""
-    seen = set()
+    """去重，保留每组里的第一条。"""
+    groups = {}
     kept = []
     for record in records:
         key = _dedup_key(record)
-        if key not in seen:
-            seen.add(key)
-            kept.append(record)
+        if any(_same_incident(earlier, record) for earlier in groups.get(key, [])):
+            continue
+        groups.setdefault(key, []).append(record)
+        kept.append(record)
     return kept

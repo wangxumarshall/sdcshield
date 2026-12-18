@@ -82,7 +82,7 @@ class AnalyzeSurvivableTest(unittest.TestCase):
             "do_futex+0xec/0x1a0", "__arm64_sys_futex+0x80/0x198"]})
         self.assertEqual(analyze.entry_trigger(r2), ("futex_pingpong", ""))
         r3 = records.Record(**{**r.__dict__, "trace": ["el1h_64_sync+0x78/0x80", "foo+0x10/0x40"]})
-        self.assertIsNone(analyze.entry_trigger(r3))
+        self.assertEqual(analyze.entry_trigger(r3), ("trampoline_flood", ""))   # 没有系统调用帧时的兜底
 
 
 class TraceSiteTest(unittest.TestCase):
@@ -93,6 +93,82 @@ class TraceSiteTest(unittest.TestCase):
         self.assertEqual(analyze.trace_site(rec), "__memcpy+0x80/0x240")
         rec.trace = ["do_mem_abort+0x4c/0xa8", "el1h_64_sync+0x78/0x80", "el0_da+0x400/0x800", "foo+0x10/0x40"]
         self.assertIsNone(analyze.trace_site(rec))              # 用户态异常不是内核出错
+
+
+class RegisterMathTest(unittest.TestCase):
+    """不依赖 vmlinux 的寄存器数学自洽核验：对保留下来的寄存器逐个做算术检查。"""
+
+    def test_register_relations_are_reported_without_vmlinux(self):
+        a = analyze.analyze_record(oops_record(), None)
+        joined = "\n".join(a.register_math)
+        self.assertIn("出错地址 = x27 + 0x120", joined)       # 出错地址等于基址寄存器加指令里的偏移
+        self.assertIn("x24 = x21 + 0x5350", joined)          # 两个保留下来的指针寄存器之间的关系
+        self.assertNotIn("x27 + x", joined)                   # “a = a + b”这类恒成立的关系不报告
+
+    def test_no_relations(self):
+        rec = oops_record()
+        rec.regs = {"x19": 5}
+        a = analyze.analyze_record(rec, None)
+        self.assertEqual(a.register_math, [])
+
+
+class SourceKindTest(unittest.TestCase):
+    def test_address_register_written_by_alu_from_clean_inputs_is_alu_error(self):
+        # 出错地址与基址寄存器吻合，两个来源装回来的值都不异常：地址加法的结果本身可疑
+        k = kernel.KernelImage(pathlib.Path("vmlinux"), run=fake_run)
+        rec = oops_record()
+        rec.regs["x20"] = 0x1000                        # 装回来的值不再异常
+        a = analyze.analyze_record(rec, k)
+        self.assertEqual(a.source_type, "运算出错")
+
+    def test_fault_address_in_another_register(self):
+        # 出错地址与出错指令的地址操作数不吻合，但等于另一个保留下来的寄存器
+        k = kernel.KernelImage(pathlib.Path("vmlinux"), run=fake_run)
+        rec = oops_record()
+        rec.regs["x24"] = 0xFFFF604014586900
+        rec.far = 0xFFFF604014586900                # 不等于 x27 + 288
+        a = analyze.analyze_record(rec, k)
+        self.assertEqual(a.source_type, "地址寄存器自身就是坏值")
+        self.assertTrue(any("x24" in note for note in a.notes), a.notes)
+
+    def test_store_pollution_when_no_load_feeds_the_address(self):
+        k = kernel.KernelImage(pathlib.Path("vmlinux"), run=fake_run)
+        rec = oops_record()
+        for name in ("x20", "x1", "x27"):
+            rec.regs[name] = 0x1000
+        a = analyze.analyze_record(rec, k)
+        self.assertEqual(a.source_type, "写入污染或更早的损坏（需要 vmcore 才能继续追查）")
+
+
+class MissingFaultAddressTest(unittest.TestCase):
+    def test_record_without_fault_address_does_not_crash(self):
+        k = kernel.KernelImage(pathlib.Path("vmlinux"), run=fake_run)
+        rec = oops_record()
+        rec.far = None
+        a = analyze.analyze_record(rec, k)
+        self.assertIsNotNone(a.victim)
+        self.assertTrue(any("没有出错地址" in note for note in a.notes), a.notes)
+
+
+class SurvivableNotesTest(unittest.TestCase):
+    def test_notes_when_no_vmlinux_and_when_function_is_unknown(self):
+        a = analyze.analyze_record(survivable_record(), None)
+        self.assertTrue(any("没有 vmlinux" in note for note in a.notes), a.notes)
+        empty = kernel.KernelImage(pathlib.Path("vmlinux"), run=lambda argv, timeout=120: "")
+        a = analyze.analyze_record(survivable_record(), empty)
+        self.assertTrue(any("无法定位" in note for note in a.notes), a.notes)
+
+
+class TrampolineFallbackTest(unittest.TestCase):
+    def test_trace_without_syscall_frame_falls_back_to_trampoline(self):
+        rec = survivable_record()
+        rec.trace = ["__do_kernel_fault+0x130/0x1b8", "el1h_64_sync+0x78/0x80",
+                     "__memcpy+0x80/0x240", "seq_printf+0xc4/0xe8"]
+        self.assertEqual(analyze.entry_trigger(rec), ("trampoline_flood", ""))
+
+
+def survivable_record():
+    return records.parse((FX / "spurious_block.txt").read_text(), pathlib.Path("d"))[0]
 
 
 class FarFormTest(unittest.TestCase):

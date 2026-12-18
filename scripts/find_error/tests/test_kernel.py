@@ -33,6 +33,18 @@ class KernelTest(unittest.TestCase):
         self.assertEqual(ins[2].operands, "x27, x1, x20")
 
 
+class DuplicateSymbolTest(unittest.TestCase):
+    def test_frame_length_disambiguates_same_name_symbols(self):
+        # 内核里有很多同名函数（不同编译单元里的静态函数）：用栈帧里的长度挑出正确的那一个
+        nm = ("ffff800080000000 00000040 T type_show\n"
+              "ffff800080100000 00000120 T type_show\n"
+              "ffff800080200000 00000080 T other\n")
+        image = kernel.KernelImage(pathlib.Path("vmlinux"), run=lambda argv, timeout=120: nm)
+        self.assertEqual(image.resolve("type_show+0x10/0x120"), 0xFFFF800080100010)
+        self.assertEqual(image.resolve("type_show+0x10/0x40"), 0xFFFF800080000010)
+        self.assertEqual(image.function_range(0xFFFF800080100010), (0xFFFF800080100000, 0xFFFF800080100120))
+
+
 class RunCmdTest(unittest.TestCase):
     def test_missing_tool_names_the_tool(self):
         with self.assertRaisesRegex(kernel.ToolError, "no-such-tool-xyz"):

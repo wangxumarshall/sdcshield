@@ -59,6 +59,19 @@ class LiftWindowTest(unittest.TestCase):
         self.assertEqual(r.status, "truncated")
         self.assertEqual([it.instr.addr - BASE for it in r.items], [0x13C, 0x140])
 
+    def test_unsupported_instruction_truncates_instead_of_skipping(self):
+        # 序列里有一条现在还不会转写的指令：丢掉它和它之前的指令，从它之后重新开始
+        csel = instr(BASE + 0x134, "csel", "x3, x4, x3, ne")
+        self.a.suspects = [analyze.Suspect(addr=csel.addr, instr=csel, bad_reg="x3", bad_value=0,
+                                           writer_kind="alu", reason="", rank=1)]
+        self.a.window = [instr(BASE + 0x130, "ldr", "x20, [x0]"), csel,
+                         instr(BASE + 0x138, "ldr", "x1, [x3]"),
+                         instr(BASE + 0x13c, "add", "x2, x1, x20"),
+                         instr(BASE + 0x140, "str", "x2, [x28, #8]")]
+        r = lift.lift_window(self.a)
+        self.assertEqual(r.status, "truncated")
+        self.assertEqual([(it.instr.addr - BASE) for it in r.items], [0x138, 0x13C, 0x140])
+
     def test_skip_when_victim_is_kernel_only(self):
         self.a.suspects = []
         self.a.window = [instr(BASE + 0x138, "ldr", "x20, [x0]"),

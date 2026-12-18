@@ -52,6 +52,7 @@ class Analysis:
     window: list = dataclasses.field(default_factory=list)
     syscall: str | None = None
     trigger: tuple | None = None
+    register_math: list = dataclasses.field(default_factory=list)   # 寄存器之间的算术关系
     notes: list = dataclasses.field(default_factory=list)
 
 
@@ -109,6 +110,50 @@ def victim_site(rec: records.Record, kern: "kernel.KernelImage | None"):
                   "pc" if rec.kind == records.RecKind.OOPS else "trace")
 
 
+def register_math(rec: records.Record, limit: int = 12) -> list:
+    """不依赖 vmlinux 的寄存器数学自洽核验：对保留下来的寄存器（x19 到 x28、sp）逐个检查。
+    找出的关系写成一句话，例如“出错地址 = x27 + 0x120”“x27 = x1 + x20”。"""
+    regs = {name: value for name, value in rec.regs.items()
+            if name in tuple(f"x{number}" for number in range(19, 29))}
+    if rec.sp is not None:
+        regs["sp"] = rec.sp
+    found = []
+    far = rec.far
+    if far is not None:
+        for name, value in sorted(regs.items()):
+            if (value & MASK48) == (far & MASK48):
+                found.append(f"出错地址 = {name}")
+            else:
+                difference = (far & MASK48) - (value & MASK48)
+                if 0 < difference <= 0x1000 and difference % 8 == 0:
+                    found.append(f"出错地址 = {name} + {difference:#x}")
+        for name, value in sorted(regs.items()):
+            for other, other_value in sorted(regs.items()):
+                if other > name and value == other_value:
+                    found.append(f"{name} = {other}")
+    for name, value in sorted(regs.items()):
+        for left, left_value in sorted(regs.items()):
+            for right, right_value in sorted(regs.items()):
+                # “a = a + b”这类恒成立的关系没有信息量，不报告
+                if left < right and name not in (left, right) \
+                        and (left_value + right_value) & MASK48 == value & MASK48:
+                    found.append(f"{name} = {left} + {right}")
+    # 一个寄存器等于另一个寄存器加一个不太大的偏移：指针与其所在结构体的另一个字段
+    for name, value in sorted(regs.items()):
+        for other, other_value in sorted(regs.items()):
+            difference = (value & MASK48) - (other_value & MASK48)
+            if other < name and 0 < difference <= 0x10000 and difference % 8 == 0:
+                found.append(f"{name} = {other} + {difference:#x}")
+    seen, ordered = set(), []
+    for item in found:
+        if item not in seen:
+            seen.add(item)
+            ordered.append(item)
+        if len(ordered) >= limit:
+            break
+    return ordered
+
+
 def trace_syscall(rec: records.Record):
     match = _SYSCALL_RE.search(" ".join(rec.trace))
     return match.group(1) if match else None
@@ -123,7 +168,8 @@ def entry_trigger(rec: records.Record):
         return "procfs_read", "/proc/stat"
     if "__arm64_sys_futex" in text:
         return "futex_pingpong", ""
-    return None
+    # 调用栈里没有可以重放的系统调用：退回到 0203 的做法，制造用户态缺页让内核走进异常处理路径
+    return "trampoline_flood", ""
 
 
 def _norm(reg: str):
@@ -194,6 +240,12 @@ def _add_suspect(analysis, rec, instr, reg):
         rank=rank))
 
 
+SOURCE_LOAD = "装载返回通路"
+SOURCE_ALU = "运算出错"
+SOURCE_BAD_REG = "地址寄存器自身就是坏值"
+SOURCE_STORE = "写入污染或更早的损坏（需要 vmcore 才能继续追查）"
+
+
 def _collect_suspects(analysis, rec, victim_index, address_reg):
     found = _last_writer(analysis.window, address_reg, victim_index)
     if not found:
@@ -216,17 +268,24 @@ def _collect_suspects(analysis, rec, victim_index, address_reg):
     else:
         analysis.notes.append(f"写入 {address_reg} 的是 {writer.mnemonic}，未能回溯到装载指令")
     analysis.suspects.sort(key=lambda item: (item.rank, item.addr))
+    # 两个来源装回来的值都不异常，地址却算错了：问题出在地址运算本身
+    if analysis.suspects and all(item.rank != 1 for item in analysis.suspects) \
+            and _last_writer(analysis.window, address_reg, victim_index) \
+            and _last_writer(analysis.window, address_reg, victim_index)[1].mnemonic in ("add", "sub"):
+        analysis.source_type_override = SOURCE_ALU
 
 
 def _classify_family(analysis):
     name = analysis.victim.symbol if analysis.victim else ""
     if name in COPY_FUNCS:
         analysis.family = "内核拷贝函数里的访存"
-    elif analysis.suspects:
+    elif analysis.suspects or analysis.source_type in (SOURCE_ALU, SOURCE_BAD_REG):
         analysis.family = "地址运算后接索引装载"
     else:
         analysis.family = "数据结构的值损坏"
     analysis.source_type = "装载返回通路" if analysis.suspects else "未知"
+    if getattr(analysis, "source_type_override", None):
+        analysis.source_type = analysis.source_type_override
 
 
 def _analyze_survivable(rec, kern, analysis, before, after):
@@ -237,12 +296,17 @@ def _analyze_survivable(rec, kern, analysis, before, after):
         analysis.wnr = bool((esr >> 6) & 1)
     analysis.far_form = NO_BAD_VALUE
     analysis.source_type = "翻译侧"
+    analysis.register_math = register_math(rec)
     analysis.syscall = trace_syscall(rec)
     analysis.trigger = entry_trigger(rec)
     frame = trace_site(rec)
     name = frame.split("+")[0] if frame else ""
     analysis.family = "内核拷贝函数里的访存" if name in COPY_FUNCS else "其他"
     analysis.victim = victim_site(rec, kern)
+    if kern is None:
+        analysis.notes.append("没有 vmlinux：只能从调用栈确定出错位置，不能反汇编")
+    elif analysis.victim is None:
+        analysis.notes.append(f"无法定位出错指令：{frame or '调用栈里没有异常入口帧'} 不在 vmlinux 里")
     if analysis.victim is not None and kern is not None:
         try:
             start, _end = kern.function_range(analysis.victim.addr)
@@ -264,8 +328,9 @@ def analyze_record(rec: records.Record, kern: "kernel.KernelImage | None",
         return analysis
     analysis.wnr = rec.wnr
     analysis.far_form = far_form(rec.far, rec.esr)
+    analysis.register_math = register_math(rec)
     if kern is None:
-        analysis.notes.append("没有 vmlinux，无法定位出错指令")
+        analysis.notes.append("没有 vmlinux，无法定位出错指令；寄存器数学核验见 register_math")
         return analysis
     analysis.victim = victim_site(rec, kern)
     if analysis.victim is None:
@@ -297,7 +362,19 @@ def analyze_record(rec: records.Record, kern: "kernel.KernelImage | None",
         elif rec.far is not None and ((base_value + imm) & MASK48) == (rec.far & MASK48):
             analysis.notes.append(f"出错地址与 {base}+{imm} 吻合")
             _collect_suspects(analysis, rec, index, base)
+        elif rec.far is None:
+            analysis.notes.append("记录里没有出错地址，无法做地址核对")
         else:
-            analysis.notes.append("出错地址与出错指令的地址操作数不吻合")
+            analysis.notes.append(f"出错地址与出错指令的地址操作数（{base}+{imm}）不吻合")
+            # 出错地址是否等于另一个保留下来的寄存器（或它加一个小偏移）
+            holder = next((name for name, value in sorted(rec.regs.items())
+                           if name.startswith("x") and (value & MASK48) == (rec.far & MASK48)), None)
+            if holder is not None:
+                analysis.address_reg = holder
+                analysis.source_type_override = SOURCE_BAD_REG
+                analysis.notes.append(f"出错地址等于寄存器 {holder} 的值，但它不是出错指令的基址")
+            else:
+                analysis.source_type_override = SOURCE_STORE
+                analysis.notes.append("没有任何寄存器的值等于出错地址：坏值可能来自更早的一次写入")
     _classify_family(analysis)
     return analysis

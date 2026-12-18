@@ -69,6 +69,39 @@ class AnalyzeStageTest(unittest.TestCase):
         generated_dir = d / "tests" / "cpu" / "find_error"
         self.assertFalse(generated_dir.exists() and list(generated_dir.glob("*.cpp")))
 
+    def test_failed_test_is_deleted_and_passing_test_kept(self):
+        # 两个制造入口型用例：先遇到的（futex）验证通过，后遇到的（读文件）验证失败。
+        # 必须删掉失败那个的源文件、保留通过那个，构建脚本里只剩通过的用例。
+        # 用例名排序后与记录顺序不同，不能按位置把用例和文件对应起来。
+        from unittest import mock
+        from scripts.find_error import verify
+        d = pathlib.Path(tempfile.mkdtemp())
+        fixture = (pathlib.Path(__file__).parent / "fixtures" / "spurious_block.txt").read_text()
+        futex = fixture.replace("show_interrupts+0x1d4/0x498", "do_futex+0xec/0x1a0") \
+                       .replace("__arm64_sys_read+0x24/0x38", "__arm64_sys_futex+0x80/0x198") \
+                       .replace("[ 104485.", "[ 104475.")
+        (d / "dmesg.txt").write_text(futex + fixture)
+        seen = []
+
+        def fake_gates(repo, spec, **kwargs):
+            ok = spec.evidence == "ctx_switches"
+            seen.append((spec.test_id, spec.evidence, ok))
+            return [verify.GateResult("V1", ok, "fake")]
+        with mock.patch.object(verify, "run_gates", fake_gates), \
+                mock.patch.object(find_error, "_reconfigure", lambda repo: None):
+            rc = self._run(d, "--input", str(d / "dmesg.txt"), "--out", str(d / "out"), "--stage", "all")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen), 2)
+        generated_dir = d / "tests" / "cpu" / "find_error"
+        kept = sorted(p.name for p in generated_dir.glob("*.cpp"))
+        passing = next(test_id for test_id, _, ok in seen if ok)
+        failing = next(test_id for test_id, _, ok in seen if not ok)
+        self.assertEqual(kept, [passing + ".cpp"])
+        self.assertNotIn(failing, (generated_dir / "meson.build").read_text(encoding="utf-8"))
+        text = (d / "out" / "generation.md").read_text(encoding="utf-8")
+        self.assertIn("| " + failing + " |", text)
+        self.assertIn("| " + passing + " |", text)
+
     def test_script_entry_point_runs(self):
         # README 教用户的启动方式：按脚本直接运行，不依赖当前目录
         script = pathlib.Path(__file__).resolve().parents[1] / "find_error.py"

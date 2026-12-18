@@ -45,6 +45,8 @@ class TestSpec:
     evidence: str = ""                 # 运行证据对应的 state 成员名（“制造入口”型用例用）
     loop_granularity: int = 1 << 14    # TEST_LOOP 每多少轮检查一次时间
     pointer_buffers: list = dataclasses.field(default_factory=list)   # 每个输入缓冲区是否填指针
+    instr_shapes: list = dataclasses.field(default_factory=list)      # 钉住的指令的形状
+    final_extra: str = ""               # fe_run 末尾、最终比较之前的语句
 
 
 def test_id_for(key: str) -> str:
@@ -53,7 +55,13 @@ def test_id_for(key: str) -> str:
 
 
 def _sequence_key(items) -> str:
-    return ";".join(f"{item.instr.mnemonic} {item.instr.operands}" for item in items)
+    # 只差寄存器编号的序列是同一种序列，共用一个用例
+    return ";".join(lift.shape(item.instr) for item in items)
+
+
+def instruction_shapes(spec: TestSpec) -> list:
+    """钉住的每条指令的形状，验证时逐条在反汇编里核对。"""
+    return list(spec.instr_shapes)
 
 
 def _unique(seq):
@@ -189,6 +197,7 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
         nbufs=len(buf_regs),
         compare_interval_s=cfg.compare_interval_s,
         pointer_buffers=[pointer_buffers[reg] for reg in buf_regs],
+        instr_shapes=[lift.shape(item.instr) for item in items],
     )
 
 
@@ -224,6 +233,7 @@ def render(spec: TestSpec) -> str:
         members=spec.members,
         init_extra=spec.init_extra,
         cleanup_extra=spec.cleanup_extra,
+        final_extra=spec.final_extra,
         # 运行证据：验证阶段通过环境变量指定一个文件，用例把这条路径被执行的次数记进去。
         # 框架会把测试进程的标准输出丢弃，所以不能靠打印。
         evidence_print=(EVIDENCE_TEMPLATE.format(name=spec.evidence) if spec.evidence else ""),
@@ -295,6 +305,7 @@ constexpr size_t FE_MAX_BUFS = {max_bufs};
 constexpr size_t FE_BUFS = {nbufs};
 constexpr size_t FE_COMPARE_BYTES = {compare_bytes};
 constexpr uint64_t FE_SMALL_VALUE = {small};
+constexpr size_t FE_PAGE_BYTES = 4096;
 // 指针缓冲区：每个槽位都存放指向本缓冲区前半段的合法指针。装载后要当指针用的数据从这里来。
 constexpr bool FE_POINTER_BUFFERS[FE_MAX_BUFS] = {{{pointer_list}}};
 
@@ -393,6 +404,7 @@ int fe_run(struct test *test, int /*cpu*/)
         {tick}
     }}
     {final}
+{final_extra}
 {evidence_print}
     return EXIT_SUCCESS;
 }}
@@ -507,6 +519,31 @@ def write_tests(repo: pathlib.Path, specs) -> list:
     _write_if_changed(directory / "find_error_inject.h", render_inject_header(False))
     _ensure_subdir(repo)
     return written
+
+
+GENERATED_MARK = "由 scripts/find_error 自动生成"
+
+
+def remove_stale(repo: pathlib.Path, keep_ids) -> list:
+    """删除以前生成、这次不再保留的用例源码（文件头带有自动生成标记的才算），
+    然后按磁盘上剩下的文件重写构建脚本。手写的文件不动。返回删掉的文件。"""
+    directory = pathlib.Path(repo) / GEN_DIR
+    removed = []
+    if directory.is_dir():
+        for path in sorted(directory.glob("find_error_*.cpp")):
+            if path.stem in set(keep_ids):
+                continue
+            try:
+                marked = GENERATED_MARK in path.read_text(encoding="utf-8", errors="replace")[:600]
+            except OSError:
+                marked = False
+            if marked:
+                path.unlink()
+                removed.append(path)
+    if removed:
+        remaining = sorted(p.name for p in directory.glob("find_error_*.cpp"))
+        _write_if_changed(directory / "meson.build", render_meson(remaining))
+    return removed
 
 
 def write_inject_header(repo: pathlib.Path, enabled: bool) -> None:

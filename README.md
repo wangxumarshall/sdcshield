@@ -353,6 +353,16 @@ sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/
 - `SDCSHIELD_ARM64_SPEC_MAX_VL=<bits>` 压低假定的最大档（只降不升，未实现档回退内核授予值）。
 - 用例规格声明覆盖由 `scripts/check-arm64-requires.py` 保证诚实。
 
+### find_error — 从 panic 信息自动生成测试用例（2026-12-19）
+
+`scripts/find_error/` 是一个只用 Python 标准库的程序：在鲲鹏 920 上收集内核 panic 记录，分析出嫌疑指令，
+反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
+使用方法、需要的权限和辅助工具见 `scripts/find_error/README.md`。
+
+用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1111，含 SKIP 级 1115。
+比此前多出的 4 个 BETA 用例是 find_error 根据本机的 panic 记录生成的，位于 `tests/cpu/find_error/`，
+目前留在工作区，尚未入库；入库后含 BETA 和含 SKIP 级的计数各加 4，默认名单不变。
+
 ### neon_920 — NEON 类输入测试收集包（172 件，2026-11-26）
 
 `tests/cpu/neon_920/`＝NEON 类输入测试的**复制快照收集包**：按 `docs/research/neon-input-inventory.md` 清单（用户指示剔除在途未完成的 L2_cache 整族，223→172，清单节已移除）自单一提交 `8581fa3f` 复制 172 件源文件——子目录镜像 `tests/cpu/` 七个原文件夹（fmov/fp64/L3_cache_920/memory-access/misc/neon_memcpy_cache/vector），`git show` 导出 cmp 机验 172/172 字节一致、原位零改动。**不接入构建**：无 meson.build、零 meson 引用（同测试 id 重复注册会破坏构建；ninja `no work to do` 实证构建图零影响）。`test_ids.txt`＝176 个测试 id（k7pattern 一文件四测试、spinlock even/odd 一文件双测试、7 个 fmov_train 同 id 双声明去重后各计 1），对照 `--quality=-1 --list-tests` 注册表 176/176 在册零缺失，且全部 NEON/标量数据面、零 `ARM64_REQUIRES` 门控——无 SVE 鲲鹏 920 主机全量可执行。运行：完整仓构建后 `--test-list-file tests/cpu/neon_920/test_ids.txt` 整包连跑或 `-e <id>` 单跑；性质与指引详见 `tests/cpu/neon_920/README.md`。

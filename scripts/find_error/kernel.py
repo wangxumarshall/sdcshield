@@ -20,12 +20,12 @@ class ToolError(FindErrorError):
     """外部工具缺失或执行失败。"""
 
 
-def run_cmd(argv, timeout: int = 120) -> str:
-    """运行外部命令并返回标准输出；工具缺失、超时、返回码非零都抛 ToolError。"""
+def run_cmd(argv, timeout: int = 120, env=None) -> str:
+    """运行外部命令并返回标准输出；工具缺失、超时、返回码非零都抛 ToolError。env 为 None 时继承当前环境。"""
     argv = [str(item) for item in argv]
     try:
         # 不用 text=True：readelf 等工具的输出里可能混有非 UTF-8 字节，必须容错解码
-        proc = subprocess.run(argv, capture_output=True, timeout=timeout)
+        proc = subprocess.run(argv, capture_output=True, timeout=timeout, env=env)
     except FileNotFoundError:
         raise ToolError(f"缺少工具 {argv[0]}") from None
     except subprocess.TimeoutExpired:

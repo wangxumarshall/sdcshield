@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""验证门 V1 到 V7：编译、注册、单线程短跑、两种注错、反汇编核对、还原。
+
+注错验证是内置的，不需要另备软件：
+  注错方法一  预载一个极小的替换程序，运行时接管比较函数，比较时故意翻一位
+  注错方法二  生成的用例自带编译期开关 FIND_ERROR_INJECT，打开后故意弄错一个值
+沿用的是 0102 上一直使用的两种做法。
+"""
+from __future__ import annotations
+
+import dataclasses
+import glob
+import inspect
+import os
+import pathlib
+import re
+import tempfile
+
+from . import generate, kernel
+
+# 预载的替换程序：当比较的字节数等于环境变量 FIND_ERROR_FLIP_SIZE 时，先把第二个缓冲区
+# 的最后一个字节异或 1，再比较。比较由本程序自己完成，不借用系统库，避免预载时的递归问题。
+MEMCMP_SHIM_C = r"""#include <stdlib.h>
+
+int memcmp(const void *a, const void *b, unsigned long n)
+{
+    const unsigned char *x = (const unsigned char *)a;
+    const unsigned char *y = (const unsigned char *)b;
+    const char *size_text = getenv("FIND_ERROR_FLIP_SIZE");
+    unsigned long wanted = 0;
+    if (size_text) {
+        while (*size_text >= '0' && *size_text <= '9')
+            wanted = wanted * 10 + (unsigned long)(*size_text++ - '0');
+    }
+    if (wanted != 0 && wanted == n)
+        ((unsigned char *)b)[n - 1] ^= 1;
+    for (unsigned long i = 0; i < n; ++i)
+        if (x[i] != y[i])
+            return (int)x[i] - (int)y[i];
+    return 0;
+}
+"""
+
+_RESULT_RE = re.compile(r"-\s*\{\s*test:\s*([A-Za-z0-9_]+)\s*,\s*result:\s*(\w+)")
+_EVIDENCE_RE = r"find_error evidence: {name}=([1-9][0-9]*)"
+
+
+@dataclasses.dataclass
+class GateResult:
+    """一道验证的结果。detail 写明通过或失败的依据。"""
+
+    gate: str
+    ok: bool
+    detail: str
+
+
+def _accepts_env(run) -> bool:
+    try:
+        return "env" in inspect.signature(run).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _run(run, argv, env=None, timeout=600):
+    if env is not None and _accepts_env(run):
+        return run(argv, timeout=timeout, env=env)
+    return run(argv, timeout=timeout)
+
+
+def _result_kind(text: str, test_id: str):
+    match = next((m for m in _RESULT_RE.finditer(text) if m.group(1) == test_id), None)
+    return match.group(2) if match else None
+
+
+def _sdcshield_argv(repo: pathlib.Path, spec: generate.TestSpec, duration_ms: int, out: pathlib.Path) -> list:
+    return [str(repo / "builddir" / "sdcshield"), "--quality=-1", "-e", spec.test_id,
+            "-t", str(duration_ms), "-n", "1", "-Y", "-o", str(out)]
+
+
+def _build(run, repo: pathlib.Path):
+    try:
+        output = _run(run, ["ninja", "-C", str(repo / "builddir")], timeout=7200)
+    except kernel.ToolError as exc:
+        return False, f"编译失败：{exc}"
+    warnings = [line.strip() for line in output.splitlines()
+                if "warning:" in line and "tests/cpu/find_error/" in line]
+    if warnings:
+        return False, "生成的文件有编译警告：" + "；".join(warnings[:5])
+    return True, "编译通过，生成的文件没有警告"
+
+
+def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel.run_cmd,
+              check_user_time: bool = True, evidence: str | None = None) -> list:
+    """依次执行 V1 到 V7。任何一步失败，后面依赖它的步骤直接记为失败并写明原因。"""
+    repo = pathlib.Path(repo)
+    results = []
+
+    def record(gate: str, ok: bool, detail: str) -> bool:
+        results.append(GateResult(gate, ok, detail))
+        return ok
+
+    def skipped(gate: str) -> bool:
+        return record(gate, False, f"前一步没有通过，{gate} 未执行")
+
+    if not record("V1", *_build(run, repo)):
+        for gate in ("V2", "V3", "V4", "V5", "V6", "V7"):
+            skipped(gate)
+        return results
+    try:
+        listing = _run(run, [str(repo / "builddir" / "sdcshield"), "--quality=-1", "--list-tests"])
+        if not record("V2", spec.test_id in listing.split(),
+                      f"用例 {spec.test_id} 已注册" if spec.test_id in listing.split()
+                      else f"用例 {spec.test_id} 不在 --list-tests 的输出里"):
+            for gate in ("V3", "V4", "V5", "V6", "V7"):
+                skipped(gate)
+            return results
+
+        def short_run(env=None):
+            out = pathlib.Path(tempfile.mkdtemp(prefix="find_error-gate-")) / "out.yaml"
+            before = os.times()
+            text = _run(run, _sdcshield_argv(repo, spec, duration_ms, out), env=env,
+                        timeout=max(600, duration_ms // 1000 + 600))
+            user = os.times().children_user - before.children_user
+            if out.exists():
+                text = out.read_text(encoding="utf-8", errors="replace") + "\n" + (text or "")
+            return _result_kind(text, spec.test_id), user, text
+
+        kind, user, _ = short_run()
+        if kind == "pass" and check_user_time and user < duration_ms / 2000:
+            record("V3", False, f"用例通过但用户态耗时只有 {user:.2f} 秒，疑似没有真正运行")
+            kind = None
+        else:
+            record("V3", kind == "pass",
+                   "单线程运行通过" if kind == "pass" else f"结果文件里的结果是 {kind}")
+        if kind != "pass":
+            for gate in ("V4", "V5", "V6", "V7"):
+                skipped(gate)
+            return results
+
+        # 注错方法一：预载替换程序
+        try:
+            shim_dir = pathlib.Path(tempfile.mkdtemp(prefix="find_error-shim-"))
+            (shim_dir / "fe_shim.c").write_text(MEMCMP_SHIM_C, encoding="utf-8")
+            _run(run, ["gcc", "-shared", "-fPIC", "-o", str(shim_dir / "fe_shim.so"),
+                       str(shim_dir / "fe_shim.c")])
+            env = dict(os.environ)
+            env["LD_PRELOAD"] = str(shim_dir / "fe_shim.so")
+            env["FIND_ERROR_FLIP_SIZE"] = str(spec.compare_bytes)
+            injected, _, _ = short_run(env)
+            record("V4", injected == "fail",
+                   "注错后用例报告了出错" if injected == "fail"
+                   else f"注错后用例的结果是 {injected}，没有报错")
+        except kernel.ToolError as exc:
+            record("V4", False, f"注错方法一无法执行：{exc}")
+        if not results[-1].ok:
+            for gate in ("V5", "V6", "V7"):
+                skipped(gate)
+            return results
+
+        # 注错方法二：编译期开关
+        try:
+            generate.write_inject_header(repo, True)
+            built, detail = _build(run, repo)
+            injected, _, _ = short_run() if built else (None, 0.0, "")
+            record("V5", built and injected == "fail",
+                   "注错后用例报告了出错" if injected == "fail"
+                   else (f"注错后用例的结果是 {injected}，没有报错" if built else detail))
+        except kernel.ToolError as exc:
+            record("V5", False, f"注错方法二无法执行：{exc}")
+        if not results[-1].ok:
+            for gate in ("V6", "V7"):
+                skipped(gate)
+            return results
+
+        # 反汇编核对，或“制造入口”型用例的替代检查
+        if evidence is not None:
+            has_state = f"state->{evidence}" in spec.body
+            match = re.search(_EVIDENCE_RE.format(name=re.escape(evidence)), _)
+            record("V6", has_state and match is not None,
+                   "源码里有制造入口的代码，运行时该路径确实被执行"
+                   if has_state and match else
+                   "源码里缺少制造入口的代码，或运行时没有执行到该路径")
+        elif spec.expect_instr:
+            objects = glob.glob(str(repo / "builddir" / "**" / f"{spec.test_id}.cpp.o"), recursive=True)
+            if not objects:
+                record("V6", False, "找不到用例的目标文件，无法核对指令")
+            else:
+                disassembly = _run(run, ["objdump", "-d", objects[0]])
+                pattern = re.compile(r"^\s*[0-9a-f]+:\s+" + re.escape(spec.expect_instr) + r"\s", re.M)
+                record("V6", pattern.search(disassembly) is not None,
+                       f"反汇编里有钉住的 {spec.expect_instr} 指令" if pattern.search(disassembly)
+                       else f"反汇编里没有钉住的 {spec.expect_instr} 指令")
+        else:
+            record("V6", False, "既没有要核对的指令，也没有运行证据的要求")
+        if not results[-1].ok:
+            skipped("V7")
+            return results
+
+        # 还原
+        generate.write_inject_header(repo, False)
+        built, detail = _build(run, repo)
+        restored, _, _ = short_run() if built else (None, 0.0, "")
+        record("V7", built and restored == "pass",
+               "还原后重新编译并运行通过" if restored == "pass"
+               else (f"还原后的结果是 {restored}" if built else detail))
+        return results
+    finally:
+        generate.write_inject_header(repo, False)

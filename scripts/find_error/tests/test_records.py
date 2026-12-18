@@ -51,10 +51,41 @@ class ParseTest(unittest.TestCase):
         self.assertIs(rec.kind, records.RecKind.UNKNOWN)
         self.assertFalse(rec.complete)
 
+    def test_fatal_header_without_registers_stays_fatal(self):
+        # 与其他内核打印交织的致命记录：标题行在，但寄存器行没有落进这条记录
+        text = ("[   1.0] Unable to handle kernel paging request at virtual address ffffb75e3dfa97e0\n"
+                "[   1.1] Mem abort info:\n"
+                "[   1.2]   ESR = 0x0000000096000007\n"
+                "[   1.3] Modules linked in: nft_fib\n"
+                "[   1.4] Internal error: Oops: 0000000096000007 [#1] SMP\n"
+                "[   1.5] Modules linked in:\n")
+        (rec,) = records.parse(text, self.src)
+        self.assertIs(rec.kind, records.RecKind.OOPS)
+        self.assertEqual(rec.far, 0xFFFFB75E3DFA97E0)
+        self.assertIsNone(rec.cpu)
+        self.assertFalse(rec.complete)
+
+    def test_split_pieces_of_one_fatal_incident_merge(self):
+        # 出错地址行与 Oops 标题行之间插进了别的告警的标题行：两片应合并为一条致命记录
+        text = ("[   1.0] Unable to handle kernel paging request at virtual address ffffb75e3dfa97e0\n"
+                "[   1.1] WARNING: CPU: 180 PID: 7 at lib/list_debug.c:29 __list_add_valid_or_report+0x8c/0xe0\n"
+                "[   1.2] Internal error: Oops: 0000000096000007 [#1] SMP\n"
+                "[   1.3] Modules linked in:\n")
+        recs = records.parse(text, self.src)
+        self.assertEqual([r.kind for r in recs], [records.RecKind.OOPS, records.RecKind.UNKNOWN])
+        self.assertIsNone(recs[0].cpu)
+
     def test_dedup(self):
         text = (FX / "oops_block.txt").read_text()
         recs = records.parse(text + text, self.src)
         self.assertEqual(len(records.dedup(recs)), 1)
+
+    def test_dedup_keeps_different_timestamps(self):
+        # 不同次开机里进程号、CPU 相同是常事：时间戳不同的记录是不同的事故，不能合并
+        text = (FX / "oops_block.txt").read_text()
+        other = text.replace("[ 1456.", "[ 9966.")
+        recs = records.parse(text, pathlib.Path("a")) + records.parse(other, pathlib.Path("b"))
+        self.assertEqual(len(records.dedup(recs)), 2)
 
 
 class StripPrefixTest(unittest.TestCase):

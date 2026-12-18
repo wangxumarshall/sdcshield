@@ -140,13 +140,44 @@ def _build(bodies, raw_lines, source, line_no, timestamp) -> Record:
             if record.far is None:
                 record.far = record.spurious_addr
             break
-    # 触发行匹配到了，但没有 "CPU: … PID: … Comm:" 行的块，只能算无法识别
-    if record.cpu is None or (kind in (RecKind.OOPS, RecKind.SURVIVABLE) and record.pc_sym is None):
+    # 标题行就能确定类别的记录（致命记录，或带 spurious 行的可幸存记录），即使字段残缺也保留类别，
+    # 只标为不完整；仅凭一行告警标题、又没有 "CPU: … PID: … Comm:" 行的块，只能算无法识别
+    identifiable = (kind is RecKind.OOPS
+                    or (kind is RecKind.SURVIVABLE and record.spurious_addr is not None))
+    if not identifiable and record.cpu is None:
         record.kind = RecKind.UNKNOWN
         kind = RecKind.UNKNOWN
     record.complete = (kind != RecKind.UNKNOWN and record.cpu is not None
                        and record.pc_sym is not None and bool(record.regs) and bool(record.trace))
     return record
+
+
+def _merge_split_fatal(records: list) -> list:
+    """同一次致命事故的碎片合并为一条：前后两条不完整的致命记录之间只隔着“无法识别”的块时，
+    把后一条并入前一条（它们之间通常插进了别的内核打印）。"""
+    merged = []
+    for record in records:
+        index = len(merged) - 1
+        while index >= 0 and merged[index].kind is RecKind.UNKNOWN:
+            index -= 1
+        if (index >= 0 and record.kind is RecKind.OOPS and not record.complete
+                and record.cpu is None):
+            previous = merged[index]
+            if previous.kind is RecKind.OOPS and not previous.complete and previous.cpu is None:
+                previous.text += "\n" + record.text
+                for name in ("far", "esr", "wnr", "pc_sym", "pc_addr", "cpu", "pid", "comm",
+                             "kernel_release"):
+                    if getattr(previous, name) is None:
+                        setattr(previous, name, getattr(record, name))
+                if not previous.regs:
+                    previous.regs = record.regs
+                if not previous.trace:
+                    previous.trace = record.trace
+                if not previous.code_words:
+                    previous.code_words = record.code_words
+                continue
+        merged.append(record)
+    return merged
 
 
 def parse(text: str, source: pathlib.Path) -> list:
@@ -188,12 +219,18 @@ def parse(text: str, source: pathlib.Path) -> list:
             if not body.strip() or any(body.startswith(marker) for marker in _END_MARKERS):
                 flush()
     flush()
-    return records
+    return _merge_split_fatal(records)
 
 
 def _dedup_key(record: Record):
-    return (record.kind, record.cpu, record.pid, record.comm, record.pc_sym or record.far,
+    # 同一条记录出现在转储日志和内核日志里时，内核时间戳相同；不同次开机里进程号和 CPU
+    # 相同是常事，所以时间戳不同的记录必须算作不同的事故。没有时间戳的记录只在同一个
+    # 文件之内去重。
+    base = (record.kind, record.cpu, record.pid, record.comm, record.pc_sym or record.far,
             record.kernel_release)
+    if record.timestamp is not None:
+        return base + (record.timestamp,)
+    return base + (None, record.source)
 
 
 def dedup(records: list) -> list:

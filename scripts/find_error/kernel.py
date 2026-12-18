@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""内核镜像：vmlinux 的符号表与反汇编窗口。"""
+from __future__ import annotations
+
+import bisect
+import dataclasses
+import pathlib
+import re
+import subprocess
+
+from .logfiles import FindErrorError
+
+_NM_RE = re.compile(r"^([0-9a-f]+)\s+(?:([0-9a-f]+)\s+)?([a-zA-Z])\s+(\S+)$")
+_OBJDUMP_LINE_RE = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$")
+_FRAME_OFF_RE = re.compile(r"^(.+?)\+0x([0-9a-f]+)(?:/0x[0-9a-f]+)?$")
+_BANNER_RE = re.compile(r"Linux version (\S+)")
+
+
+class ToolError(FindErrorError):
+    """外部工具缺失或执行失败。"""
+
+
+def run_cmd(argv, timeout: int = 120) -> str:
+    """运行外部命令并返回标准输出；工具缺失、超时、返回码非零都抛 ToolError。"""
+    argv = [str(item) for item in argv]
+    try:
+        # 不用 text=True：readelf 等工具的输出里可能混有非 UTF-8 字节，必须容错解码
+        proc = subprocess.run(argv, capture_output=True, timeout=timeout)
+    except FileNotFoundError:
+        raise ToolError(f"缺少工具 {argv[0]}") from None
+    except subprocess.TimeoutExpired:
+        raise ToolError(f"{argv[0]} 超时（{timeout} 秒）") from None
+    stdout = proc.stdout.decode("utf-8", errors="replace")
+    if proc.returncode != 0:
+        lines = (proc.stderr.decode("utf-8", errors="replace") or stdout).strip().splitlines()
+        raise ToolError(f"{argv[0]} 执行失败: {lines[-1] if lines else proc.returncode}")
+    return stdout
+
+
+def find_vmlinux(release, root=pathlib.Path("/")):
+    """按内核版本找 vmlinux；找不到或候选不唯一时返回 None。root 只用于测试。"""
+    root = pathlib.Path(root)
+    if release:
+        candidates = (
+            root / "usr/lib/debug/lib/modules" / release / "vmlinux",
+            root / "usr/lib/debug/usr/lib/modules" / release / "vmlinux",
+            root / "boot" / f"vmlinux-{release}",
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        return None
+    found = sorted((root / "usr/lib/debug/lib/modules").glob("*/vmlinux"))
+    return found[0] if len(found) == 1 else None
+
+
+@dataclasses.dataclass
+class Instr:
+    """一条反汇编出来的指令。raw 是带地址的整行文本。"""
+
+    addr: int
+    mnemonic: str
+    operands: str
+    raw: str
+
+
+@dataclasses.dataclass
+class Symbol:
+    addr: int
+    size: int
+    name: str
+
+
+class KernelImage:
+    """一个 vmlinux：符号表只加载一次，反汇编按需调用 objdump。"""
+
+    def __init__(self, vmlinux, run=run_cmd):
+        self.vmlinux = pathlib.Path(vmlinux)
+        self.run = run
+        self._symbols = []
+        self._by_name = {}
+        self._addrs = []
+        self._loaded = False
+
+    def _load(self):
+        if self._loaded:
+            return
+        out = self.run(["nm", "-S", "-n", "--defined-only", str(self.vmlinux)])
+        for line in out.splitlines():
+            match = _NM_RE.match(line)
+            if not match or match.group(3) not in ("t", "T"):
+                continue
+            symbol = Symbol(int(match.group(1), 16),
+                            int(match.group(2), 16) if match.group(2) else 0,
+                            match.group(4))
+            self._symbols.append(symbol)
+            self._by_name.setdefault(symbol.name, symbol)
+        self._symbols.sort(key=lambda item: item.addr)
+        self._addrs = [item.addr for item in self._symbols]
+        self._loaded = True
+
+    def symbol(self, name: str) -> Symbol:
+        self._load()
+        return self._by_name[name]
+
+    def resolve(self, frame: str) -> int:
+        """把“名字+0x偏移/0x长度”这样的栈帧换算成地址。"""
+        match = _FRAME_OFF_RE.match(frame)
+        if match:
+            return self.symbol(match.group(1)).addr + int(match.group(2), 16)
+        return self.symbol(frame).addr
+
+    def function_range(self, addr: int):
+        """返回包含 addr 的函数的 (起始地址, 结束地址)；找不到时抛 KeyError。"""
+        self._load()
+        index = bisect.bisect_right(self._addrs, addr) - 1
+        if index < 0:
+            raise KeyError(f"地址 {addr:#x} 不在任何符号之前")
+        symbol = self._symbols[index]
+        if symbol.size:
+            end = symbol.addr + symbol.size
+        elif index + 1 < len(self._symbols):
+            end = self._symbols[index + 1].addr
+        else:
+            end = addr + 4
+        if not (symbol.addr <= addr < end):
+            raise KeyError(f"地址 {addr:#x} 不在符号 {symbol.name} 的范围内")
+        return symbol.addr, end
+
+    def disassemble(self, start: int, end: int) -> list:
+        """反汇编 [start, end) 地址范围，返回其中的指令。"""
+        out = self.run(["objdump", "-d", "--no-show-raw-insn",
+                        f"--start-address={start:#x}", f"--stop-address={end:#x}",
+                        str(self.vmlinux)])
+        instructions = []
+        for line in out.splitlines():
+            match = _OBJDUMP_LINE_RE.match(line)
+            if not match:
+                continue
+            addr = int(match.group(1), 16)
+            if start <= addr < end:
+                instructions.append(Instr(addr, match.group(2), match.group(3).strip(), line.strip()))
+        return instructions
+
+    def release(self):
+        """vmlinux 对应的内核版本（取自内核版本字符串）；取不到时返回 None。"""
+        out = self.run(["readelf", "-p", ".rodata", str(self.vmlinux)])
+        match = _BANNER_RE.search(out)
+        return match.group(1) if match else None

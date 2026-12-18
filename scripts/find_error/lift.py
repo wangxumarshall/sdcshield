@@ -176,8 +176,113 @@ def _template(instr: kernel.Instr) -> tuple:
     raise ValueError(_text(instr))
 
 
-def _reads(instr: kernel.Instr) -> list:
+def reads(instr: kernel.Instr) -> list:
     """这条指令读到的 64 位通用寄存器，按出现顺序。"""
+    return _reads(instr)
+
+
+def writes(instr: kernel.Instr) -> list:
+    """这条指令写入的 64 位通用寄存器。"""
+    return _writes(instr)
+
+
+def memory(instr: kernel.Instr):
+    """内存操作数，见 _memory。"""
+    return _memory(instr)
+
+
+_ALU_OPERATORS = {"add": "+", "sub": "-", "orr": "|", "and": "&", "eor": "^", "lsl": "<<", "lsr": ">>"}
+
+
+def _access_type(instr: kernel.Instr) -> str:
+    """按助记符和寄存器名判断这次访存读写的宽度。"""
+    mnemonic = instr.mnemonic
+    registers = _reg_operands(instr)
+    if mnemonic.startswith(("ldrb", "strb", "ldrsb")):
+        return "uint8_t"
+    if mnemonic.startswith(("ldrh", "strh", "ldrsh")):
+        return "uint16_t"
+    if registers and registers[0].startswith("w"):
+        return "uint32_t"
+    return "uint64_t"
+
+
+def _c_address(memory_operand) -> str:
+    base, imm, index, extend, amount = memory_operand
+    text = f"m_{base}"
+    if imm:
+        text += f" + {imm}"
+    if index:
+        reg = f"m_{index}"
+        if extend == "sxtw":
+            term = f"((int64_t)(int32_t){reg} << {amount})"
+        elif extend == "uxtw":
+            term = f"((uint64_t)(uint32_t){reg} << {amount})"
+        elif extend == "lsl":
+            term = f"({reg} << {amount})"
+        elif extend == "sxtx":
+            term = f"((int64_t){reg} << {amount})"
+        else:
+            raise ValueError(f"不支持的索引扩展方式: {extend}")
+        text += f" + {term}"
+    return text
+
+
+def model_code(instr: kernel.Instr) -> str:
+    """与这条指令等价的纯 C++ 计算，操作的是 m_ 前缀的模型变量。
+
+    黄金值由这些语句从同样的输入算出，与钉住的汇编指令走的不是同一条路。
+    不支持的指令抛 ValueError。
+    """
+    text = _text(instr)
+    kind = classify(instr)
+    operands = _split(instr.operands)
+    if kind in ("load", "store"):
+        memory_operand = _memory(instr)
+        if memory_operand is None or memory_operand[0] is None:
+            raise ValueError(text)
+        access = _access_type(instr)
+        address = _c_address(memory_operand)
+        registers = _reg_operands(instr)
+        if kind == "load":
+            statements = []
+            base, imm, index, extend, amount = memory_operand
+            for number, reg in enumerate(registers):
+                # ldp 的第二个寄存器读的是紧挨着的下一个 8 字节
+                shifted = (base, imm + 8 * number, index, extend, amount)
+                statements.append(f"m_{_norm(reg)} = *({access} *)(uintptr_t)({_c_address(shifted)});")
+            return " ".join(statements)
+        source = f"m_{_norm(registers[0])}"
+        if access != "uint64_t":
+            source = f"({access}){source}"
+        return f"*({access} *)(uintptr_t)({address}) = {source};"
+    if kind == "mrs_tpidr":
+        return f'asm volatile("mrs %0, tpidr_el0" : "=r"(m_{_norm(operands[0])}));'
+    if kind != "alu":
+        raise ValueError(text)
+    mnemonic = instr.mnemonic
+    destination = _norm(operands[0])
+    if destination is None:
+        raise ValueError(text)
+    if mnemonic == "mov":
+        source = operands[1]
+        return f"m_{destination} = {source[1:] if source.startswith('#') else 'm_' + _norm(source)};"
+    if mnemonic in _ALU_OPERATORS:
+        left = _norm(operands[1])
+        if operands[2].startswith("#"):
+            right = operands[2][1:]
+        elif _norm(operands[2]):
+            right = f"m_{_norm(operands[2])}"
+            if len(operands) == 4 and operands[3].startswith(("lsl", "lsr")):
+                shift = operands[3].split()
+                right = f"({right} {_ALU_OPERATORS[shift[0]]} {shift[1][1:]})"
+        else:
+            raise ValueError(text)
+        return f"m_{destination} = m_{left} {_ALU_OPERATORS[mnemonic]} {right};"
+    raise ValueError(text)
+
+
+def _reads(instr: kernel.Instr) -> list:
     kind = classify(instr)
     operands = _split(instr.operands)
     read = []

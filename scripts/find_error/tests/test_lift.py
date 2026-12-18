@@ -74,5 +74,27 @@ class LiftWindowTest(unittest.TestCase):
         self.assertEqual(r.items[2].inputs, ["x27"])
 
 
+class ModelCodeTest(unittest.TestCase):
+    """每条钉住的指令都要有一句等价的纯 C++ 计算，用来从同样的输入算出黄金值。"""
+
+    def test_model_lines(self):
+        m = lift.model_code
+        self.assertEqual(m(instr(0, "ldr", "x20, [x0, w25, sxtw #3]")),
+                         "m_x20 = *(uint64_t *)(uintptr_t)(m_x0 + ((int64_t)(int32_t)m_x25 << 3));")
+        self.assertEqual(m(instr(0, "ldr", "x23, [x27, #288]")),
+                         "m_x23 = *(uint64_t *)(uintptr_t)(m_x27 + 288);")
+        self.assertEqual(m(instr(0, "ldr", "w2, [x21]")),
+                         "m_x2 = *(uint32_t *)(uintptr_t)(m_x21);")
+        self.assertEqual(m(instr(0, "ldp", "x0, x1, [sp, #8]")),
+                         "m_x0 = *(uint64_t *)(uintptr_t)(m_sp + 8); "
+                         "m_x1 = *(uint64_t *)(uintptr_t)(m_sp + 16);")
+        self.assertEqual(m(instr(0, "add", "x27, x1, x20")), "m_x27 = m_x1 + m_x20;")
+        self.assertEqual(m(instr(0, "sub", "x5, x5, #16")), "m_x5 = m_x5 - 16;")
+        self.assertEqual(m(instr(0, "str", "x2, [x28, #8]")),
+                         "*(uint64_t *)(uintptr_t)(m_x28 + 8) = m_x2;")
+        self.assertEqual(m(instr(0, "strb", "w6, [x0]")),
+                         "*(uint8_t *)(uintptr_t)(m_x0) = (uint8_t)m_x6;")
+
+
 if __name__ == "__main__":
     unittest.main()

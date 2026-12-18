@@ -359,9 +359,9 @@ sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/
 反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
 使用方法、需要的权限和辅助工具见 `scripts/find_error/README.md`。
 
-用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1111，含 SKIP 级 1115。
-比此前多出的 4 个 BETA 用例是 find_error 根据本机的 panic 记录生成的，位于 `tests/cpu/find_error/`，
-目前留在工作区，尚未入库；入库后含 BETA 和含 SKIP 级的计数各加 4，默认名单不变。
+用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1112，含 SKIP 级 1116。
+比此前多出的 5 个 BETA 用例是 find_error 根据本机的 panic 记录生成的，位于 `tests/cpu/find_error/`，
+目前留在工作区，尚未入库；入库后含 BETA 和含 SKIP 级的计数各加 5，默认名单不变。
 
 ### neon_920 — NEON 类输入测试收集包（172 件，2026-11-26）
 

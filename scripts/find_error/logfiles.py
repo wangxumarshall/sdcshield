@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""按统一方式读取日志文件：明文，或 gzip / bzip2 / xz 压缩。"""
+import bz2
+import gzip
+import lzma
+import pathlib
+
+_OPENERS = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}
+_UNSUPPORTED = {".zst"}
+
+
+class FindErrorError(Exception):
+    """find_error 的可预期错误：消息是给用户看的，不输出堆栈。"""
+
+
+def read_text(path) -> str:
+    """读入整个日志文件并返回文本；读不了时抛 FindErrorError。"""
+    path = pathlib.Path(path)
+    if not path.is_file():
+        raise FindErrorError(f"文件不存在: {path}")
+    suffix = path.suffix.lower()
+    if suffix in _UNSUPPORTED:
+        raise FindErrorError(f"不支持的压缩格式: {suffix}（文件 {path}）")
+    opener = _OPENERS.get(suffix)
+    if opener is None:
+        return path.read_text(encoding="utf-8", errors="replace")
+    with opener(path, "rb") as handle:
+        return handle.read().decode("utf-8", errors="replace")

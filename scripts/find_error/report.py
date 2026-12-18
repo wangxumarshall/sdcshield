@@ -126,3 +126,37 @@ def write_analysis(out_dir: pathlib.Path, recs, censuses, analyses, warnings=())
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
+
+
+GENERATION_HEADER = "| 用例名 | 类型 | 来源记录序号 | 编译 V1 | 注册 V2 | 运行 V3 | 注错一 V4 | 注错二 V5 | 指令核对 V6 | 还原 V7 | 结论 |"
+
+
+def write_generation(out_dir: pathlib.Path, generated: list, skipped: list, failed: list) -> None:
+    """写 generation.md：每个用例一行，列出各项检查的结果；另列跳过的记录和被删除的用例。"""
+    out_dir = pathlib.Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = ["# 用例生成结果", "", GENERATION_HEADER,
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for item in generated:
+        gates = {result.gate: result for result in item.get("gates", [])}
+
+        def cell(name: str) -> str:
+            result = gates.get(name)
+            if result is None:
+                return "未运行"
+            return "通过" if result.ok else "失败"
+
+        kind = "钉住指令" if item.get("entry_kind") == "pinned" else "制造入口"
+        lines.append("| " + " | ".join([
+            item.get("test_id", ""), kind, "，".join(str(number) for number in item.get("records", [])) or "—",
+            *(cell(name) for name in ("V1", "V2", "V3", "V4", "V5", "V6", "V7")),
+            "保留" if item.get("kept") else "删除",
+        ]) + " |")
+        for result in item.get("gates", []):
+            if not result.ok:
+                lines.append(f"    - {result.gate}：{result.detail}")
+    lines += ["", f"被删除的用例 {len(failed)} 个"
+              + ("：" + "；".join(f"{test_id}（{reason}）" for test_id, reason in failed) if failed else "")]
+    lines += ["", f"跳过的记录 {len(skipped)} 条"]
+    lines += [f"- 第 {number} 条：{reason}" for number, reason in skipped]
+    (out_dir / "generation.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

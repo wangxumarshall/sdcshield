@@ -38,6 +38,13 @@ class TestSpec:
     inject: str = INJECT_STATEMENT     # 打开注错开关时，比较之前故意弄错的一个值
     nbufs: int = 0                     # 输入缓冲区的个数
     compare_interval_s: float = 20.0   # P3：黄金值比较的间隔
+    includes: str = ""                 # 额外的头文件
+    members: str = ""                  # FeState 里的额外成员
+    init_extra: str = ""               # fe_init 末尾的额外语句
+    cleanup_extra: str = ""            # fe_cleanup 开头的额外语句
+    evidence: str = ""                 # 运行证据对应的 state 成员名（“制造入口”型用例用）
+    loop_granularity: int = 1 << 14    # TEST_LOOP 每多少轮检查一次时间
+    pointer_buffers: list = dataclasses.field(default_factory=list)   # 每个输入缓冲区是否填指针
 
 
 def test_id_for(key: str) -> str:
@@ -62,23 +69,60 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
     """由转写结果生成用例规格：钉住的指令操作 bufs_a，纯 C++ 模型用同样的输入操作 bufs_b。"""
     items = lifted.items
     produced = _unique(reg for item in items for reg in lift.writes(item.instr))
-    read = _unique(reg for item in items for reg in item.inputs)
     bases = _unique(mem[0] for item in items for mem in [lift.memory(item.instr)] if mem)
     indexes = {mem[2] for item in items for mem in [lift.memory(item.instr)] if mem}
-    inputs = [reg for reg in read if reg not in produced]
+    # 输入 = 在序列里先被读到、后才被写入（或从不写入）的寄存器
+    inputs, defined = [], set()
+    for item in items:
+        for reg in item.inputs:
+            if reg not in defined and reg not in inputs:
+                inputs.append(reg)
+        defined.update(lift.writes(item.instr))
     buf_regs = [reg for reg in inputs if reg in bases or reg not in indexes]
     index_regs = [reg for reg in inputs if reg in indexes and reg not in bases]
     if len(buf_regs) > FE_MAX_BUFS:
         raise ValueError(f"输入缓冲区超过 {FE_MAX_BUFS} 个")
+    # 每个装载结果的用途决定它所在的缓冲区填什么：后面被当作地址使用的必须是指针，
+    # 缓冲区里就填指向缓冲区内部的合法指针；参与地址加法的必须是小的偏移量，就填小数值
+    pointer_buffers = {reg: False for reg in buf_regs}
+    roles, wanted, seen_defined = {}, {}, set()
+    for number, item in enumerate(items):
+        memory = lift.memory(item.instr)
+        base_is_input = bool(memory) and memory[0] in pointer_buffers and memory[0] not in seen_defined
+        seen_defined.update(lift.writes(item.instr))
+        if lift.classify(item.instr) != "load":
+            continue
+        for reg in lift.writes(item.instr):
+            role = "offset"                              # 不再被使用时按偏移处理
+            for later in items[number + 1:]:
+                later_memory = lift.memory(later.instr)
+                if later_memory and reg in (later_memory[0], later_memory[2]):
+                    role = "pointer" if reg == later_memory[0] else "offset"
+                    break
+                if lift.classify(later.instr) == "alu" and reg in later.inputs:
+                    role = "offset"
+                    break
+            if roles.setdefault(reg, role) != role:
+                raise ValueError(f"寄存器 {reg} 既当指针又当偏移，无法准备输入数据")
+            if base_is_input:
+                if wanted.setdefault(memory[0], role) != role:
+                    raise ValueError(f"缓冲区 {memory[0]} 既当指针又当偏移，无法准备输入数据")
+                pointer_buffers[memory[0]] = role == "pointer"
 
     lines = ["        /* 输入：地址寄存器指向测试自己的缓冲区，索引寄存器取小的随机数 */"]
     for number, reg in enumerate(buf_regs):
         lines.append(f"        uint64_t v_{reg} = reinterpret_cast<uint64_t>(state->bufs_a[{number}]);")
         lines.append(f"        uint64_t m_{reg} = reinterpret_cast<uint64_t>(state->bufs_b[{number}]);")
     for reg in index_regs:
-        lines.append(f"        uint64_t v_{reg} = random64() & {INDEX_MASK};")
+        # 不带移位的寄存器偏移是按字节计算的：取 8 的倍数，读取时才不会跨在两个数据之间
+        plain = any(mem and mem[2] == reg and mem[3] is None
+                    for item in items for mem in [lift.memory(item.instr)])
+        mask = "0x3f8" if plain else INDEX_MASK
+        lines.append(f"        uint64_t v_{reg} = random64() & {mask};")
         lines.append(f"        uint64_t m_{reg} = v_{reg};")
     for reg in produced:
+        if reg in buf_regs or reg in index_regs:
+            continue                     # 已经作为输入声明过
         lines.append(f"        uint64_t v_{reg} = 0;")
         lines.append(f"        uint64_t m_{reg} = 0;")
     lines.append("        /* 嫌疑指令序列：指令原样钉住 */")
@@ -88,13 +132,13 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
     for number, item in enumerate(items):
         for reg in lift.writes(item.instr):
             slots_of.setdefault(number, []).append((slot, reg))
-            lines.append(f"        state->actual[{slot}] = v_{reg};")
+            lines.append(f"        state->actual[{slot}] = fe_normalize(v_{reg}, state->bufs_a);")
             slot += 1
     lines.append("        /* 黄金值：用纯 C++ 从同样的输入算出同样的结果 */")
     lines += [f"        {lift.model_code(item.instr)}" for item in items]
     for number, item in enumerate(items):
         for slot_number, reg in slots_of.get(number, []):
-            lines.append(f"        state->expected[{slot_number}] = m_{reg};")
+            lines.append(f"        state->expected[{slot_number}] = fe_normalize(m_{reg}, state->bufs_b);")
     modules = []
     # P1：钉住指令的序列都属于访存类，接入连续写入（同一地址、不同地址两种形态）
     lines.append("        /* 压力模块 P1：连续写入 */")
@@ -114,8 +158,8 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
             break
     if composed:
         lines.append("        /* 压力模块 P2：解引用之前比对算出的地址与预期的地址 */")
-        lines.append(f"        uint64_t fe_composed = v_{composed};")
-        lines.append(f"        uint64_t fe_expected = m_{composed};")
+        lines.append(f"        uint64_t fe_composed = fe_normalize(v_{composed}, state->bufs_a);")
+        lines.append(f"        uint64_t fe_expected = fe_normalize(m_{composed}, state->bufs_b);")
         lines += ["        " + line for line in pressure.p2_code(cfg).splitlines()]
         modules.append(f"P2 地址比对 {cfg.addr_checks} 次")
     modules.append(f"P3 比较间隔 {repr(float(cfg.compare_interval_s))} 秒")
@@ -144,6 +188,7 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
         prelude=pressure.p3_decl(),
         nbufs=len(buf_regs),
         compare_interval_s=cfg.compare_interval_s,
+        pointer_buffers=[pointer_buffers[reg] for reg in buf_regs],
     )
 
 
@@ -170,8 +215,42 @@ def render(spec: TestSpec) -> str:
         buf_bytes=FE_BUF_BYTES,
         max_bufs=FE_MAX_BUFS,
         compare_bytes=spec.compare_bytes,
+        includes=spec.includes,
+        granularity="1 << 14" if spec.loop_granularity == 1 << 14 else str(spec.loop_granularity),
+        # 只有钉住指令的用例用到归一化函数；制造入口型用例里不生成它，避免“定义了却没有使用”的警告
+        normalize=NORMALIZE_BLOCK if "fe_normalize(" in spec.body else "",
+        pointer_list=", ".join(["true" if flag else "false" for flag in spec.pointer_buffers]
+                               + ["false"] * (FE_MAX_BUFS - len(spec.pointer_buffers))),
+        members=spec.members,
+        init_extra=spec.init_extra,
+        cleanup_extra=spec.cleanup_extra,
+        # 运行证据：验证阶段通过环境变量指定一个文件，用例把这条路径被执行的次数记进去。
+        # 框架会把测试进程的标准输出丢弃，所以不能靠打印。
+        evidence_print=(EVIDENCE_TEMPLATE.format(name=spec.evidence) if spec.evidence else ""),
     )
 
+
+NORMALIZE_BLOCK = '''// 指针类的结果按“第几个缓冲区、区内偏移”归一化：两条路径的缓冲区基址不同，
+// 直接比较原值会永远不相等；归一化之后，指向同一位置的结果才相等
+uint64_t fe_normalize(uint64_t value, uint64_t *const (&buffers)[FE_MAX_BUFS])
+{{
+    for (size_t index = 0; index < FE_BUFS; ++index) {{
+        uint64_t base = reinterpret_cast<uint64_t>(buffers[index]);
+        if (value - base < FE_BUF_BYTES)
+            return (static_cast<uint64_t>(index) << 48) | (value - base);
+    }}
+    return value;
+}}'''
+
+
+EVIDENCE_TEMPLATE = """\
+    if (const char *fe_evidence_file = getenv("FIND_ERROR_EVIDENCE_FILE")) {{
+        if (FILE *fe_file = fopen(fe_evidence_file, "a")) {{
+            fprintf(fe_file, "find_error evidence: {name}=%llu\\n",
+                    (unsigned long long)state->{name});
+            fclose(fe_file);
+        }}
+    }}"""
 
 TEMPLATE = """\
 /* SPDX-License-Identifier: Apache-2.0 */
@@ -206,6 +285,8 @@ TEMPLATE = """\
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
+{includes}
 
 namespace {{
 
@@ -214,6 +295,8 @@ constexpr size_t FE_MAX_BUFS = {max_bufs};
 constexpr size_t FE_BUFS = {nbufs};
 constexpr size_t FE_COMPARE_BYTES = {compare_bytes};
 constexpr uint64_t FE_SMALL_VALUE = {small};
+// 指针缓冲区：每个槽位都存放指向本缓冲区前半段的合法指针。装载后要当指针用的数据从这里来。
+constexpr bool FE_POINTER_BUFFERS[FE_MAX_BUFS] = {{{pointer_list}}};
 
 struct FeState {{
     uint64_t *actual = nullptr;      // 指令序列的结果与压力写入区（真实值）
@@ -221,7 +304,10 @@ struct FeState {{
     size_t bytes = FE_COMPARE_BYTES;
     uint64_t *bufs_a[FE_MAX_BUFS] = {{}};   // 钉住的指令使用的缓冲区
     uint64_t *bufs_b[FE_MAX_BUFS] = {{}};   // 纯 C++ 模型使用的缓冲区，内容与 bufs_a 相同
+{members}
 }};
+
+{normalize}
 
 void fe_release(FeState *state)
 {{
@@ -245,8 +331,10 @@ int fe_init(struct test *test)
         delete state;
         return -ENOMEM;
     }}
-    memset(state->actual, 0, FE_COMPARE_BYTES);
-    memset(state->expected, 0, FE_COMPARE_BYTES);
+    // 两个数组初始内容相同（随机数据）；没有被写入的位置始终保持相同
+    for (size_t slot = 0; slot < FE_COMPARE_BYTES / sizeof(uint64_t); ++slot)
+        state->actual[slot] = random64();
+    memcpy(state->expected, state->actual, FE_COMPARE_BYTES);
     for (size_t index = 0; index < FE_BUFS; ++index) {{
         state->bufs_a[index] = static_cast<uint64_t *>(aligned_alloc(65536, FE_BUF_BYTES));
         state->bufs_b[index] = static_cast<uint64_t *>(aligned_alloc(65536, FE_BUF_BYTES));
@@ -255,10 +343,20 @@ int fe_init(struct test *test)
             delete state;
             return -ENOMEM;
         }}
-        for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot)
-            state->bufs_a[index][slot] = random64() & FE_SMALL_VALUE;
-        memcpy(state->bufs_b[index], state->bufs_a[index], FE_BUF_BYTES);
+        if (FE_POINTER_BUFFERS[index]) {{
+            // 两个缓冲区里对应的槽位指向各自缓冲区里的同一位置
+            for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot) {{
+                uint64_t target = (random64() % (FE_BUF_BYTES / 2 / sizeof(uint64_t))) * sizeof(uint64_t);
+                state->bufs_a[index][slot] = reinterpret_cast<uint64_t>(state->bufs_a[index]) + target;
+                state->bufs_b[index][slot] = reinterpret_cast<uint64_t>(state->bufs_b[index]) + target;
+            }}
+        }} else {{
+            for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot)
+                state->bufs_a[index][slot] = random64() & FE_SMALL_VALUE;
+            memcpy(state->bufs_b[index], state->bufs_a[index], FE_BUF_BYTES);
+        }}
     }}
+{init_extra}
     test->data = state;
     return EXIT_SUCCESS;
 }}
@@ -270,20 +368,32 @@ void fe_check(struct test *test)
     {inject}
 #endif
     {check}
-    for (size_t index = 0; index < FE_BUFS; ++index)
-        memcmp_or_fail(state->bufs_a[index], state->bufs_b[index], FE_BUF_BYTES / sizeof(uint64_t),
-                       "find_error: buffer %zu mismatch", index);
+    for (size_t index = 0; index < FE_BUFS; ++index) {{
+        if (FE_POINTER_BUFFERS[index]) {{
+            // 指针缓冲区里存放的是各自的地址，不能逐字节比较；比较的是它们在缓冲区内的位置
+            uint64_t base_a = reinterpret_cast<uint64_t>(state->bufs_a[index]);
+            uint64_t base_b = reinterpret_cast<uint64_t>(state->bufs_b[index]);
+            for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot)
+                if (state->bufs_a[index][slot] - base_a != state->bufs_b[index][slot] - base_b)
+                    memcmp_or_fail(state->bufs_a[index] + slot, state->bufs_b[index] + slot, 1,
+                                   "find_error: pointer buffer %zu mismatch at slot %zu", index, slot);
+        }} else {{
+            memcmp_or_fail(state->bufs_a[index], state->bufs_b[index], FE_BUF_BYTES / sizeof(uint64_t),
+                           "find_error: buffer %zu mismatch", index);
+        }}
+    }}
 }}
 
 int fe_run(struct test *test, int /*cpu*/)
 {{
     FeState *state = static_cast<FeState *>(test->data);
     {prelude}
-    TEST_LOOP(test, 1 << 14) {{
+    TEST_LOOP(test, {granularity}) {{
 {body}
         {tick}
     }}
     {final}
+{evidence_print}
     return EXIT_SUCCESS;
 }}
 
@@ -291,6 +401,7 @@ int fe_cleanup(struct test *test)
 {{
     FeState *state = static_cast<FeState *>(test->data);
     if (state) {{
+{cleanup_extra}
         fe_release(state);
         delete state;
         test->data = nullptr;

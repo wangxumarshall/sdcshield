@@ -41,8 +41,13 @@ class GenerateTest(unittest.TestCase):
         self.assertIn("state->bufs_a[", text)
         self.assertIn("state->bufs_b[", text)
         self.assertIn("m_x20 = *(uint64_t *)(uintptr_t)(m_x0 + ((int64_t)(int32_t)m_x25 << 3));", text)
-        self.assertIn("state->actual[0] = v_x20;", text)
-        self.assertIn("state->expected[0] = m_x20;", text)
+        self.assertIn("state->actual[0] = fe_normalize(v_x20, state->bufs_a);", text)
+        self.assertIn("state->expected[0] = fe_normalize(m_x20, state->bufs_b);", text)
+        # 指针类的结果按“第几个缓冲区、偏移多少”归一化后再比：两条路径的缓冲区基址不同，
+        # 直接比原值会永远不相等
+        self.assertIn("uint64_t fe_composed = fe_normalize(v_x27, state->bufs_a);", text)
+        self.assertIn("uint64_t fe_expected = fe_normalize(m_x27, state->bufs_b);", text)
+        self.assertNotIn("uint64_t fe_composed = v_x27;", text)
         # 先显式调用标准比较函数，再调用框架宏报告细节：预载的替换程序才能拦到这次比较
         self.assertIn("if (memcmp(state->actual, state->expected, state->bytes) != 0)", text)
 
@@ -93,6 +98,68 @@ class GenerateTest(unittest.TestCase):
         before = paths[0].stat().st_mtime_ns
         generate.write_tests(d, [spec()])
         self.assertEqual(paths[0].stat().st_mtime_ns, before)      # 内容相同不重写
+
+
+class ReadBeforeWriteTest(unittest.TestCase):
+    def test_register_read_before_it_is_written_is_an_input(self):
+        # ldr x3, [x3, x2] 既读又写 x3：x3 必须先有一份输入数据（指向缓冲区），不能从 0 开始
+        analysis = analyze.Analysis(record=records.Record(kind=records.RecKind.OOPS,
+                                                          source=pathlib.Path("d"), line_no=1))
+        load = kernel.Instr(addr=0, mnemonic="ldr", operands="x3, [x3, x2]", raw="")
+        lifted = lift.LiftResult("ok", "", [lift.LiftItem(load, "pinned", lift._template(load)[1],
+                                                         ["x3", "x2"])])
+        text = generate.render(generate.spec_from_lift(analysis, lifted, pressure.PressureConfig()))
+        self.assertEqual(text.count("uint64_t v_x3 = reinterpret_cast<uint64_t>(state->bufs_a[0]);"), 1)
+        self.assertNotIn("uint64_t v_x3 = 0;", text)
+        self.assertIn("random64() & 0x3f", text)              # x2 是索引寄存器
+
+
+def spec_for(operands_list):
+    """按给定的指令（助记符和操作数）拼一个转写结果，返回用例规格。"""
+    analysis = analyze.Analysis(record=records.Record(kind=records.RecKind.OOPS,
+                                                      source=pathlib.Path("d"), line_no=1))
+    items = []
+    for mnemonic, operands in operands_list:
+        instr = kernel.Instr(addr=0, mnemonic=mnemonic, operands=operands, raw="")
+        items.append(lift.LiftItem(instr, "pinned", lift._template(instr)[1], lift.reads(instr)))
+    return generate.spec_from_lift(analysis, lift.LiftResult("ok", "", items), pressure.PressureConfig())
+
+
+class PointerChainTest(unittest.TestCase):
+    def test_loaded_value_used_as_pointer_gets_pointer_filled_buffer(self):
+        # 真实序列 ldr x3,[x3,x2]; ldr x1,[x3]：第一次装载得到的值要当指针用，
+        # 它所在的缓冲区必须填合法的指针，而不是小数值
+        spec = spec_for([("ldr", "x3, [x3, x2]"), ("ldr", "x1, [x3]")])
+        self.assertEqual(spec.pointer_buffers, [True])
+        text = generate.render(spec)
+        self.assertIn("FE_POINTER_BUFFERS", text)
+
+    def test_loaded_value_used_as_offset_gets_small_values(self):
+        generated = spec()                 # find_busiest_group：x20 装进来后参与地址加法
+        self.assertEqual(generated.pointer_buffers, [False, False])
+        self.assertIn("random64() & FE_SMALL_VALUE", generate.render(generated))
+
+    def test_same_buffer_cannot_hold_both_pointers_and_offsets(self):
+        with self.assertRaisesRegex(ValueError, "既当指针又当偏移"):
+            spec_for([("ldr", "x3, [x0, x2]"), ("ldr", "x1, [x3]"), ("ldr", "x4, [x0]"),
+                      ("add", "x5, x6, x4"), ("ldr", "x7, [x5]")])
+
+    def test_plain_register_offset_is_a_multiple_of_eight(self):
+        # ldr x3, [x3, x2] 里的 x2 是按字节的偏移量（不带移位）：必须是 8 的倍数，
+        # 否则会读到跨在两个指针之间的数据，接着解引用就会段错误
+        spec = spec_for([("ldr", "x3, [x3, x2]"), ("ldr", "x1, [x3]")])
+        text = generate.render(spec)
+        self.assertIn("uint64_t v_x2 = random64() & 0x3f8;", text)
+
+    def test_shifted_index_stays_small(self):
+        generated = spec()                 # find_busiest_group：w25 sxtw #3，由指令自己放大 8 倍
+        self.assertIn("uint64_t v_x25 = random64() & 0x3f;", generate.render(generated))
+
+    def test_pointer_result_is_compared_by_position(self):
+        spec = spec_for([("ldr", "x3, [x3, x2]"), ("ldr", "x1, [x3]")])
+        text = generate.render(spec)
+        self.assertIn("state->actual[0] = fe_normalize(v_x3, state->bufs_a);", text)
+        self.assertIn("state->expected[0] = fe_normalize(m_x3, state->bufs_b);", text)
 
 
 class NegativeControlsTest(unittest.TestCase):

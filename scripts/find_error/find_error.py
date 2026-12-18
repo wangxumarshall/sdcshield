@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import os
 import pathlib
 import sys
 
@@ -15,9 +16,11 @@ if __package__ in (None, ""):
     # 被当作脚本直接运行时（python3 scripts/find_error/find_error.py），把仓库根目录加入搜索路径，
     # 再按包的方式导入，这样包内其余模块的相对导入才能成立
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-    from scripts.find_error import analyze, census, collect, kernel, logfiles, records, report
+    from scripts.find_error import (analyze, census, collect, entry, generate as generate_module,
+                                   kernel, lift, logfiles, pressure, records, report, verify)
 else:
-    from . import analyze, census, collect, kernel, logfiles, records, report
+    from . import (analyze, census, collect, entry, generate as generate_module, kernel, lift,
+                   logfiles, pressure, records, report, verify)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -123,6 +126,90 @@ def run_analyze(args, recs) -> tuple:
     return censuses, analyses, warnings
 
 
+def _reconfigure(repo: pathlib.Path) -> None:
+    """生成目录的构建脚本变化后，按仓库惯例重新配置构建目录（先碰一下 short id 生成脚本）。"""
+    build_dir = repo / "builddir"
+    if not build_dir.is_dir():
+        return
+    short_ids = repo / "scripts" / "generate-short-ids.pl"
+    if short_ids.exists():
+        short_ids.touch()
+    env = dict(os.environ)
+    env.setdefault("PKG_CONFIG_PATH", str(repo / "third-party" / "eigen5"))
+    kernel.run_cmd(["meson", "setup", "--reconfigure", str(build_dir)], timeout=1800, env=env)
+
+
+def run_generate(args, recs, analyses) -> tuple:
+    """生成用例并逐个运行验证门。返回 (生成的用例列表, 跳过的记录, 被删除的用例)。
+    没有通过全部检查的用例会从生成目录删除。"""
+    cfg = pressure.PressureConfig(args.stores, args.addr_checks, args.compare_interval)
+    repo = pathlib.Path(args.repo)
+    kinds = records.RecKind
+    skipped, chosen = [], {}
+    for number, analysis in enumerate(analyses, start=1):
+        rec = analysis.record
+        if rec.kind is kinds.SURVIVABLE:
+            if analysis.family != "内核拷贝函数里的访存":
+                skipped.append((number, "出错位置不在内核的拷贝路径里，只做分析"))
+                continue
+            if not analysis.trigger:
+                skipped.append((number, "调用栈里没有可以重放的系统调用，无法制造入口"))
+                continue
+            spec = entry.spec_from_trigger(analysis, cfg)
+        elif rec.kind is kinds.OOPS:
+            lifted = lift.lift_window(analysis)
+            if lifted.status == "skip":
+                skipped.append((number, lifted.reason))
+                continue
+            try:
+                spec = generate_module.spec_from_lift(analysis, lifted, cfg)
+            except ValueError as exc:
+                skipped.append((number, f"无法生成：{exc}"))
+                continue
+        else:
+            continue                # 其他告警和无法识别的记录不生成用例
+        if spec is None:
+            skipped.append((number, "无法生成用例"))
+        elif spec.test_id in chosen:
+            chosen[spec.test_id]["records"].append(number)
+        else:
+            chosen[spec.test_id] = {"spec": spec, "records": [number]}
+    generated = list(chosen.values())
+    failed = []
+    if not generated:
+        return generated, skipped, failed
+    paths = generate_module.write_tests(repo, [item["spec"] for item in generated])
+    _reconfigure(repo)
+    for item, path in zip(generated, paths):
+        spec = item["spec"]
+        item.update(test_id=spec.test_id, entry_kind=spec.entry_kind)
+        if args.no_verify:
+            item.update(gates=[], kept=True)
+            continue
+        try:
+            gates = verify.run_gates(repo, spec, evidence=spec.evidence or None)
+        except kernel.ToolError as exc:
+            gates = [verify.GateResult("V1", False, f"验证无法执行：{exc}")]
+        item["gates"] = gates
+        item["kept"] = all(gate.ok for gate in gates)
+        if not item["kept"]:
+            failed.append((spec.test_id, "；".join(f"{gate.gate}：{gate.detail}"
+                                                   for gate in gates if not gate.ok)))
+    removed = [item for item in generated if not item["kept"]]
+    if removed:
+        for path, item in zip(paths, generated):
+            if not item["kept"]:
+                path.unlink(missing_ok=True)
+        generate_module.write_tests(repo, [item["spec"] for item in generated if item["kept"]])
+        _reconfigure(repo)
+        if (repo / "builddir").is_dir():
+            try:
+                kernel.run_cmd(["ninja", "-C", str(repo / "builddir")], timeout=7200)
+            except kernel.ToolError:
+                pass
+    return generated, skipped, failed
+
+
 def _print_census(censuses) -> None:
     for key, label in (("survivable", "可幸存记录"), ("fatal", "致命记录"), ("other", "其他告警")):
         result = censuses[key]
@@ -155,7 +242,14 @@ def main(argv=None) -> int:
         print(warning)
     print(f"分析报告：{out}")
     if args.stage in ("generate", "all"):
-        print("生成阶段尚未实现")
+        fault = censuses["fault"]
+        if fault.total and not fault.concentrated and not args.force:
+            print("记录分散在多个核上，默认不生成用例（加 --force 可强制继续）")
+            return 0
+        generated, skipped, failed = run_generate(args, recs, analyses)
+        report.write_generation(out, generated, skipped, failed)
+        kept = sum(1 for item in generated if item["kept"])
+        print(f"生成 {len(generated)} 个用例，保留 {kept} 个；跳过的记录 {len(skipped)} 条")
     return 0
 
 

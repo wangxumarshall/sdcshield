@@ -56,6 +56,19 @@ class AnalyzeStageTest(unittest.TestCase):
         self.assertNotIn(str(d / "logs"), (out / "census.md").read_text(encoding="utf-8"))
 
 
+    def test_stage_all_without_build_reports_failure(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        fixture = pathlib.Path(__file__).parent / "fixtures" / "spurious_block.txt"
+        (d / "dmesg.txt").write_text(fixture.read_text())
+        out = d / "out"
+        rc = self._run(d, "--input", str(d / "dmesg.txt"), "--out", str(out), "--stage", "all")
+        self.assertEqual(rc, 0)
+        text = (out / "generation.md").read_text(encoding="utf-8")
+        self.assertIn("find_error_", text)
+        self.assertIn("V1", text)
+        generated_dir = d / "tests" / "cpu" / "find_error"
+        self.assertFalse(generated_dir.exists() and list(generated_dir.glob("*.cpp")))
+
     def test_script_entry_point_runs(self):
         # README 教用户的启动方式：按脚本直接运行，不依赖当前目录
         script = pathlib.Path(__file__).resolve().parents[1] / "find_error.py"

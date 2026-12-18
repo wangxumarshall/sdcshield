@@ -33,7 +33,9 @@ int memcmp(const void *a, const void *b, unsigned long n)
             wanted = wanted * 10 + (unsigned long)(*size_text++ - '0');
     }
     if (wanted != 0 && wanted == n)
-        ((unsigned char *)b)[n - 1] ^= 1;
+        /* 把第二个缓冲区的最后一个字节设成与第一个不同。写成赋值而不是异或：
+           用例会比较两次（发现不同后由框架再比较一次报告细节），重复调用不能把数据复原 */
+        ((unsigned char *)b)[n - 1] = (unsigned char)(x[n - 1] ^ 1);
     for (unsigned long i = 0; i < n; ++i)
         if (x[i] != y[i])
             return (int)x[i] - (int)y[i];
@@ -81,7 +83,12 @@ def _build(run, repo: pathlib.Path):
     try:
         output = _run(run, ["ninja", "-C", str(repo / "builddir")], timeout=7200)
     except kernel.ToolError as exc:
-        return False, f"编译失败：{exc}"
+        message = str(exc)
+        # ToolError 只带最后一行输出；编译错误在前面几行，这里重新取回编译器的错误行
+        errors = [line.strip() for line in getattr(exc, "output", "").splitlines()
+                  if "error:" in line and "tests/cpu/find_error/" in line]
+        detail = "；".join(dict.fromkeys(errors[:5])) or message
+        return False, f"编译失败：{detail}"
     warnings = [line.strip() for line in output.splitlines()
                 if "warning:" in line and "tests/cpu/find_error/" in line]
     if warnings:
@@ -117,21 +124,36 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
 
         def short_run(env=None):
             out = pathlib.Path(tempfile.mkdtemp(prefix="find_error-gate-")) / "out.yaml"
+            # “制造入口”型用例把运行证据写进这个文件（测试进程的标准输出会被框架丢弃）
+            evidence_file = out.parent / "evidence.txt"
+            env = dict(env or os.environ)
+            env["FIND_ERROR_EVIDENCE_FILE"] = str(evidence_file)
             before = os.times()
-            text = _run(run, _sdcshield_argv(repo, spec, duration_ms, out), env=env,
-                        timeout=max(600, duration_ms // 1000 + 600))
-            user = os.times().children_user - before.children_user
+            text = ""
+            try:
+                text = _run(run, _sdcshield_argv(repo, spec, duration_ms, out), env=env,
+                            timeout=max(600, duration_ms // 1000 + 600))
+            except kernel.ToolError as exc:
+                # 用例报告出错、超时或异常退出时进程返回码非零：这是一道验证没通过，不是程序故障
+                if not out.exists():
+                    return None, 0.0, str(exc)
+            after = os.times()
+            if evidence_file.exists():
+                text = (text or "") + "\n" + evidence_file.read_text(encoding="utf-8", errors="replace")
+            # 用户态加内核态：读内核文件、futex 等待唤醒这类用例的工作量主要在内核态
+            cpu = (after.children_user - before.children_user) + (after.children_system - before.children_system)
             if out.exists():
                 text = out.read_text(encoding="utf-8", errors="replace") + "\n" + (text or "")
-            return _result_kind(text, spec.test_id), user, text
+            return _result_kind(text, spec.test_id), cpu, text
 
-        kind, user, _ = short_run()
-        if kind == "pass" and check_user_time and user < duration_ms / 2000:
-            record("V3", False, f"用例通过但用户态耗时只有 {user:.2f} 秒，疑似没有真正运行")
+        kind, cpu, run_text = short_run()
+        if kind == "pass" and check_user_time and cpu < duration_ms / 2000:
+            record("V3", False, f"用例通过但处理器耗时只有 {cpu:.2f} 秒，疑似没有真正运行")
             kind = None
         else:
             record("V3", kind == "pass",
-                   "单线程运行通过" if kind == "pass" else f"结果文件里的结果是 {kind}")
+                   "单线程运行通过" if kind == "pass"
+                   else (f"结果文件里的结果是 {kind}" if kind else (run_text or "没有结果文件")))
         if kind != "pass":
             for gate in ("V4", "V5", "V6", "V7"):
                 skipped(gate)
@@ -175,7 +197,7 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
         # 反汇编核对，或“制造入口”型用例的替代检查
         if evidence is not None:
             has_state = f"state->{evidence}" in spec.body
-            match = re.search(_EVIDENCE_RE.format(name=re.escape(evidence)), _)
+            match = re.search(_EVIDENCE_RE.format(name=re.escape(evidence)), run_text)
             record("V6", has_state and match is not None,
                    "源码里有制造入口的代码，运行时该路径确实被执行"
                    if has_state and match else
@@ -186,7 +208,9 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
                 record("V6", False, "找不到用例的目标文件，无法核对指令")
             else:
                 disassembly = _run(run, ["objdump", "-d", objects[0]])
-                pattern = re.compile(r"^\s*[0-9a-f]+:\s+" + re.escape(spec.expect_instr) + r"\s", re.M)
+                # objdump 默认在助记符前面打印机器码字节，匹配时允许这一段存在
+                pattern = re.compile(r"^\s*[0-9a-f]+:\s+(?:[0-9a-f]{2,16}\s+)?"
+                                     + re.escape(spec.expect_instr) + r"\s", re.M)
                 record("V6", pattern.search(disassembly) is not None,
                        f"反汇编里有钉住的 {spec.expect_instr} 指令" if pattern.search(disassembly)
                        else f"反汇编里没有钉住的 {spec.expect_instr} 指令")

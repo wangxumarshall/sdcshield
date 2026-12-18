@@ -1,0 +1,84 @@
+import pathlib
+import tempfile
+import unittest
+
+from scripts.find_error import analyze, entry, pressure, records
+
+FX = pathlib.Path(__file__).parent / "fixtures"
+
+
+def survivable():
+    return analyze.analyze_record(
+        records.parse((FX / "spurious_block.txt").read_text(), pathlib.Path("d"))[0], None)
+
+
+class EntrySpecTest(unittest.TestCase):
+    def test_procfs_read(self):
+        s = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
+        self.assertEqual(s.entry_kind, "entry")
+        self.assertIn('open("/proc/interrupts"', s.body)
+        self.assertIn("read(", s.body)
+        self.assertIn("state->bytes_read", s.body)
+        self.assertEqual(s.expect_instr, None)
+        self.assertIn("memcmp(", s.check)
+        self.assertIn("memcmp_or_fail(", s.check)
+        self.assertEqual(s.origin["压力模块"], "P3 比较间隔 20.0 秒")
+        self.assertEqual(s.loop_granularity, 1)          # 读一次文件要毫秒级，每次都看时间
+        self.assertNotIn("asm volatile", s.body)        # 制造入口型用例不钉指令
+
+    def test_futex_pingpong(self):
+        a = survivable()
+        a.trigger = ("futex_pingpong", "")
+        s = entry.spec_from_trigger(a, pressure.PressureConfig())
+        self.assertIn("syscall(SYS_futex", s.body)
+        self.assertIn("FUTEX_WAIT", s.body)
+        self.assertIn("FUTEX_WAKE", s.body)
+        self.assertIn("state->ctx_switches", s.body)
+
+    def test_none_without_trigger(self):
+        a = survivable()
+        a.trigger = None
+        self.assertIsNone(entry.spec_from_trigger(a, pressure.PressureConfig()))
+
+    def test_evidence_names(self):
+        self.assertEqual(entry.EVIDENCE["procfs_read"], "bytes_read")
+        self.assertEqual(entry.EVIDENCE["futex_pingpong"], "ctx_switches")
+
+
+class RenderEntryTest(unittest.TestCase):
+    def test_rendered_entry_test_compiles_with_the_project_flags(self):
+        import json, shlex, subprocess
+        from scripts.find_error import generate
+        spec = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
+        text = generate.render(spec)
+        self.assertIn("find_error evidence: bytes_read=", text)
+        compile_commands = pathlib.Path("builddir/compile_commands.json")
+        if not compile_commands.exists():
+            self.skipTest("没有 builddir/compile_commands.json")
+        for item in json.loads(compile_commands.read_text()):
+            if item["file"].endswith("supplement/spinlock_same_core_real.cpp"):
+                args, directory = shlex.split(item["command"]), item["directory"]
+                break
+        else:
+            self.skipTest("找不到参照的编译命令")
+        source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
+        (source.parent / "find_error_inject.h").write_text("/* off */\n")
+        source.write_text(text, encoding="utf-8")
+        kept, skip = [], False
+        for arg in args:
+            if skip:
+                skip = False
+                continue
+            if arg == "-o":
+                skip = True
+                continue
+            if arg == item["file"]:
+                continue
+            kept.append(arg)
+        proc = subprocess.run(kept + [f"-DTEST_ID_{spec.test_id}=1", "-fsyntax-only", str(source)],
+                              capture_output=True, text=True, cwd=directory)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
+
+
+if __name__ == "__main__":
+    unittest.main()

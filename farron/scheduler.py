@@ -141,8 +141,9 @@ class TestEngine:
     # 报错的线程记录：线程序号后面跟着它的处理器编号，再后面是 state: failed。
     # 处理器编号取 id 里的 logical 一项；线程序号只是这个核在 --cpuset 里的位置，可靠池不是从 0 号核
     # 连续排列时两者不相等（实测：--cpuset=5,6,7,8 时报错的是 thread 0，logical 是 5）
+    # （编号一栏按宽度对齐，冒号后面的空格数不固定：127 个核时写成 logical:   0）
     _FAILED_THREAD = re.compile(
-        r"- thread: (\S+)\s*\n\s+id: \{[^\n]*?logical: (\d+)[^\n]*\}\s*\n\s+state: failed")
+        r"- thread: (\S+)\s*\n\s+id: \{[^\n]*?logical:\s*(\d+)[^\n]*\}\s*\n\s+state: failed")
     _FAILED_THREAD_NO_ID = re.compile(r"- thread: (\d+)\s*\n\s+state: failed")
 
     @classmethod

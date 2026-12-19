@@ -312,9 +312,10 @@ class DeliveryTest(unittest.TestCase):
 
     def test_failed_cores_use_the_processor_number_not_the_thread_index(self):
         # 结果文件的真实写法（交付版 sdcshield，用 --cpuset=5,6,7,8 运行）：报错的是 thread 0，处理器编号是 5。
+        # 编号一栏按宽度对齐，冒号后面的空格数不固定（127 个核时写成 logical:   0）
         # 只取线程序号会把报错算到 0 号核头上
         yaml = ("tests:\n  threads:\n  - thread: main\n    messages: []\n"
-                "  - thread: 0\n    id: { logical: 5, package: 0, numa_node: 0, core: 2 }\n"
+                "  - thread: 0\n    id: { logical:   5, package: 0, numa_node: 0, core: 2 }\n"
                 "    state: failed\n    time-to-fail: 3.8\n"
                 "  - thread: 1\n    id: { logical: 6, package: 0 }\n    loop-count: 8\n")
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:

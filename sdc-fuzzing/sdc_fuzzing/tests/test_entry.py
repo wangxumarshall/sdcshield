@@ -40,6 +40,19 @@ class EntrySpecTest(unittest.TestCase):
         a.trigger = None
         self.assertIsNone(entry.spec_from_trigger(a, pressure.PressureConfig()))
 
+    def test_description_and_braces_in_rendered_entry_tests(self):
+        # 制造入口型用例只接入 P3：描述里不能写 P1/P2，也不能说自己是“嫌疑指令序列的钉住版本”
+        from sdc_fuzzing import generate
+        for trigger in (("procfs_read", "/proc/interrupts"), ("futex_pingpong", ""), ("trampoline_flood", "")):
+            a = survivable()
+            a.trigger = trigger
+            text = generate.render(entry.spec_from_trigger(a, pressure.PressureConfig()))
+            line = next(item for item in text.splitlines() if "压力模块（ARM64）" in item)
+            self.assertIn("制造入口", line, trigger)
+            self.assertIn("带 P3 压力模块", line, trigger)
+            self.assertNotIn("P1", line, trigger)
+            self.assertNotIn("{{", text, trigger)
+
     def test_trampoline_flood_fallback(self):
         # 调用栈里没有系统调用帧：沿用 0203 的做法，在用户态制造缺页，让内核反复走进缺页异常处理路径
         a = survivable()

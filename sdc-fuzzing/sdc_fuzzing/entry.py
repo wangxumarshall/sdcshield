@@ -149,4 +149,6 @@ def spec_from_trigger(analysis, cfg: pressure.PressureConfig):
         compare_interval_s=cfg.compare_interval_s,
         loop_granularity=granularity,
         final_extra=TRAMPOLINE_FINAL if kind == "trampoline_flood" else "",
+        kind_label=f"制造入口（{DESCRIPTION[kind]}）",
+        modules_label="P3",
     )

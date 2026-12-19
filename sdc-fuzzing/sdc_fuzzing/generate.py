@@ -47,6 +47,8 @@ class TestSpec:
     pointer_buffers: list = dataclasses.field(default_factory=list)   # 每个输入缓冲区是否填指针
     instr_shapes: list = dataclasses.field(default_factory=list)      # 钉住的指令的形状
     final_extra: str = ""               # fe_run 末尾、最终比较之前的语句
+    kind_label: str = "嫌疑指令序列的钉住版本"   # 用例是哪一类，写在用例描述里
+    modules_label: str = "P1/P2/P3"     # 实际接入的压力模块，写在用例描述里
 
 
 def test_id_for(key: str) -> str:
@@ -71,6 +73,17 @@ def _unique(seq):
             seen.add(item)
             ordered.append(item)
     return ordered
+
+
+def suspect_text(first, items) -> str:
+    """文件头里的嫌疑指令。嫌疑指令与出错指令之间隔着跳转或调用时，转写会把它丢弃，
+    这时必须写明它没有钉进用例，不能让人以为用例里包含它。"""
+    if first is None:
+        return "—"
+    text = f"{first.addr:#x} {first.instr.mnemonic} {first.instr.operands}".rstrip()
+    if any(item.instr.addr == first.addr for item in items):
+        return text
+    return text + "（与出错指令之间隔着跳转或调用，没有钉进用例；用例只钉住了出错指令所在的代码段）"
 
 
 def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConfig) -> TestSpec:
@@ -181,7 +194,7 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
         "记录类型": "致命记录" if analysis.record.kind.name == "OOPS" else analysis.record.kind.name,
         "CPU": "—" if analysis.record.cpu is None else str(analysis.record.cpu),
         "出错位置": site,
-        "嫌疑指令": "—" if first is None else f"{first.addr:#x} {first.instr.mnemonic} {first.instr.operands}".rstrip(),
+        "嫌疑指令": suspect_text(first, items),
         "内核版本": analysis.record.kernel_release or "—",
         "压力模块": "；".join(modules),
     }
@@ -198,6 +211,7 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
         compare_interval_s=cfg.compare_interval_s,
         pointer_buffers=[pointer_buffers[reg] for reg in buf_regs],
         instr_shapes=[lift.shape(item.instr) for item in items],
+        modules_label="/".join(name.split()[0] for name in modules),
     )
 
 
@@ -212,6 +226,8 @@ def render(spec: TestSpec) -> str:
     return TEMPLATE.format(
         test_id=spec.test_id,
         title=spec.title,
+        kind_label=spec.kind_label,
+        modules_label=spec.modules_label,
         origin=origin,
         nbufs=spec.nbufs,
         prelude=spec.prelude,
@@ -245,14 +261,14 @@ def render(spec: TestSpec) -> str:
 NORMALIZE_BLOCK = '''// 指针类的结果按“第几个缓冲区、区内偏移”归一化：两条路径的缓冲区基址不同，
 // 直接比较原值会永远不相等；归一化之后，指向同一位置的结果才相等
 uint64_t fe_normalize(uint64_t value, uint64_t *const (&buffers)[FE_MAX_BUFS])
-{{
-    for (size_t index = 0; index < FE_BUFS; ++index) {{
+{
+    for (size_t index = 0; index < FE_BUFS; ++index) {
         uint64_t base = reinterpret_cast<uint64_t>(buffers[index]);
         if (value - base < FE_BUF_BYTES)
             return (static_cast<uint64_t>(index) << 48) | (value - base);
-    }}
+    }
     return value;
-}}'''
+}'''
 
 
 EVIDENCE_TEMPLATE = """\
@@ -445,7 +461,7 @@ int fe_cleanup(struct test *test)
 }} // namespace
 
 DECLARE_TEST({test_id},
-             "{title}: 嫌疑指令序列的钉住版本，带 P1/P2/P3 压力模块（ARM64）")
+             "{title}: {kind_label}，带 {modules_label} 压力模块（ARM64）")
     .test_init = fe_init,
     .test_run = fe_run,
     .test_cleanup = fe_cleanup,

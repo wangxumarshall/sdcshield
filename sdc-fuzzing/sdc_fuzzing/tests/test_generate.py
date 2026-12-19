@@ -188,6 +188,44 @@ class PairStoreTest(unittest.TestCase):
             self.assertGreater(len(re.findall(rf"\b{name}\b", text)), 1, f"变量 {name} 声明后没有被使用")
 
 
+def description_line(text):
+    return next(line for line in text.splitlines() if "压力模块" in line and "DECLARE_TEST" not in line and '"' in line)
+
+
+class GeneratedTextTest(unittest.TestCase):
+    """生成文件里的文字必须与用例的实际内容一致（0104 实测：花括号成对出现、描述写着没有接入的 P2、
+    文件头写着并没有钉进用例的嫌疑指令）。"""
+
+    def test_no_doubled_braces(self):
+        for text in (generate.render(spec()), generate.render(spec_for([("ldr", "x0, [x1, #264]")]))):
+            self.assertNotIn("{{", text)
+            self.assertNotIn("}}", text)
+
+    def test_description_lists_only_attached_modules(self):
+        self.assertIn("带 P1/P2/P3 压力模块", description_line(generate.render(spec())))      # 有地址比对
+        line = description_line(generate.render(spec_for([("ldr", "x0, [x1, #264]")])))      # 没有地址比对
+        self.assertIn("带 P1/P3 压力模块", line)
+        self.assertNotIn("P2", line)
+
+    def test_header_says_when_suspect_is_not_pinned(self):
+        # 嫌疑指令与出错指令之间隔着调用：转写时被丢弃，文件头不能仍然把它写成已经钉住的嫌疑指令
+        store = kernel.Instr(addr=0x100, mnemonic="ldr", operands="x20, [x0]", raw="")
+        call = kernel.Instr(addr=0x104, mnemonic="bl", operands="ffff8000807459d0 <_find_next_and_bit>", raw="")
+        victim = kernel.Instr(addr=0x108, mnemonic="ldr", operands="x23, [x27, #288]", raw="")
+        analysis = analyze.Analysis(record=records.Record(kind=records.RecKind.OOPS, source=pathlib.Path("d"), line_no=1),
+                                    victim=analyze.Victim(addr=0x108, symbol="f", frame="f+0x8/0x10", how="pc"),
+                                    window=[store, call, victim])
+        analysis.suspects = [analyze.Suspect(addr=0x100, instr=store, bad_reg="x20", bad_value=0,
+                                             writer_kind="load", reason="r", rank=1)]
+        spec_ = generate.spec_from_lift(analysis, lift.lift_window(analysis), pressure.PressureConfig())
+        self.assertTrue(spec_.origin["嫌疑指令"].startswith("0x100 ldr x20, [x0]"))
+        self.assertIn("没有钉进用例", spec_.origin["嫌疑指令"])
+        # 嫌疑指令确实在用例里时，不加这句
+        pinned = spec()
+        self.assertIn("0xffff80008013ae3c ldr x20, [x0, w25, sxtw #3]", pinned.origin["嫌疑指令"])
+        self.assertNotIn("没有钉进用例", pinned.origin["嫌疑指令"])
+
+
 class StaleFileTest(unittest.TestCase):
     def test_stale_generated_files_are_removed_but_hand_written_ones_are_kept(self):
         d = pathlib.Path(tempfile.mkdtemp())

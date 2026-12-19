@@ -255,7 +255,8 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
 
         # 反汇编核对，或“制造入口”型用例的替代检查
         if evidence is not None:
-            has_state = f"state->{evidence}" in spec.body
+            # 运行证据可能在循环体里累计，也可能在循环结束后、最终比较之前才记下（trampoline_flood）
+            has_state = any(f"state->{evidence}" in part for part in (spec.body, spec.final_extra))
             match = re.search(_EVIDENCE_RE.format(name=re.escape(evidence)), run_text)
             record("V6", has_state and match is not None,
                    "源码里有制造入口的代码，运行时该路径确实被执行"

@@ -35,13 +35,13 @@ def gates_for(script, **kwargs):
     obj.write_bytes(b"")
     spec = generate.TestSpec(test_id="sdc_fuzzing_abc", title="t", origin={},
                              body=kwargs.pop("body", "x"),
+                             final_extra=kwargs.pop("final_extra", ""),
                              check=generate.CHECK_STATEMENT, compare_bytes=4096,
                              entry_kind=kwargs.pop("entry_kind", "pinned"),
                              expect_instr=kwargs.pop("expect_instr", "ldr"),
                              instr_shapes=kwargs.pop("instr_shapes", ["ldr r, [r]"]))
     return verify.run_gates(repo, spec, run=FakeRun(script, evidence=kwargs.pop("evidence_written", None)),
                             check_user_time=kwargs.pop("check_user_time", False), **kwargs)
-
 
 class InstructionShapeTest(unittest.TestCase):
     """验证门第六项必须逐条核对钉住的指令形状，不能只看助记符。"""
@@ -88,6 +88,21 @@ class EntryGateTest(unittest.TestCase):
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS])],
                       entry_kind="entry", expect_instr=None, evidence="bytes_read", body="state->bytes_read += 1;")
         self.assertFalse(g[5].ok)                       # 用例没有报告任何运行证据
+
+    def test_v6_accepts_evidence_recorded_before_the_final_compare(self):
+        # trampoline_flood 的运行证据（次要缺页次数）在循环结束后、最终比较之前才记下，不在循环体里
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS])],
+                      entry_kind="entry", expect_instr=None, evidence="page_faults", body="state->page[0];",
+                      final_extra="state->page_faults = usage.ru_minflt;", evidence_written="page_faults")
+        self.assertTrue(g[5].ok, g[5].detail)
+
+    def test_v6_fails_when_evidence_is_nowhere_in_the_source(self):
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS])],
+                      entry_kind="entry", expect_instr=None, evidence="page_faults", body="state->page[0];",
+                      evidence_written="page_faults")
+        self.assertFalse(g[5].ok)                       # 源码里没有制造入口的代码，运行证据另有来源
 
 
 class ResultParsingTest(unittest.TestCase):

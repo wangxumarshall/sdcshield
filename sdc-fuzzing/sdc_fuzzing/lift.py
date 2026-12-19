@@ -140,6 +140,8 @@ def _template(instr: kernel.Instr) -> tuple:
         vector = any(_VECTOR_RE.match(op) for op in registers)
         values = ", ".join(f"{_width(op, vector)}{number}" for number, op in enumerate(registers))
         if kind == "load":
+            if any(_norm(op) is None for op in registers):
+                raise ValueError(_text(instr))        # 装载到零寄存器：结果没有地方保存，按不支持的指令处理
             outs = ", ".join(f'"{"=w" if vector else "=r"}"({_var(_norm(op))})' for op in registers)
             sources = [base] + ([index] if index else [])
             # 同一个变量不能既做输出又做输入：既是基址又是目的的寄存器先复制到临时变量
@@ -156,8 +158,10 @@ def _template(instr: kernel.Instr) -> tuple:
             code = (" ".join(copies) + " " if copies else "") + \
                 f'asm volatile("{instr.mnemonic} {values}, {address}" : {outs} : {ins} : "memory");'
         else:
-            sources = [_norm(op) for op in registers] + [base] + ([index] if index else [])
-            ins = ", ".join(f'"r"({_var(reg)})' for reg in sources)
+            # 源操作数是零寄存器（xzr、wzr）时没有对应的变量，直接给一个值为 0 的输入
+            sources = [(_var(_norm(op)) if _norm(op) else "0") for op in registers] \
+                + [_var(base)] + ([_var(index)] if index else [])
+            ins = ", ".join(f'"r"({source})' for source in sources)
             address = _address(len(registers), imm, len(registers) + 1 if index else None, extend, amount)
             code = f'asm volatile("{instr.mnemonic} {values}, {address}" : : {ins} : "memory");'
         return "pinned", code
@@ -334,7 +338,7 @@ def model_code(instr: kernel.Instr) -> str:
         statements = []
         for number, reg in enumerate(registers):
             # stp 的第二个寄存器写到紧挨着下一个同样宽度的位置
-            source = f"m_{_norm(reg)}"
+            source = f"m_{_norm(reg)}" if _norm(reg) else "0"     # 零寄存器：存进去的是 0
             if access != "uint64_t":
                 source = f"({access}){source}"
             statements.append(f"*({access} *)(uintptr_t)"

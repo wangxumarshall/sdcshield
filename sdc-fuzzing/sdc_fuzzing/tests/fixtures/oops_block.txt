@@ -1,0 +1,24 @@
+[ 1456.227941] Unable to handle kernel paging request at virtual address ffffd77069c697e0
+[ 1456.236591] Mem abort info:
+[ 1456.240085]   ESR = 0x0000000096000006
+[ 1456.244536]   EC = 0x25: DABT (current EL), IL = 32 bits
+[ 1456.258147]   FSC = 0x06: level 2 translation fault
+[ 1456.267308] Data abort info:
+[ 1456.273497]   CM = 0, WnR = 0, TnD = 0, TagAccess = 0
+[ 1456.303983] Internal error: Oops: 0000000096000006 [#1] SMP
+[ 1456.310259] Modules linked in: binfmt_misc nft_fib_inet
+[ 1456.412409] CPU: 179 PID: 56263 Comm: sftp-server Kdump: loaded Not tainted 6.6.0-145.3.23.154.oe2403sp3.aarch64 #1
+[ 1456.439674] pc : find_busiest_group+0x140/0xb60
+[ 1456.444916] lr : find_busiest_group+0x11c/0xb60
+[ 1456.450149] sp : ffff8000e6f6b740
+[ 1456.454163] x29: ffff8000e6f6b8c0 x28: ffff8000e6f6b770 x27: ffffd77069c696c0
+[ 1456.462008] x26: ffff604003ed3900 x25: 0000000000000061 x24: ffffd7706a065000
+[ 1456.469852] x23: 0000000000000564 x22: ffff604003ed3a80 x21: ffffd7706a05fcb0
+[ 1456.477694] x20: 0000000000000000 x19: ffff8000e6f6b950 x18: 0000000000000000
+[ 1456.524744] x2: 0000000000012740 x1: ffffd77069c696c0 x0: 0000000000000061
+[ 1456.532585] Call trace:
+[ 1456.535731]  find_busiest_group+0x140/0xb60
+[ 1456.540616]  load_balance+0x108/0x6c0
+[ 1456.594025]  invoke_syscall+0x50/0x128
+[ 1456.624584] Code: f9400782 f879d814 2a1903e0 8b14003b (f9409377)
+[ 1456.641244] Starting crashdump kernel...

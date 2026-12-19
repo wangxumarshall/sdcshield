@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""把嫌疑指令序列转写成用户态可反复执行的 C++ 负载。
+
+做法沿用 0203 测试族：保留访问形状，指令用单条内联汇编钉住，
+寄存器由编译器分配（汇编文本里只有 %0、%1 这类占位符，不出现寄存器编号）。
+"""
+from __future__ import annotations
+
+import dataclasses
+import re
+
+from . import kernel
+
+LOADS = ("ldr", "ldur", "ldp")
+STORES = ("str", "stur", "stp", "st")
+BRANCHES = ("b", "bl", "blr", "br", "cbz", "cbnz", "tbz", "tbnz", "ret")
+KERNEL_ONLY = ("mrs", "msr", "dc", "ic", "tlbi", "at", "eret")
+ALU3 = ("add", "sub", "orr", "and", "eor", "lsl", "lsr")
+COMPARE_BYTES = 4096
+
+_MEM_RE = re.compile(r"\[(\w+)(?:, #(-?\d+))?(?:, (\w+)(?:, (lsl|lsr|sxtw|uxtw|sxtx) #(\d+))?)?\]")
+_VECTOR_RE = re.compile(r"^[qds]\d+$")
+_WRITEBACK_RE = re.compile(r"\]!|\], #")
+
+
+@dataclasses.dataclass
+class LiftItem:
+    """一条转写后的指令。role 取 "pinned"（内联汇编钉住）或 "cpp"（C++ 表达式）。"""
+
+    instr: kernel.Instr
+    role: str
+    code: str
+    inputs: list
+
+
+@dataclasses.dataclass
+class LiftResult:
+    """转写结果。status 取 "ok"、"truncated"（范围前面有指令被丢弃）或 "skip"。"""
+
+    status: str
+    reason: str
+    items: list = dataclasses.field(default_factory=list)
+    compare_bytes: int = COMPARE_BYTES
+    expect_instr: str | None = None
+
+
+def classify(instr: kernel.Instr) -> str:
+    """指令类别：load、store、alu、mrs_tpidr、kernel_only、branch。"""
+    mnemonic = instr.mnemonic
+    if mnemonic.startswith(LOADS):
+        return "load"
+    if mnemonic.startswith(STORES):
+        return "store"
+    if mnemonic == "mrs":
+        return "mrs_tpidr" if instr.operands.rstrip().endswith("tpidr_el0") else "kernel_only"
+    if mnemonic in KERNEL_ONLY:
+        return "kernel_only"
+    if mnemonic.split(".", 1)[0] in BRANCHES:
+        return "branch"
+    return "alu"
+
+
+def _norm(reg: str):
+    if reg in ("sp", "wsp"):
+        return "sp"
+    if reg.startswith("w") and reg[1:].isdigit():
+        return "x" + reg[1:]
+    if reg.startswith("x") and reg[1:].isdigit():
+        return reg
+    return None
+
+
+def _var(reg: str) -> str:
+    """寄存器在生成的用例里对应的变量名。"""
+    return f"v_{reg}"
+
+
+def _split(operands: str) -> list:
+    return [part.strip() for part in operands.split(",") if part.strip()]
+
+
+def _reg_operands(instr: kernel.Instr) -> list:
+    """方括号之前的操作数：装载的目的寄存器，或存储的源寄存器。"""
+    return _split(instr.operands.split("[", 1)[0])
+
+
+def _memory(instr: kernel.Instr):
+    """内存操作数：返回 (基址寄存器, 立即数, 索引寄存器或 None, 扩展方式, 移位量)。"""
+    match = _MEM_RE.search(instr.operands)
+    if not match:
+        return None
+    base = _norm(match.group(1))
+    imm = int(match.group(2)) if match.group(2) else 0
+    index = _norm(match.group(3)) if match.group(3) else None
+    return base, imm, index, match.group(4), match.group(5)
+
+
+def _width(operand: str, vector: bool) -> str:
+    if vector:
+        return "%q"
+    return "%w" if operand.startswith("w") else "%"
+
+
+def _address(base_slot: int, imm: int, index_slot, extend, amount) -> str:
+    text = f"[%{base_slot}"
+    if imm:
+        text += f", #{imm}"
+    if index_slot is not None and extend is None:
+        text += f", %{index_slot}"                 # 不带扩展方式和移位的寄存器偏移
+    elif index_slot is not None:
+        modifier = "%w" if extend in ("sxtw", "uxtw") else "%"
+        text += f", {modifier}{index_slot}, {extend} #{amount}"
+    return text + "]"
+
+
+def _text(instr: kernel.Instr) -> str:
+    return (instr.raw or f"{instr.mnemonic} {instr.operands}").strip()
+
+
+def _unsupported(instr: kernel.Instr) -> bool:
+    return classify(instr) not in ("load", "store", "alu", "mrs_tpidr") or bool(_WRITEBACK_RE.search(instr.operands))
+
+
+def _template(instr: kernel.Instr) -> tuple:
+    """返回 (role, code)；不支持的指令抛 ValueError，消息是这条指令的文本。"""
+    if _unsupported(instr):
+        raise ValueError(_text(instr))
+    kind = classify(instr)
+    operands = _split(instr.operands)
+    if kind == "mrs_tpidr":
+        return "pinned", f'asm volatile("mrs %0, tpidr_el0" : "=r"({_var(_norm(operands[0]))}));'
+    if kind in ("load", "store"):
+        memory = _memory(instr)
+        if memory is None or memory[0] is None:
+            raise ValueError(_text(instr))
+        base, imm, index, extend, amount = memory
+        registers = _reg_operands(instr)                       # 装载的目的寄存器，或存储的源寄存器
+        if not registers:
+            raise ValueError(_text(instr))
+        vector = any(_VECTOR_RE.match(op) for op in registers)
+        values = ", ".join(f"{_width(op, vector)}{number}" for number, op in enumerate(registers))
+        if kind == "load":
+            outs = ", ".join(f'"{"=w" if vector else "=r"}"({_var(_norm(op))})' for op in registers)
+            sources = [base] + ([index] if index else [])
+            # 同一个变量不能既做输出又做输入：既是基址又是目的的寄存器先复制到临时变量
+            destinations = [_norm(op) for op in registers]
+            copies, ins_parts = [], []
+            for reg in sources:
+                if reg in destinations:
+                    copies.append(f"uint64_t v_in_{reg} = v_{reg};")
+                    ins_parts.append(f'"r"(v_in_{reg})')
+                else:
+                    ins_parts.append(f'"r"({_var(reg)})')
+            ins = ", ".join(ins_parts)
+            address = _address(len(registers), imm, len(registers) + 1 if index else None, extend, amount)
+            code = (" ".join(copies) + " " if copies else "") + \
+                f'asm volatile("{instr.mnemonic} {values}, {address}" : {outs} : {ins} : "memory");'
+        else:
+            sources = [_norm(op) for op in registers] + [base] + ([index] if index else [])
+            ins = ", ".join(f'"r"({_var(reg)})' for reg in sources)
+            address = _address(len(registers), imm, len(registers) + 1 if index else None, extend, amount)
+            code = f'asm volatile("{instr.mnemonic} {values}, {address}" : : {ins} : "memory");'
+        return "pinned", code
+    # 整数运算指令
+    mnemonic = instr.mnemonic
+    destination = _norm(operands[0]) if operands else None
+    if destination is None:
+        raise ValueError(_text(instr))
+    target = f'"=r"({_var(destination)})'
+    if mnemonic == "mov" and len(operands) == 2:
+        source = operands[1]
+        if source.startswith("#"):
+            return "cpp", f"{_var(destination)} = {source[1:]};"
+        if _norm(source):
+            return "pinned", f'asm volatile("mov %0, %1" : {target} : "r"({_var(_norm(source))}));'
+        raise ValueError(_text(instr))
+    if mnemonic in ALU3 and len(operands) == 3 and _norm(operands[1]):
+        if operands[2].startswith("#"):
+            return "pinned", (f'asm volatile("{mnemonic} %0, %1, {operands[2]}" : {target} '
+                              f': "r"({_var(_norm(operands[1]))}));')
+        if _norm(operands[2]):
+            return "pinned", (f'asm volatile("{mnemonic} %0, %1, %2" : {target} '
+                              f': "r"({_var(_norm(operands[1]))}), "r"({_var(_norm(operands[2]))}));')
+    if (mnemonic in ALU3 and len(operands) == 4 and _norm(operands[1]) and _norm(operands[2])
+            and operands[3].startswith(("lsl", "lsr", "asr", "ror"))):
+        return "pinned", (f'asm volatile("{mnemonic} %0, %1, %2, {operands[3]}" : {target} '
+                          f': "r"({_var(_norm(operands[1]))}), "r"({_var(_norm(operands[2]))}));')
+    raise ValueError(_text(instr))
+
+
+def reads(instr: kernel.Instr) -> list:
+    """这条指令读到的 64 位通用寄存器，按出现顺序。"""
+    return _reads(instr)
+
+
+def writes(instr: kernel.Instr) -> list:
+    """这条指令写入的 64 位通用寄存器。"""
+    return _writes(instr)
+
+
+def memory(instr: kernel.Instr):
+    """内存操作数，见 _memory。"""
+    return _memory(instr)
+
+
+def stored(instr: kernel.Instr) -> list:
+    """存储指令写进内存的寄存器（64 位名）；不是存储指令时为空列表。"""
+    if classify(instr) != "store":
+        return []
+    return [reg for reg in (_norm(op) for op in _reg_operands(instr)) if reg]
+
+
+_ALU_OPERATORS = {"add": "+", "sub": "-", "orr": "|", "and": "&", "eor": "^", "lsl": "<<", "lsr": ">>"}
+_REGISTER_RE = re.compile(r"\b(?:[xwqdszh]\d+|wsp|sp)\b")
+
+
+def shape(instr: kernel.Instr) -> str:
+    """指令的形状：助记符加上操作数，寄存器编号统一写成 r。寄存器编号不同、形状相同的指令算同一种。"""
+    operands = _REGISTER_RE.sub("r", instr.operands)
+    return f"{instr.mnemonic} {operands}".rstrip()
+
+
+def _access_type(instr: kernel.Instr) -> str:
+    """按助记符和寄存器名判断这次访存读写的宽度。"""
+    mnemonic = instr.mnemonic
+    registers = _reg_operands(instr)
+    if mnemonic.startswith(("ldrb", "strb", "ldrsb")):
+        return "uint8_t"
+    if mnemonic.startswith(("ldrh", "strh", "ldrsh")):
+        return "uint16_t"
+    if registers and registers[0].startswith("w"):
+        return "uint32_t"
+    return "uint64_t"
+
+
+def _c_address(memory_operand) -> str:
+    base, imm, index, extend, amount = memory_operand
+    text = f"m_{base}"
+    if imm:
+        text += f" + {imm}"
+    if index:
+        reg = f"m_{index}"
+        if extend == "sxtw":
+            term = f"((int64_t)(int32_t){reg} << {amount})"
+        elif extend == "uxtw":
+            term = f"((uint64_t)(uint32_t){reg} << {amount})"
+        elif extend == "lsl":
+            term = f"({reg} << {amount})"
+        elif extend == "sxtx":
+            term = f"((int64_t){reg} << {amount})"
+        elif extend is None:
+            term = reg                  # 不带扩展和移位的寄存器偏移
+        else:
+            raise ValueError(f"不支持的索引扩展方式: {extend}")
+        text += f" + {term}"
+    return text
+
+
+def model_code(instr: kernel.Instr) -> str:
+    """与这条指令等价的纯 C++ 计算，操作的是 m_ 前缀的模型变量。
+
+    黄金值由这些语句从同样的输入算出，与钉住的汇编指令走的不是同一条路。
+    不支持的指令抛 ValueError。
+    """
+    text = _text(instr)
+    kind = classify(instr)
+    operands = _split(instr.operands)
+    if kind in ("load", "store"):
+        memory_operand = _memory(instr)
+        if memory_operand is None or memory_operand[0] is None:
+            raise ValueError(text)
+        access = _access_type(instr)
+        registers = _reg_operands(instr)
+        if kind == "load":
+            statements = []
+            base, imm, index, extend, amount = memory_operand
+            for number, reg in enumerate(registers):
+                # ldp 的第二个寄存器读的是紧挨着的下一个 8 字节
+                shifted = (base, imm + 8 * number, index, extend, amount)
+                statements.append(f"m_{_norm(reg)} = *({access} *)(uintptr_t)({_c_address(shifted)});")
+            return " ".join(statements)
+        base, imm, index, extend, amount = memory_operand
+        statements = []
+        for number, reg in enumerate(registers):
+            # stp 的第二个寄存器写到紧挨着的下一个 8 字节
+            source = f"m_{_norm(reg)}"
+            if access != "uint64_t":
+                source = f"({access}){source}"
+            statements.append(f"*({access} *)(uintptr_t)"
+                              f"({_c_address((base, imm + 8 * number, index, extend, amount))}) = {source};")
+        return " ".join(statements)
+    if kind == "mrs_tpidr":
+        return f'asm volatile("mrs %0, tpidr_el0" : "=r"(m_{_norm(operands[0])}));'
+    if kind != "alu":
+        raise ValueError(text)
+    mnemonic = instr.mnemonic
+    destination = _norm(operands[0])
+    if destination is None:
+        raise ValueError(text)
+    if mnemonic == "mov":
+        source = operands[1]
+        return f"m_{destination} = {source[1:] if source.startswith('#') else 'm_' + _norm(source)};"
+    if mnemonic in _ALU_OPERATORS:
+        left = _norm(operands[1])
+        if operands[2].startswith("#"):
+            right = operands[2][1:]
+        elif _norm(operands[2]):
+            right = f"m_{_norm(operands[2])}"
+            if len(operands) == 4 and operands[3].startswith(("lsl", "lsr")):
+                shift = operands[3].split()
+                right = f"({right} {_ALU_OPERATORS[shift[0]]} {shift[1][1:]})"
+        else:
+            raise ValueError(text)
+        return f"m_{destination} = m_{left} {_ALU_OPERATORS[mnemonic]} {right};"
+    raise ValueError(text)
+
+
+def _reads(instr: kernel.Instr) -> list:
+    kind = classify(instr)
+    operands = _split(instr.operands)
+    read = []
+    if kind in ("load", "store"):
+        memory = _memory(instr)
+        if memory:
+            read += [reg for reg in (memory[0], memory[2]) if reg]
+        if kind == "store":
+            read += [reg for reg in (_norm(op) for op in _reg_operands(instr)) if reg]
+    elif kind == "alu" and len(operands) >= 2:
+        read += [reg for reg in (_norm(op) for op in operands[1:] if not op.startswith("#")) if reg]
+    seen, ordered = set(), []
+    for reg in read:
+        if reg not in seen:
+            seen.add(reg)
+            ordered.append(reg)
+    return ordered
+
+
+def _writes(instr: kernel.Instr) -> list:
+    kind = classify(instr)
+    operands = _split(instr.operands)
+    if kind == "load":
+        return [reg for reg in (_norm(op) for op in _reg_operands(instr)) if reg]
+    if kind == "alu":
+        first = _norm(operands[0]) if operands else None
+        return [first] if first else []
+    return []
+
+
+def _drop_dead(instructions: list) -> list:
+    """去掉结果没有被后续指令读取的指令；最后一条指令的结果由测试收集，总是保留。"""
+    if not instructions:
+        return []
+    # 最后一条指令读到的寄存器必须是活的：它的结果由测试收集
+    live = set(_reads(instructions[-1]))
+    kept = [instructions[-1]]
+    for instr in reversed(instructions[:-1]):
+        writes = set(_writes(instr))
+        if not writes or writes & live:
+            kept.append(instr)
+            live -= writes
+        live.update(_reads(instr))
+    kept.reverse()
+    return kept
+
+
+def lift_window(analysis) -> LiftResult:
+    """把分析结果里的嫌疑指令序列转写为 C++ 负载。
+
+    范围是从第一条嫌疑指令到出错指令。范围里遇到分支、调用或只能在内核态执行的指令时，
+    把它和它之前的指令丢弃，从它之后重新开始。
+    """
+    window = analysis.window
+    if analysis.victim is None:
+        return LiftResult("skip", "没有出错指令，无法转写")
+    victim_index = next((i for i, instr in enumerate(window) if instr.addr == analysis.victim.addr), None)
+    if victim_index is None:
+        return LiftResult("skip", "窗口里没有出错指令")
+    if analysis.suspects:
+        start_addr = analysis.suspects[0].addr          # 排在最前的嫌疑指令
+    else:
+        start_addr = window[victim_index - 1].addr if victim_index > 0 else window[victim_index].addr
+    start_index = next((i for i, instr in enumerate(window) if instr.addr == start_addr), victim_index)
+    kept, truncated, dropped = [], False, None
+    for instr in window[start_index:victim_index + 1]:
+        # 分支、调用、只能在内核态执行的指令，以及现在还不会转写的指令：都是一道边界，
+        # 把它和它之前的指令全部丢弃，从它之后重新开始
+        try:
+            role, code = ("boundary", None) if classify(instr) in ("branch", "kernel_only") \
+                else _template(instr)
+        except ValueError:
+            role, code = "boundary", None
+        if role == "boundary":
+            kept, truncated, dropped = [], True, instr
+            continue
+        kept.append((instr, role, code))
+    if not kept:
+        return LiftResult("skip", f"无法转写：{_text(dropped) if dropped else ''}".strip())
+    items = []
+    for instr in _drop_dead([entry[0] for entry in kept]):
+        index = next(i for i, entry in enumerate(kept) if entry[0] is instr)
+        items.append(LiftItem(instr=instr, role=kept[index][1], code=kept[index][2], inputs=_reads(instr)))
+    first_load = next((item for item in items if classify(item.instr) == "load"), items[0])
+    return LiftResult("truncated" if truncated else "ok", "", items,
+                      expect_instr=first_load.instr.mnemonic)

@@ -1,0 +1,2 @@
+WARNING: CPU: 168 PID: 4321 at lib/list_debug.c:29 __list_add_valid_or_report+0x8c/0x160
+CPU: 168 PID: 4321 Comm: bash Kdump: loaded Not tainted 6.6.0-145.3.23.154.oe2403sp3.aarch64 #1

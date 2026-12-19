@@ -81,8 +81,10 @@ python3 sdc-fuzzing/sdc-fuzzing
 # 只收集和分析，生成报告
 python3 sdc-fuzzing/sdc-fuzzing --stage analyze
 
-# 指定日志文件或目录（可以是目录，会递归查找）
+# 指定日志文件或目录。目录会递归查找，但只收集文件名含 dmesg、以 messages 或 vmcore-dmesg 开头的文件；
+# 其他文件名的日志（例如 panic.txt）要把文件本身逐个指定，只给所在目录不会被收集
 python3 sdc-fuzzing/sdc-fuzzing --input /path/to/vmcore-dmesg.txt --stage analyze
+python3 sdc-fuzzing/sdc-fuzzing --input /path/to/panic.txt --stage analyze
 
 # 指定 vmlinux、输出目录；调整三个压力模块的强度
 python3 sdc-fuzzing/sdc-fuzzing --vmlinux /path/to/vmlinux --out /path/to/out \

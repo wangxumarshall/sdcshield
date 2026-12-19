@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
-import argparse
 import pathlib
 import sys
 
@@ -152,6 +151,16 @@ def _bounded(low: int, high: int):
     return convert
 
 
+def _rebuild(repo: pathlib.Path) -> None:
+    """生成目录的内容变了之后：重新配置并重新构建，让构建结果与磁盘上剩下的用例一致。"""
+    _reconfigure(repo)
+    if (repo / "builddir").is_dir():
+        try:
+            kernel.run_cmd(["ninja", "-C", str(repo / "builddir"), "-j", kernel.build_jobs()], timeout=7200)
+        except kernel.ToolError:
+            pass
+
+
 def _reconfigure(repo: pathlib.Path) -> None:
     """生成目录的构建脚本变化后，按仓库惯例重新配置构建目录（先碰一下 short id 生成脚本）。"""
     build_dir = repo / "builddir"
@@ -204,6 +213,9 @@ def run_generate(args, recs, analyses) -> tuple:
     generated = list(chosen.values())
     failed = []
     if not generated:
+        # 一个用例也没有生成：以前生成的旧文件同样要清掉，否则它们还留在构建里
+        if generate_module.remove_stale(repo, []):
+            _rebuild(repo)
         return generated, skipped, failed
     paths = generate_module.write_tests(repo, [item["spec"] for item in generated])
     _reconfigure(repo)
@@ -233,12 +245,7 @@ def run_generate(args, recs, analyses) -> tuple:
     stale = generate_module.remove_stale(repo, [item["test_id"] for item in generated if item["kept"]])
     if removed or stale:
         generate_module.write_tests(repo, [item["spec"] for item in generated if item["kept"]])
-        _reconfigure(repo)
-        if (repo / "builddir").is_dir():
-            try:
-                kernel.run_cmd(["ninja", "-C", str(repo / "builddir"), "-j", kernel.build_jobs()], timeout=7200)
-            except kernel.ToolError:
-                pass
+        _rebuild(repo)
     return generated, skipped, failed
 
 

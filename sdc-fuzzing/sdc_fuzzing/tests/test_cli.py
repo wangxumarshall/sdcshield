@@ -89,6 +89,21 @@ class AnalyzeStageTest(unittest.TestCase):
         generated_dir = d / "tests" / "cpu" / "sdc_fuzzing"
         self.assertFalse(generated_dir.exists() and list(generated_dir.glob("*.cpp")))
 
+    def test_stale_generated_files_are_removed_when_nothing_is_generated(self):
+        # 这次的输入里一个用例也生成不了：以前生成的旧文件同样要清掉，否则它们还留在构建里
+        d = pathlib.Path(tempfile.mkdtemp())
+        generated = d / "tests" / "cpu" / "sdc_fuzzing"
+        generated.mkdir(parents=True)
+        stale = generated / "sdc_fuzzing_deadbeef.cpp"
+        stale.write_text("// 由 sdc-fuzzing 自动生成，请勿手工修改\n", encoding="utf-8")
+        (generated / "meson.build").write_text("sdc_fuzzing_sources = files('sdc_fuzzing_deadbeef.cpp')\n",
+                                               encoding="utf-8")
+        out = d / "out"
+        rc = self._run(d, "--input", str(d / "empty.log"), "--out", str(out), "--stage", "all")
+        self.assertEqual(rc, 0)
+        self.assertFalse(stale.exists())
+        self.assertNotIn("deadbeef", (generated / "meson.build").read_text(encoding="utf-8"))
+
     def test_pressure_knobs_out_of_range_are_refused(self):
         # --stores 过大时压力模块的写入会超出比较缓冲区；命令行上直接拒绝
         for value in ("480", "0", "-1", "abc"):

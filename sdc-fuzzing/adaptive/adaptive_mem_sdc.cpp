@@ -987,9 +987,17 @@ static int probe_isa(void)
     unsigned long hwc2 = getauxval(AT_HWCAP2);
     if (hwc2 & HWCAP2_SVE2)
         probed = 2;
-    else if (getauxval(AT_HWCAP) & HWCAP_SVE)
-        probed = 1;
-    else
+    else if (getauxval(AT_HWCAP) & HWCAP_SVE) {
+        /* The SVE engine is one translation unit compiled as a whole for
+         * SVE2 (-march=armv9-a+sve2, see tests/cpu/meson.build) and GCC
+         * emits SVE2-only instructions in it (WHILERW out of loop idioms).
+         * Running it on an SVE1-only host dies with SIGILL — measured on a
+         * Kunpeng host with SVE and no SVE2: whilerw in sve_fill_golden.
+         * Until the engine is built per SVE generation, such a host uses
+         * the NEON engine and says so. */
+        fprintf(stderr, "adaptive_mem_sdc: SVE without SVE2; the SVE engine is built for SVE2, using the NEON engine\n");
+        probed = 0;
+    } else
         probed = 0;                     /* ASIMD/NEON: base aarch64 */
 
     /* Research override: pin the ISA for same-machine A/B.  Forcing a

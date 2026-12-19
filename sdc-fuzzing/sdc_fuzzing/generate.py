@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import pathlib
+import re
 
 from . import lift, pressure, records
 
@@ -244,21 +245,35 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
     )
 
 
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def comment_text(value) -> str:
+    """写进行注释的文字：换行、回车和其他控制字符一律换成空格。
+    来源信息里有取自日志和文件名的文字，不处理的话，其中的换行会让后面的内容变成真正的代码。"""
+    return _CONTROL_CHARS.sub(" ", str(value))
+
+
+def literal_text(value) -> str:
+    """写进字符串字面量的文字：转义反斜杠和双引号，控制字符换成空格。"""
+    return _CONTROL_CHARS.sub(" ", str(value)).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def render(spec: TestSpec) -> str:
     """把用例规格渲染成一个完整的测试源文件。"""
     if not spec.body.strip():
         raise ValueError("负载为空")
     if not spec.check.strip():
         raise ValueError("缺少黄金值比较")
-    origin = "\n".join(f"// {key}：{value}" for key, value in spec.origin.items())
+    origin = "\n".join(f"// {key}：{comment_text(value)}" for key, value in spec.origin.items())
+    description = literal_text(f"{spec.title}: {spec.kind_label}，带 {spec.modules_label} 压力模块（ARM64）")
     pressure_cfg = pressure.PressureConfig(compare_interval_s=spec.compare_interval_s)
 
     def render_with(normalize: str) -> str:
         return TEMPLATE.format(
             test_id=spec.test_id,
-            title=spec.title,
-            kind_label=spec.kind_label,
-            modules_label=spec.modules_label,
+            title=comment_text(spec.title),
+            description=description,
             origin=origin,
             nbufs=spec.nbufs,
             prelude=spec.prelude,
@@ -497,7 +512,7 @@ int fe_cleanup(struct test *test)
 }} // namespace
 
 DECLARE_TEST({test_id},
-             "{title}: {kind_label}，带 {modules_label} 压力模块（ARM64）")
+             "{description}")
     .test_init = fe_init,
     .test_run = fe_run,
     .test_cleanup = fe_cleanup,

@@ -158,6 +158,23 @@ class ScaledIndexBoundTest(unittest.TestCase):
         self.assertIn("constexpr uint64_t FE_SMALL_VALUE = 0x7ff8;", generate.render(spec))
 
 
+class MetadataEscapingTest(unittest.TestCase):
+    def test_control_characters_in_metadata_stay_inside_the_comment(self):
+        # 来源信息里有取自日志和文件名的文字。文件名里带有换行时，换行后面的内容会变成真正的代码，
+        # 被编译进用例并运行——写进行注释的文字里，换行和其他控制字符一律换成空格
+        spec = spec_for([("ldr", "x0, [x1, #264]")])
+        spec.origin["来源文件"] = "a.txt\rint fe_injected(void);\n"
+        text = generate.render(spec)
+        self.assertNotIn("\nint fe_injected(void);", text)
+        self.assertIn("// 来源文件：a.txt int fe_injected(void); \n", text)
+
+    def test_quotes_in_the_description_are_escaped(self):
+        spec = spec_for([("ldr", "x0, [x1, #264]")])
+        spec.title = '带 "引号" 的标题\\'
+        text = generate.render(spec)
+        self.assertIn('"带 \\"引号\\" 的标题\\\\: ', text)
+
+
 class PointerChainTest(unittest.TestCase):
     def test_loaded_value_used_as_pointer_gets_pointer_filled_buffer(self):
         # 真实序列 ldr x3,[x3,x2]; ldr x1,[x3]：第一次装载得到的值要当指针用，

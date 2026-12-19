@@ -65,7 +65,6 @@ def shapes_in(disassembly: str) -> set:
     return found
 
 
-_RESULT_RE = re.compile(r"-\s*\{\s*test:\s*([A-Za-z0-9_]+)\s*,\s*result:\s*(\w+)")
 _EVIDENCE_RE = r"sdc-fuzzing evidence: {name}=([1-9][0-9]*)"
 
 
@@ -92,8 +91,29 @@ def _run(run, argv, env=None, timeout=600):
 
 
 def _result_kind(text: str, test_id: str):
-    match = next((m for m in _RESULT_RE.finditer(text) if m.group(1) == test_id), None)
-    return match.group(2) if match else None
+    """结果文件里这个用例的结果。框架的结果文件有两种写法，都要认：
+    单行 `- { test: 名字, result: pass }`，多行 `- test: 名字` 之后每行一个字段（其中有 `result: pass`）。
+    同一次运行里用例可能出现多次（例如重试），只要有一次没有通过，就返回那一次的结果。"""
+    results = []
+    current = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        match = re.match(r"-\s*\{(.*)\}\s*$", line)
+        if match:
+            name = re.search(r"\btest:\s*([A-Za-z0-9_]+)", match.group(1))
+            result = re.search(r"(?:^|,)\s*result:\s*(\w+)", match.group(1))
+            if name and result and name.group(1) == test_id:
+                results.append(result.group(1))
+            current = None
+            continue
+        match = re.match(r"-\s*test:\s*([A-Za-z0-9_]+)\s*$", line)
+        if match:
+            current = match.group(1)
+            continue
+        match = re.match(r"result:\s*(\w+)\s*$", line)
+        if match and current == test_id:
+            results.append(match.group(1))
+    return next((kind for kind in results if kind != "pass"), results[0] if results else None)
 
 
 def _sdcshield_argv(repo: pathlib.Path, spec: generate.TestSpec, duration_ms: int, out: pathlib.Path,

@@ -90,6 +90,50 @@ class EntryGateTest(unittest.TestCase):
         self.assertFalse(g[5].ok)                       # 用例没有报告任何运行证据
 
 
+class ResultParsingTest(unittest.TestCase):
+    """框架的结果文件有两种写法：0102 上的版本每个用例一行，0104 上的版本每个字段占一行。
+    0104 上曾因为只认单行写法，把运行通过的用例判成了 V3 失败。下面的多行片段取自 0104 的真实输出。"""
+
+    BLOCK_PASS = ("tests:\n"
+                  "- test: sdc_fuzzing_abc\n"
+                  "  details: { quality: beta, description: \"sdc-fuzzing 自动生成\" }\n"
+                  "  state: { seed: 'AES:e82aecee', iteration: 0, retry: false }\n"
+                  "  time-at-start: { elapsed:      0.000, now: !!timestamp '2026-12-19T07:48:56Z' }\n"
+                  "  result: pass\n"
+                  "  time-at-end:   { elapsed:   2000.000, now: !!timestamp '2026-12-19T07:48:58Z' }\n"
+                  "  test-runtime: 2001.253\n"
+                  "- test: mce_check\n"
+                  "  result: pass\n"
+                  "exit: pass\n")
+    BLOCK_FAIL = BLOCK_PASS.replace("  result: pass\n  time-at-end", "  result: fail\n  time-at-end")
+
+    def test_block_style(self):
+        self.assertEqual(verify._result_kind(self.BLOCK_PASS, "sdc_fuzzing_abc"), "pass")
+        self.assertEqual(verify._result_kind(self.BLOCK_FAIL, "sdc_fuzzing_abc"), "fail")
+        self.assertEqual(verify._result_kind(self.BLOCK_PASS, "sdc_fuzzing_nope"), None)
+
+    def test_flow_style(self):
+        self.assertEqual(verify._result_kind(YAML_PASS, "sdc_fuzzing_abc"), "pass")
+        self.assertEqual(verify._result_kind(YAML_FAIL, "sdc_fuzzing_abc"), "fail")
+
+    def test_other_test_result_does_not_leak(self):
+        text = ("tests:\n- { test: mce_check, result: fail }\n- { test: sdc_fuzzing_abc, result: pass }\n"
+                "- test: mce_check\n  result: fail\n")
+        self.assertEqual(verify._result_kind(text, "sdc_fuzzing_abc"), "pass")
+
+    def test_any_non_pass_occurrence_wins(self):
+        # 同一次运行里用例出现多次（例如重试）：只要有一次没有通过，就不能算通过
+        text = "tests:\n- { test: sdc_fuzzing_abc, result: pass }\n- { test: sdc_fuzzing_abc, result: fail }\n"
+        self.assertEqual(verify._result_kind(text, "sdc_fuzzing_abc"), "fail")
+
+    def test_all_gates_pass_with_block_style_output(self):
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
+                       ("-o", [self.BLOCK_PASS, self.BLOCK_PASS, self.BLOCK_FAIL, self.BLOCK_FAIL,
+                               self.BLOCK_PASS, self.BLOCK_PASS]),
+                       ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
+        self.assertTrue(all(x.ok for x in g), [(x.gate, x.detail) for x in g])
+
+
 class GatesTest(unittest.TestCase):
     def test_multi_thread_run_is_required_to_pass(self):
         # 框架在一个子进程里让多个工作线程共用同一份 test->data：只做单线程运行发现不了

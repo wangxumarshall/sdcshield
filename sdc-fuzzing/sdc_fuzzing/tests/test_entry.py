@@ -12,6 +12,23 @@ def survivable():
         records.parse((FX / "spurious_block.txt").read_text(), pathlib.Path("d"))[0], None)
 
 
+# 取工程编译参数时参照的源文件，按顺序找第一个在构建里的。
+# 第一个只在 feat/migrate-opendcdiag-tests 分支上有；第二个在 main 上也有。
+REFERENCE_SOURCES = ("supplement/spinlock_same_core_real.cpp", "misc/loop_check_m.cpp")
+
+
+def reference_compile_command(compile_commands: str):
+    """在 compile_commands.json 的内容里找参照源文件的编译命令，返回 (参数列表, 工作目录, 源文件路径)。
+    参照文件都不在构建里时返回 None。"""
+    import json, shlex
+    entries = json.loads(compile_commands)
+    for suffix in REFERENCE_SOURCES:
+        for item in entries:
+            if item["file"].endswith(suffix):
+                return shlex.split(item["command"]), item["directory"], item["file"]
+    return None
+
+
 class EntrySpecTest(unittest.TestCase):
     def test_procfs_read(self):
         s = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
@@ -65,9 +82,36 @@ class EntrySpecTest(unittest.TestCase):
         self.assertEqual(s.evidence, "page_faults")
 
 
+class ReferenceCompileCommandTest(unittest.TestCase):
+    """两项“用工程参数真实编译”的测试，靠构建参数表里一个参照源文件的编译命令取参数。
+    参照文件要按顺序找第一个在构建里的：原来的唯一参照只在 feat/migrate-opendcdiag-tests 分支上有，
+    在 main 上找不到时，其中一项测试因变量没有赋值而报错。"""
+
+    @staticmethod
+    def _compile_commands(*files):
+        import json
+        return json.dumps([{"file": f"/repo/tests/cpu/{name}", "command": f"c++ -D{tag} ../tests/cpu/{name}",
+                            "directory": "/repo/builddir"} for tag, name in files])
+
+    def test_prefers_the_first_reference_in_order(self):
+        text = self._compile_commands(("later", "misc/loop_check_m.cpp"),
+                                      ("earlier", "supplement/spinlock_same_core_real.cpp"))
+        self.assertEqual(reference_compile_command(text)[0][:2], ["c++", "-Dearlier"])
+
+    def test_falls_back_to_a_reference_built_on_main(self):
+        # main 上没有 supplement/ 目录：改用排在后面的参照
+        text = self._compile_commands(("other", "misc/other.cpp"), ("fallback", "misc/loop_check_m.cpp"))
+        self.assertEqual(reference_compile_command(text),
+                         (["c++", "-Dfallback", "../tests/cpu/misc/loop_check_m.cpp"], "/repo/builddir",
+                          "/repo/tests/cpu/misc/loop_check_m.cpp"))
+
+    def test_none_when_no_reference_is_built(self):
+        self.assertIsNone(reference_compile_command(self._compile_commands(("sve", "sve/other.cpp"))))
+
+
 class RenderTrampolineTest(unittest.TestCase):
     def test_rendered_trampoline_test_compiles_with_the_project_flags(self):
-        import json, shlex, subprocess
+        import subprocess
         from sdc_fuzzing import generate
         a = survivable()
         a.trigger = ("trampoline_flood", "")
@@ -75,10 +119,10 @@ class RenderTrampolineTest(unittest.TestCase):
         compile_commands = pathlib.Path("builddir/compile_commands.json")
         if not compile_commands.exists():
             self.skipTest("没有 builddir/compile_commands.json")
-        for item in json.loads(compile_commands.read_text()):
-            if item["file"].endswith("supplement/spinlock_same_core_real.cpp"):
-                args, directory = shlex.split(item["command"]), item["directory"]
-                break
+        found = reference_compile_command(compile_commands.read_text())
+        if found is None:
+            self.skipTest("找不到参照的编译命令")
+        args, directory, reference = found
         source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
         (source.parent / "sdc_fuzzing_inject.h").write_text("/* off */\n")
         source.write_text(generate.render(spec), encoding="utf-8")
@@ -90,7 +134,7 @@ class RenderTrampolineTest(unittest.TestCase):
             if arg == "-o":
                 skip = True
                 continue
-            if arg == item["file"]:
+            if arg == reference:
                 continue
             kept.append(arg)
         proc = subprocess.run(kept + [f"-DTEST_ID_{spec.test_id}=1", "-fsyntax-only", str(source)],
@@ -105,7 +149,7 @@ class RenderTrampolineTest(unittest.TestCase):
 
 class RenderEntryTest(unittest.TestCase):
     def test_rendered_entry_test_compiles_with_the_project_flags(self):
-        import json, shlex, subprocess
+        import subprocess
         from sdc_fuzzing import generate
         spec = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
         text = generate.render(spec)
@@ -118,12 +162,10 @@ class RenderEntryTest(unittest.TestCase):
         compile_commands = pathlib.Path("builddir/compile_commands.json")
         if not compile_commands.exists():
             self.skipTest("没有 builddir/compile_commands.json")
-        for item in json.loads(compile_commands.read_text()):
-            if item["file"].endswith("supplement/spinlock_same_core_real.cpp"):
-                args, directory = shlex.split(item["command"]), item["directory"]
-                break
-        else:
+        found = reference_compile_command(compile_commands.read_text())
+        if found is None:
             self.skipTest("找不到参照的编译命令")
+        args, directory, reference = found
         source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
         (source.parent / "sdc_fuzzing_inject.h").write_text("/* off */\n")
         source.write_text(text, encoding="utf-8")
@@ -135,7 +177,7 @@ class RenderEntryTest(unittest.TestCase):
             if arg == "-o":
                 skip = True
                 continue
-            if arg == item["file"]:
+            if arg == reference:
                 continue
             kept.append(arg)
         proc = subprocess.run(kept + [f"-DTEST_ID_{spec.test_id}=1", "-fsyntax-only", str(source)],

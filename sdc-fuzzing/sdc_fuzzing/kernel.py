@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+import os
 import pathlib
 import re
 import subprocess
@@ -160,3 +161,12 @@ class KernelImage:
         out = self.run(["readelf", "-p", ".rodata", str(self.vmlinux)])
         match = _BANNER_RE.search(out)
         return match.group(1) if match else None
+
+
+def build_jobs() -> str:
+    """构建并行度，与仓库的 scripts/build.sh 一致：环境变量 SDC_BUILD_JOBS 优先，否则取处理器数的一半（至少 1）。
+    ninja 默认的并行度是处理器数加 2，全速并行会打满共享服务器的内存和处理器。"""
+    text = os.environ.get("SDC_BUILD_JOBS", "")
+    if text.isdigit() and int(text) >= 1:
+        return text
+    return str(max(1, (os.cpu_count() or 4) // 2))

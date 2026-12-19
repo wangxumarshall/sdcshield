@@ -1,6 +1,8 @@
+import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from sdc_fuzzing import kernel
 
@@ -81,6 +83,21 @@ class FindVmlinuxTest(unittest.TestCase):
         (p.parent.parent / "6.6.0-2.aarch64").mkdir()
         (p.parent.parent / "6.6.0-2.aarch64/vmlinux").write_bytes(b"\x7fELF")
         self.assertIsNone(kernel.find_vmlinux(None, root=root))
+
+
+
+class BuildJobsTest(unittest.TestCase):
+    """验证时的构建并行度必须与仓库的 scripts/build.sh 一致。0104 实测：ninja 默认的并行度是
+    处理器数加 2（130 路），把一台 61 GB 内存的机器压进了交换区，一轮验证编译超过 20 分钟。"""
+
+    def test_environment_variable_wins_when_valid(self):
+        with mock.patch.dict(os.environ, {"SDC_BUILD_JOBS": "8"}):
+            self.assertEqual(kernel.build_jobs(), "8")
+
+    def test_invalid_value_falls_back_to_half_the_processors(self):
+        for value in ("abc", "0", "", "-4"):
+            with mock.patch.dict(os.environ, {"SDC_BUILD_JOBS": value}):
+                self.assertEqual(kernel.build_jobs(), str(max(1, (os.cpu_count() or 4) // 2)), value)
 
 
 if __name__ == "__main__":

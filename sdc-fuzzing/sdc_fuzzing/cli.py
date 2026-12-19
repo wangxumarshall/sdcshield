@@ -222,7 +222,7 @@ def run_generate(args, recs, analyses) -> tuple:
         _reconfigure(repo)
         if (repo / "builddir").is_dir():
             try:
-                kernel.run_cmd(["ninja", "-C", str(repo / "builddir")], timeout=7200)
+                kernel.run_cmd(["ninja", "-C", str(repo / "builddir"), "-j", kernel.build_jobs()], timeout=7200)
             except kernel.ToolError:
                 pass
     return generated, skipped, failed

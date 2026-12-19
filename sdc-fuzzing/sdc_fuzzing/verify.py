@@ -131,7 +131,7 @@ MULTI_THREADS = 16
 
 def _build(run, repo: pathlib.Path):
     try:
-        output = _run(run, ["ninja", "-C", str(repo / "builddir")], timeout=7200)
+        output = _run(run, ["ninja", "-C", str(repo / "builddir"), "-j", kernel.build_jobs()], timeout=7200)
     except kernel.ToolError as exc:
         message = str(exc)
         # ToolError 只带最后一行输出；编译错误在前面几行，这里重新取回编译器的错误行

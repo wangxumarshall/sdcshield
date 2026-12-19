@@ -58,12 +58,15 @@ class TestEngine:
         self.seq += 1
         yaml_p = os.path.join(self.out_dir, f"{tag}_{self.seq:04d}.yaml")
         cons_p = os.path.join(self.out_dir, f"{tag}_{self.seq:04d}.console")
-        sec = duration_ms // 1000 + 15
-        argv = ["timeout", "-k", "30", str(sec), self.bin,
-                "--cpuset=" + cpuset, "-e", test, "-t", str(duration_ms), "-o", yaml_p]
+        # 不再套一层 timeout 命令：它按“测试时长加 15 秒”限时，而报错后的重试需要更久，
+        # 进程被它结束时报错发生在哪个核上还没有写进结果文件（0104 实测）。时限由 poll 掌握
+        argv = [self.bin, "--cpuset=" + cpuset, "-e", test, "-t", str(duration_ms), "-o", yaml_p]
         self._console_f = open(cons_p, "w")
         self.proc = subprocess.Popen(argv, stdout=self._console_f,
                                      stderr=subprocess.STDOUT, start_new_session=True)
+        self.started = time.time()
+        self.signal_at = None
+        self.limit_s = duration_ms / 1000 + 15      # 没有报错信号时，最多运行这么久
         self.cur = {"test": test, "cores": cpuset, "yaml": yaml_p, "console": cons_p}
 
     def _signal(self) -> bool:
@@ -81,28 +84,33 @@ class TestEngine:
         return False
 
     def poll(self):
-        """在跑且无信号 → None；结束或有信号 → TestResult 并清位。"""
+        """在跑且无需处理 → None；结束、超时或已有报错信号且等到了结果 → TestResult 并清位。"""
         if self.proc is None:
             return None
         sig = self._signal()
+        now = time.time()
+        if sig and self.signal_at is None:
+            self.signal_at = now
         rc = self.proc.poll()
-        if rc is None and not sig:
-            return None
-        if sig and rc is None:
-            # 有报错信号：等它自己结束，好拿到完整的结果文件；超过给定的时间仍在运行才强制结束
-            deadline = time.time() + self.grace_seconds
-            while self.proc.poll() is None and time.time() < deadline:
-                time.sleep(0.5)
-            if self.proc.poll() is None:
-                self.kill()
-                try:
-                    self.proc.wait(timeout=10)
-                except Exception:
-                    pass
+        if rc is None:
+            if sig:
+                if now - self.signal_at < self.grace_seconds:
+                    return None                 # 有报错信号：等它自己结束，拿到完整的结果文件
+            elif now - self.started < self.limit_s:
+                return None                     # 还在正常运行
+            # 超过限定的时间仍在运行：结束它
+            self.kill()
+            try:
+                self.proc.wait(timeout=10)
+            except Exception:
+                pass
             rc = self.proc.returncode
+            if not sig:
+                r = TestResult(self.cur["test"], self.cur["cores"], False, rc or 0, [], self.cur["yaml"])
+                self._close()
+                return r
         failed = self.parse_failed_cores(self.cur["yaml"])
-        r = TestResult(self.cur["test"], self.cur["cores"], sig, rc or 0, failed,
-                       self.cur["yaml"])
+        r = TestResult(self.cur["test"], self.cur["cores"], sig, rc or 0, failed, self.cur["yaml"])
         self._close()
         return r
 

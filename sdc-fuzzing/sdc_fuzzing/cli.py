@@ -148,7 +148,8 @@ def _reconfigure(repo: pathlib.Path) -> None:
         short_ids.touch()
     env = dict(os.environ)
     env.setdefault("PKG_CONFIG_PATH", str(repo / "third-party" / "eigen5"))
-    kernel.run_cmd(["meson", "setup", "--reconfigure", str(build_dir)], timeout=1800, env=env)
+    # 在仓库目录里执行：有的 meson 版本在仓库之外的目录下重新配置会找不到源码目录
+    kernel.run_cmd(["meson", "setup", "--reconfigure", str(build_dir)], timeout=1800, env=env, cwd=str(repo))
 
 
 def run_generate(args, recs, analyses) -> tuple:

@@ -150,6 +150,39 @@ class MissingFaultAddressTest(unittest.TestCase):
         self.assertTrue(any("没有出错地址" in note for note in a.notes), a.notes)
 
 
+class ScaledIndexTest(unittest.TestCase):
+    """出错指令的地址操作数带有扩展方式和放大量时（例如 [x0, w2, sxtw #3]），要按指令的原意计算地址：
+    先取宽度、做扩展，再左移放大的位数。原来只做了符号扩展、没有左移，算出的地址与出错地址对不上。"""
+
+    def _notes(self, operands, index_value, far):
+        window = [instr(0x104, "ldr", operands)]
+        analysis = analyze.Analysis(
+            record=records.Record(kind=records.RecKind.OOPS, source=pathlib.Path("d"), line_no=1,
+                                  cpu=7, far=far, sp=0xFFFF0000,
+                                  regs={"x0": 0x1000, "x2": index_value, "sp": 0xFFFF0000}),
+            victim=analyze.Victim(addr=0x104, symbol="f", frame="f+0x4/0x10", how="pc"),
+            window=window)
+        analyze.trace_fault_address(analysis, analysis.record, len(window) - 1)
+        return analysis.notes
+
+    def test_sign_extended_index_is_shifted(self):
+        notes = self._notes("x1, [x0, w2, sxtw #3]", 0x1, 0x1008)
+        self.assertTrue(any("吻合" in note and "不吻合" not in note for note in notes), notes)
+
+    def test_sign_extension_makes_the_index_negative(self):
+        notes = self._notes("x1, [x0, w2, sxtw #3]", 0xFFFFFFFF, 0xFF8)
+        self.assertTrue(any("吻合" in note and "不吻合" not in note for note in notes), notes)
+
+    def test_zero_extended_index_uses_only_the_low_32_bits(self):
+        # 现场里保存的是 64 位的 x2；uxtw 只取它的低 32 位，高位必须忽略
+        notes = self._notes("x1, [x0, w2, uxtw #3]", 0x100000001, 0x1008)
+        self.assertTrue(any("吻合" in note and "不吻合" not in note for note in notes), notes)
+
+    def test_64_bit_sign_extended_index(self):
+        notes = self._notes("x1, [x0, x2, sxtx #3]", 0xFFFFFFFFFFFFFFFF, 0xFF8)
+        self.assertTrue(any("吻合" in note and "不吻合" not in note for note in notes), notes)
+
+
 class IndexedOperandTest(unittest.TestCase):
     def test_index_register_counts_towards_the_fault_address(self):
         # 0104 的真实记录：ldr x2, [x20, x0]，x20 由一条 ldp 装回来，出错地址 = x20 + x0

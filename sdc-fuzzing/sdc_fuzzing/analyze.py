@@ -352,6 +352,19 @@ def _analyze_survivable(rec, kern, analysis, before, after):
     return analysis
 
 
+def _extended_index(value: int, extend, amount: int) -> int:
+    """按地址操作数的要求处理变址寄存器：先按宽度取值并做扩展，再左移放大的位数。
+    sxtw、uxtw 只取低 32 位（sxtw 再按有符号数扩展到 64 位），sxtx 按 64 位有符号数看待，lsl 直接左移。"""
+    if extend in ("sxtw", "sxtx"):
+        bits = 32 if extend == "sxtw" else 64
+        value &= (1 << bits) - 1
+        if value & (1 << (bits - 1)):
+            value -= 1 << bits
+    elif extend == "uxtw":
+        value &= 0xFFFFFFFF
+    return value << amount
+
+
 def trace_fault_address(analysis, rec, victim_index):
     """出错地址与出错指令的地址操作数核对，并由此回溯嫌疑指令。"""
     memory = mem_operand(analysis.window[victim_index])
@@ -368,10 +381,7 @@ def trace_fault_address(analysis, rec, victim_index):
             index_value = reg_value(rec, index_reg)
             if index_value is not None:
                 extend, amount = lift.memory(analysis.window[victim_index])[3:]
-                if extend == "sxtw":
-                    index_value = (index_value & 0xFFFFFFFF) - (0x100000000 if index_value & 0x80000000 else 0)
-                elif extend in ("lsl", "uxtw"):
-                    index_value = index_value << int(amount)
+                index_value = _extended_index(index_value, extend, int(amount or 0))
                 index_text = f"+{index_reg}"
             else:
                 index_text = None

@@ -59,16 +59,16 @@ class InstructionShapeTest(unittest.TestCase):
                          entry_kind="pinned", expect_instr="ldr", instr_shapes=shapes)
 
     def test_all_shapes_present_passes(self):
-        shapes = ["ldr r, [r, r, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"]
+        shapes = ["ldr r, [r, wr, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"]
         g = self._gates(self.LINES_RIGHT, shapes)
         self.assertTrue(g[5].ok, g[5].detail)
 
     def test_sequence_replaced_by_plain_cpp_fails(self):
         # 用例里还有别的 ldr 和 add，但嫌疑指令序列那三条已经不在：必须拦下
-        shapes = ["ldr r, [r, r, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"]
+        shapes = ["ldr r, [r, wr, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"]
         g = self._gates(self.LINES_WRONG, shapes)
         self.assertFalse(g[5].ok)
-        self.assertIn("ldr r, [r, r, sxtw #3]", g[5].detail)
+        self.assertIn("ldr r, [r, wr, sxtw #3]", g[5].detail)
 
     def test_missing_shapes_fails(self):
         g = self._gates(self.LINES_RIGHT, [])
@@ -191,7 +191,21 @@ class GatesTest(unittest.TestCase):
         # objdump 默认在助记符前面打印机器码字节
         g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
-                       ("-d", ["   138:\tb9402260 \tldr\tw0, [x19]\n   13c:\tb9400000 \tadd\tx0, x0, x1\n"])])
+                       ("-d", ["   138:\tb9402260 \tldr\tw0, [x19]\n   13c:\tb9400000 \tadd\tx0, x0, x1\n"])],
+                      instr_shapes=["ldr wr, [r]", "add r, r, r"])
+        self.assertTrue(g[5].ok, g[5].detail)
+
+    def test_v6_tells_32_bit_form_from_64_bit_form(self):
+        # 内核里出错的是 32 位形式的 add w；用例里钉成了 64 位形式的 add x，不能算通过
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
+                       ("-d", ["   13c:\t8b010000 \tadd\tx0, x1, x2\n"])],
+                      instr_shapes=["add wr, wr, wr"])
+        self.assertFalse(g[5].ok)
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
+                       ("-d", ["   13c:\t0b010000 \tadd\tw0, w1, w2\n"])],
+                      instr_shapes=["add wr, wr, wr"])
         self.assertTrue(g[5].ok, g[5].detail)
 
     def test_build_warning_in_generated_file_fails_v1(self):

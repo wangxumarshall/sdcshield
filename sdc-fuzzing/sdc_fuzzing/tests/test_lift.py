@@ -137,6 +137,35 @@ class ModelCodeTest(unittest.TestCase):
         self.assertEqual(m(instr(0, "stp", "w23, w24, [sp, #48]")),
                          "*(uint32_t *)(uintptr_t)(m_sp + 48) = (uint32_t)m_x23; "
                          "*(uint32_t *)(uintptr_t)(m_sp + 52) = (uint32_t)m_x24;")
+class NarrowRegisterTest(unittest.TestCase):
+    """32 位寄存器（w）的运算指令要按 32 位形式钉住：只看低 32 位，结果的高 32 位清零。
+    原来把它映射成 64 位寄存器，钉住的是 64 位形式的指令，与内核里出错的那条不是同一条指令。"""
+
+    def test_alu_with_32_bit_registers_is_pinned_in_32_bit_form(self):
+        self.assertEqual(lift._template(instr(0, "add", "w0, w1, w2")),
+                         ("pinned", 'asm volatile("add %w0, %w1, %w2" : "=r"(v_x0) : "r"(v_x1), "r"(v_x2));'))
+        self.assertIn('"sub %w0, %w1, #16"', lift._template(instr(0, "sub", "w5, w5, #16"))[1])
+        self.assertIn('"add %w0, %w1, %w2, lsl #3"', lift._template(instr(0, "add", "w5, w5, w2, lsl #3"))[1])
+        # 64 位寄存器的指令不变
+        self.assertEqual(lift._template(instr(0, "add", "x0, x1, x2")),
+                         ("pinned", 'asm volatile("add %0, %1, %2" : "=r"(v_x0) : "r"(v_x1), "r"(v_x2));'))
+
+    def test_model_computes_32_bit_results_and_clears_the_upper_half(self):
+        m = lift.model_code
+        self.assertEqual(m(instr(0, "add", "w27, w1, w20")),
+                         "m_x27 = (uint64_t)(uint32_t)((uint32_t)(m_x1) + (uint32_t)(m_x20));")
+        # 右移要先截到 32 位再移：64 位的值直接右移，高 32 位的比特会移进来
+        self.assertEqual(m(instr(0, "lsr", "w5, w5, #4")),
+                         "m_x5 = (uint64_t)(uint32_t)((uint32_t)(m_x5) >> 4);")
+        self.assertEqual(m(instr(0, "mov", "w6, #48")), "m_x6 = (uint64_t)(uint32_t)(48);")
+        self.assertEqual(lift._template(instr(0, "mov", "w6, #48")), ("cpp", "v_x6 = (uint64_t)(uint32_t)(48);"))
+        # 64 位寄存器的指令不变
+        self.assertEqual(m(instr(0, "add", "x27, x1, x20")), "m_x27 = m_x1 + m_x20;")
+
+    def test_shape_tells_32_bit_registers_from_64_bit_ones(self):
+        self.assertEqual(lift.shape(instr(0, "add", "w0, w1, w2")), "add wr, wr, wr")
+        self.assertEqual(lift.shape(instr(0, "add", "x0, x1, x2")), "add r, r, r")
+        self.assertEqual(lift.shape(instr(0, "ldr", "x1, [x0, w2, sxtw #3]")), "ldr r, [r, wr, sxtw #3]")
 
 
 if __name__ == "__main__":

@@ -167,23 +167,29 @@ def _template(instr: kernel.Instr) -> tuple:
     if destination is None:
         raise ValueError(_text(instr))
     target = f'"=r"({_var(destination)})'
+    # 32 位寄存器（w）的运算按 32 位形式钉住：操作数写成 %wN，只看源寄存器的低 32 位，
+    # 写入结果时高 32 位清零，与原指令一致
+    form = "%w" if operands[0].startswith("w") else "%"
     if mnemonic == "mov" and len(operands) == 2:
         source = operands[1]
         if source.startswith("#"):
-            return "cpp", f"{_var(destination)} = {source[1:]};"
+            value = source[1:]
+            if form == "%w":
+                value = f"(uint64_t)(uint32_t)({value})"
+            return "cpp", f"{_var(destination)} = {value};"
         if _norm(source):
-            return "pinned", f'asm volatile("mov %0, %1" : {target} : "r"({_var(_norm(source))}));'
+            return "pinned", f'asm volatile("mov {form}0, {form}1" : {target} : "r"({_var(_norm(source))}));'
         raise ValueError(_text(instr))
     if mnemonic in ALU3 and len(operands) == 3 and _norm(operands[1]):
         if operands[2].startswith("#"):
-            return "pinned", (f'asm volatile("{mnemonic} %0, %1, {operands[2]}" : {target} '
+            return "pinned", (f'asm volatile("{mnemonic} {form}0, {form}1, {operands[2]}" : {target} '
                               f': "r"({_var(_norm(operands[1]))}));')
         if _norm(operands[2]):
-            return "pinned", (f'asm volatile("{mnemonic} %0, %1, %2" : {target} '
+            return "pinned", (f'asm volatile("{mnemonic} {form}0, {form}1, {form}2" : {target} '
                               f': "r"({_var(_norm(operands[1]))}), "r"({_var(_norm(operands[2]))}));')
     if (mnemonic in ALU3 and len(operands) == 4 and _norm(operands[1]) and _norm(operands[2])
             and operands[3].startswith(("lsl", "lsr", "asr", "ror"))):
-        return "pinned", (f'asm volatile("{mnemonic} %0, %1, %2, {operands[3]}" : {target} '
+        return "pinned", (f'asm volatile("{mnemonic} {form}0, {form}1, {form}2, {operands[3]}" : {target} '
                           f': "r"({_var(_norm(operands[1]))}), "r"({_var(_norm(operands[2]))}));')
     raise ValueError(_text(instr))
 
@@ -211,12 +217,19 @@ def stored(instr: kernel.Instr) -> list:
 
 
 _ALU_OPERATORS = {"add": "+", "sub": "-", "orr": "|", "and": "&", "eor": "^", "lsl": "<<", "lsr": ">>"}
-_REGISTER_RE = re.compile(r"\b(?:[xwqdszh]\d+|wsp|sp)\b")
+_REGISTER_RE = re.compile(r"\b([xwqdszh])(\d+)\b|\b(wsp|sp)\b")
+
+
+def register_shape(match) -> str:
+    """寄存器在指令形状里的写法：64 位和向量寄存器写成 r，32 位寄存器写成 wr。
+    32 位形式的指令只看源寄存器的低 32 位、结果的高 32 位清零，与 64 位形式不是同一条指令，核对时不能混同。"""
+    return "wr" if match.group(1) == "w" else "r"
 
 
 def shape(instr: kernel.Instr) -> str:
-    """指令的形状：助记符加上操作数，寄存器编号统一写成 r。寄存器编号不同、形状相同的指令算同一种。"""
-    operands = _REGISTER_RE.sub("r", instr.operands)
+    """指令的形状：助记符加上操作数，寄存器编号统一写成 r（32 位寄存器写成 wr）。
+    寄存器编号不同、形状相同的指令算同一种。"""
+    operands = _REGISTER_RE.sub(register_shape, instr.operands)
     return f"{instr.mnemonic} {operands}".rstrip()
 
 
@@ -300,21 +313,26 @@ def model_code(instr: kernel.Instr) -> str:
     destination = _norm(operands[0])
     if destination is None:
         raise ValueError(text)
+    # 32 位寄存器（w）的运算：源操作数先截到 32 位，按 32 位计算，结果的高 32 位清零。
+    # 右移必须先截再移：64 位的值直接右移，高 32 位的比特会移进来
+    narrow = operands[0].startswith("w")
+    keep = (lambda text_: f"(uint64_t)(uint32_t)({text_})") if narrow else (lambda text_: text_)
+    low = (lambda text_: f"(uint32_t)({text_})") if narrow else (lambda text_: text_)
     if mnemonic == "mov":
         source = operands[1]
-        return f"m_{destination} = {source[1:] if source.startswith('#') else 'm_' + _norm(source)};"
+        return f"m_{destination} = {keep(source[1:] if source.startswith('#') else 'm_' + _norm(source))};"
     if mnemonic in _ALU_OPERATORS:
         left = _norm(operands[1])
         if operands[2].startswith("#"):
             right = operands[2][1:]
         elif _norm(operands[2]):
-            right = f"m_{_norm(operands[2])}"
+            right = low(f"m_{_norm(operands[2])}")
             if len(operands) == 4 and operands[3].startswith(("lsl", "lsr")):
                 shift = operands[3].split()
                 right = f"({right} {_ALU_OPERATORS[shift[0]]} {shift[1][1:]})"
         else:
             raise ValueError(text)
-        return f"m_{destination} = m_{left} {_ALU_OPERATORS[mnemonic]} {right};"
+        return f"m_{destination} = {keep(low('m_' + left) + ' ' + _ALU_OPERATORS[mnemonic] + ' ' + right)};"
     raise ValueError(text)
 
 

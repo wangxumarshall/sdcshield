@@ -105,7 +105,7 @@ class ShapeAndDedupTest(unittest.TestCase):
     def test_pinned_instruction_shapes_are_recorded_for_the_instruction_check(self):
         generated = spec()
         self.assertEqual(generate.instruction_shapes(generated),
-                         ["ldr r, [r, r, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"])
+                         ["ldr r, [r, wr, sxtw #3]", "add r, r, r", "ldr r, [r, #288]"])
 
     def test_sequences_differing_only_in_register_numbers_share_one_test(self):
         first = spec_for([("ldr", "x3, [x3, x2]"), ("ldr", "x1, [x3]")])

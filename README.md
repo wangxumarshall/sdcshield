@@ -355,14 +355,20 @@ sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/
 
 ### sdc-fuzzing — 从 panic 信息自动生成测试用例（2026-12-19）
 
-`scripts/sdc_fuzzing/` 是一个只用 Python 标准库的程序：在鲲鹏 920 上收集内核 panic 记录，分析出嫌疑指令，
-反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
-使用方法、需要的权限和辅助工具见 `scripts/sdc_fuzzing/README.md`；给支持 SVE 的后续芯片做适配要做的事，见 `scripts/sdc_fuzzing/ADAPT_920B.md`。
+仓库顶层有一个 `sdc-fuzzing/` 文件夹，里面有两样东西：
+
+- **`sdc-fuzzing/sdc-fuzzing`**：从 panic 信息自动生成测试用例的程序。它只用 Python 标准库，在鲲鹏 920 上收集内核 panic 记录，
+  分析出嫌疑指令，反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
+  运行方法：`python3 sdc-fuzzing/sdc-fuzzing`。需要的权限和辅助工具见 `sdc-fuzzing/sdc_fuzzing/README.md`；
+  给支持 SVE 的后续芯片做适配要做的事，见 `sdc-fuzzing/sdc_fuzzing/ADAPT_920B.md`。
+- **`sdc-fuzzing/adaptive/`**：自适应的模块化测试用例（adapt 系列）的源码，共 7 个文件，对应 5 个测试用例：
+  `adaptive_mem_sdc`、`adaptive_l3_sdc`、`adaptive_ldp_stp`、`adaptive_ldp_stp` 的 intrinsics 版本和 L2 版本。
+  它们由 `tests/cpu/meson.build` 和 `tests/cpu/fmov/meson.build` 引用，和其他测试用例一起编译进 SDCShield。
 
 用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1107，含 SKIP 级 1111，与引入 sdc-fuzzing 之前相同。
 sdc-fuzzing 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部通过七项验证；随后按“15 分钟内检出 SDC 才提交”
 的规则做了检出测试（5 个用例各在全部 192 个核上运行 15 分钟，CPU179 在线），全部没有检出 SDC，
-因此这 5 个用例没有入库，已从工作区删除。生成用例的方法保留在 `scripts/sdc_fuzzing/`。
+因此这 5 个用例没有入库，已从工作区删除。生成用例的程序保留在 `sdc-fuzzing/` 文件夹里。
 
 ### neon_920 — NEON 类输入测试收集包（172 件，2026-11-26）
 

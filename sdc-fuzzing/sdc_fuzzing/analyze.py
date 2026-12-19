@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import re
 
-from . import kernel, records
+from . import kernel, lift, records
 
 COPY_FUNCS = ("__memcpy", "memcpy", "copy_to_user", "copy_from_user",
               "__arch_copy_to_user", "__arch_copy_from_user", "strncpy_from_user", "clear_user")
@@ -317,6 +317,54 @@ def _analyze_survivable(rec, kern, analysis, before, after):
     return analysis
 
 
+def trace_fault_address(analysis, rec, victim_index):
+    """出错地址与出错指令的地址操作数核对，并由此回溯嫌疑指令。"""
+    memory = mem_operand(analysis.window[victim_index])
+    if memory is None:
+        analysis.notes.append(f"出错指令 {analysis.window[victim_index].mnemonic} "
+                              f"{analysis.window[victim_index].operands} 没有内存操作数")
+    else:
+        base, imm, index_reg = memory
+        analysis.address_reg = base
+        base_value = reg_value(rec, base)
+        # 地址 = 基址 + 变址寄存器（按指令要求做符号扩展或移位）+ 立即数
+        index_value, index_text = 0, ""
+        if index_reg is not None:
+            index_value = reg_value(rec, index_reg)
+            if index_value is not None:
+                extend, amount = lift.memory(analysis.window[victim_index])[3:]
+                if extend == "sxtw":
+                    index_value = (index_value & 0xFFFFFFFF) - (0x100000000 if index_value & 0x80000000 else 0)
+                elif extend in ("lsl", "uxtw"):
+                    index_value = index_value << int(amount)
+                index_text = f"+{index_reg}"
+            else:
+                index_text = None
+        if base_value is None:
+            analysis.notes.append(f"现场里没有寄存器 {base} 的值")
+        elif index_reg is not None and index_text is None:
+            analysis.notes.append(f"现场里没有变址寄存器 {index_reg} 的值，无法核对出错地址")
+        elif rec.far is not None and ((base_value + index_value + imm) & MASK48) == (rec.far & MASK48):
+            imm_text = f"+{imm}" if imm else ""
+            analysis.notes.append(f"出错地址与 {base}{index_text}{imm_text} 吻合")
+            _collect_suspects(analysis, rec, victim_index, base)
+        elif rec.far is None:
+            analysis.notes.append("记录里没有出错地址，无法做地址核对")
+        else:
+            imm_text = f"+{imm}" if imm else ""
+            analysis.notes.append(f"出错地址与出错指令的地址操作数（{base}{index_text}{imm_text}）不吻合")
+            # 出错地址是否等于另一个保留下来的寄存器（或它加一个小偏移）
+            holder = next((name for name, value in sorted(rec.regs.items())
+                           if name.startswith("x") and (value & MASK48) == (rec.far & MASK48)), None)
+            if holder is not None:
+                analysis.address_reg = holder
+                analysis.source_type_override = SOURCE_BAD_REG
+                analysis.notes.append(f"出错地址等于寄存器 {holder} 的值，但它不是出错指令的基址")
+            else:
+                analysis.source_type_override = SOURCE_STORE
+                analysis.notes.append("没有任何寄存器的值等于出错地址：坏值可能来自更早的一次写入")
+
+
 def analyze_record(rec: records.Record, kern: "kernel.KernelImage | None",
                    before: int = 8, after: int = 4) -> Analysis:
     """分析一条记录。kern 为 None 时只做不依赖 vmlinux 的部分。"""
@@ -349,32 +397,6 @@ def analyze_record(rec: records.Record, kern: "kernel.KernelImage | None",
         analysis.notes.append("反汇编窗口里没有出错指令")
         _classify_family(analysis)
         return analysis
-    memory = mem_operand(analysis.window[index])
-    if memory is None:
-        analysis.notes.append(f"出错指令 {analysis.window[index].mnemonic} "
-                              f"{analysis.window[index].operands} 没有内存操作数")
-    else:
-        base, imm, _index = memory
-        analysis.address_reg = base
-        base_value = reg_value(rec, base)
-        if base_value is None:
-            analysis.notes.append(f"现场里没有寄存器 {base} 的值")
-        elif rec.far is not None and ((base_value + imm) & MASK48) == (rec.far & MASK48):
-            analysis.notes.append(f"出错地址与 {base}+{imm} 吻合")
-            _collect_suspects(analysis, rec, index, base)
-        elif rec.far is None:
-            analysis.notes.append("记录里没有出错地址，无法做地址核对")
-        else:
-            analysis.notes.append(f"出错地址与出错指令的地址操作数（{base}+{imm}）不吻合")
-            # 出错地址是否等于另一个保留下来的寄存器（或它加一个小偏移）
-            holder = next((name for name, value in sorted(rec.regs.items())
-                           if name.startswith("x") and (value & MASK48) == (rec.far & MASK48)), None)
-            if holder is not None:
-                analysis.address_reg = holder
-                analysis.source_type_override = SOURCE_BAD_REG
-                analysis.notes.append(f"出错地址等于寄存器 {holder} 的值，但它不是出错指令的基址")
-            else:
-                analysis.source_type_override = SOURCE_STORE
-                analysis.notes.append("没有任何寄存器的值等于出错地址：坏值可能来自更早的一次写入")
+    trace_fault_address(analysis, rec, index)
     _classify_family(analysis)
     return analysis

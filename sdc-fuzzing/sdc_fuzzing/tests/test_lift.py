@@ -1,7 +1,7 @@
 import pathlib
 import unittest
 
-from scripts.sdc_fuzzing import analyze, kernel, lift, records
+from sdc_fuzzing import analyze, kernel, lift, records
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 BASE = 0xFFFF80008013AD08

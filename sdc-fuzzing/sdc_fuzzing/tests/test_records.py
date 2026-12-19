@@ -1,7 +1,7 @@
 import pathlib
 import unittest
 
-from scripts.sdc_fuzzing import records
+from sdc_fuzzing import records
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 

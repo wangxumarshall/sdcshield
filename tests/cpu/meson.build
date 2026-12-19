@@ -361,7 +361,7 @@ if host_machine.cpu_family() == 'aarch64'
             # memcpy 舰队计算臂：NEON 件 aarch64 门控（标量母本双臂在上方
             # 公共列表 memory/memcpy_l2_pointer_chase.cpp；规则 5 x86 untouched）
             'memory/memcpy_l2_pointer_chase_calc.cpp',
-            'misc/adaptive_mem_sdc.cpp',
+            '../../sdc-fuzzing/adaptive/adaptive_mem_sdc.cpp',
             'misc/fmov_train_3ldp_stp.cpp',
             'misc/fmov_train_3ldr_str.cpp',
             'misc/fmov_train_ldr_str.cpp',
@@ -462,7 +462,7 @@ if host_machine.cpu_family() == 'aarch64'
             # directory).  NOTE: no .fracture_loop_count override in the
             # test — the rotation model relies on the framework's
             # default auto-fracture re-forking short-lived children.
-            'L3_cache_920/adaptive_l3_sdc.cpp',
+            '../../sdc-fuzzing/adaptive/adaptive_l3_sdc.cpp',
             'cache/flushed_memcpy.cpp',
             'cache/flushed_memcpy_bis.cpp',
             'cache/sfence.cpp',
@@ -1786,7 +1786,7 @@ if host_machine.cpu_family() == 'aarch64'
 
     tests_sve_adaptive_a = static_library(
         'tests_sve_adaptive',
-        sources: ['misc/adaptive_mem_sdc_sve.cpp'],
+        sources: ['../../sdc-fuzzing/adaptive/adaptive_mem_sdc_sve.cpp'],
         build_by_default: false,
         include_directories: [tests_common_incdirs],
         cpp_args: [tests_common_cpp_args, sve2_march, sve_sanitize_exempt],

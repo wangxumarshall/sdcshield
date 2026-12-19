@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from scripts.sdc_fuzzing import analyze, census, kernel, records, report
+from sdc_fuzzing import analyze, census, kernel, records, report
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 

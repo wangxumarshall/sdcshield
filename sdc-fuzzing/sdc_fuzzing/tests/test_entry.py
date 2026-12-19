@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from scripts.sdc_fuzzing import analyze, entry, pressure, records
+from sdc_fuzzing import analyze, entry, pressure, records
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 
@@ -55,7 +55,7 @@ class EntrySpecTest(unittest.TestCase):
 class RenderTrampolineTest(unittest.TestCase):
     def test_rendered_trampoline_test_compiles_with_the_project_flags(self):
         import json, shlex, subprocess
-        from scripts.sdc_fuzzing import generate
+        from sdc_fuzzing import generate
         a = survivable()
         a.trigger = ("trampoline_flood", "")
         spec = entry.spec_from_trigger(a, pressure.PressureConfig())
@@ -93,7 +93,7 @@ class RenderTrampolineTest(unittest.TestCase):
 class RenderEntryTest(unittest.TestCase):
     def test_rendered_entry_test_compiles_with_the_project_flags(self):
         import json, shlex, subprocess
-        from scripts.sdc_fuzzing import generate
+        from sdc_fuzzing import generate
         spec = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
         text = generate.render(spec)
         # 缓冲区和计数都是每个工作线程一份的，跨线程只汇总证据计数：

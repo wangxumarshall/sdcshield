@@ -1,7 +1,7 @@
 import pathlib
 import unittest
 
-from scripts.sdc_fuzzing import analyze, kernel, records
+from sdc_fuzzing import analyze, kernel, records
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 BASE = 0xFFFF80008013AD08
@@ -148,6 +148,36 @@ class MissingFaultAddressTest(unittest.TestCase):
         a = analyze.analyze_record(rec, k)
         self.assertIsNotNone(a.victim)
         self.assertTrue(any("没有出错地址" in note for note in a.notes), a.notes)
+
+
+class IndexedOperandTest(unittest.TestCase):
+    def test_index_register_counts_towards_the_fault_address(self):
+        # 0104 的真实记录：ldr x2, [x20, x0]，x20 由一条 ldp 装回来，出错地址 = x20 + x0
+        window = [instr(0x100, "ldp", "x19, x20, [sp, #16]"), instr(0x104, "ldr", "x2, [x20, x0]")]
+        analysis = analyze.Analysis(
+            record=records.Record(kind=records.RecKind.OOPS, source=pathlib.Path("d"), line_no=1,
+                                cpu=122, far=0x1800, sp=0xFFFF0000,
+                                regs={"x20": 0x1000, "x0": 0x800, "sp": 0xFFFF0000}),
+            victim=analyze.Victim(addr=0x104, symbol="alloc", frame="alloc+0x20c/0x3c0", how="pc"),
+            window=window)
+        analyze.trace_fault_address(analysis, analysis.record, len(window) - 1)
+        analyze._classify_family(analysis)
+        self.assertTrue(any("出错地址与 x20+x0 吻合" in note for note in analysis.notes), analysis.notes)
+        self.assertEqual(analysis.source_type, "装载返回通路")
+        self.assertEqual(analysis.suspects[0].bad_reg, "x20")
+        self.assertEqual(analysis.suspects[0].instr.mnemonic, "ldp")
+
+    def test_index_with_shift_and_immediate(self):
+        window = [instr(0x100, "ldr", "x20, [x1, x2, lsl #3]"), instr(0x104, "ldr", "x3, [x20, x4, sxtw #2]"),
+                  instr(0x108, "ldr", "x5, [x3, #16]")]
+        analysis = analyze.Analysis(
+            record=records.Record(kind=records.RecKind.OOPS, source=pathlib.Path("d"), line_no=1,
+                                cpu=1, far=0x102C,
+                                regs={"x1": 0x1000, "x2": 2, "x20": 0x1010, "x4": 3, "x3": 0x101C}),
+            victim=analyze.Victim(addr=0x108, symbol="f", frame="f+0x8/0x10", how="pc"), window=window)
+        analyze.trace_fault_address(analysis, analysis.record, len(window) - 1)
+        analyze._classify_family(analysis)
+        self.assertTrue(any("出错地址与 x3+16 吻合" in note for note in analysis.notes), analysis.notes)
 
 
 class SurvivableNotesTest(unittest.TestCase):

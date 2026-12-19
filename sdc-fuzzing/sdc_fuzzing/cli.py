@@ -13,11 +13,10 @@ import pathlib
 import sys
 
 if __package__ in (None, ""):
-    # 被当作脚本直接运行时（python3 scripts/sdc-fuzzing），把仓库根目录加入搜索路径，
-    # 再按包的方式导入，这样包内其余模块的相对导入才能成立
-    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-    from scripts.sdc_fuzzing import (analyze, census, collect, entry, generate as generate_module,
-                                   kernel, lift, logfiles, pressure, records, report, verify)
+    # 被当作脚本直接运行时，把程序所在的文件夹加入搜索路径，再按包的方式导入
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from sdc_fuzzing import (analyze, census, collect, entry, generate as generate_module,
+                             kernel, lift, logfiles, pressure, records, report, verify)
 else:
     from . import (analyze, census, collect, entry, generate as generate_module, kernel, lift,
                    logfiles, pressure, records, report, verify)

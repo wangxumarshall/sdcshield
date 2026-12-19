@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from scripts.sdc_fuzzing import cli as sdc_fuzzing
+from sdc_fuzzing import cli as sdc_fuzzing
 
 
 class CliTest(unittest.TestCase):
@@ -74,7 +74,7 @@ class AnalyzeStageTest(unittest.TestCase):
         # 必须删掉失败那个的源文件、保留通过那个，构建脚本里只剩通过的用例。
         # 用例名排序后与记录顺序不同，不能按位置把用例和文件对应起来。
         from unittest import mock
-        from scripts.sdc_fuzzing import verify
+        from sdc_fuzzing import verify
         d = pathlib.Path(tempfile.mkdtemp())
         fixture = (pathlib.Path(__file__).parent / "fixtures" / "spurious_block.txt").read_text()
         futex = fixture.replace("show_interrupts+0x1d4/0x498", "do_futex+0xec/0x1a0") \

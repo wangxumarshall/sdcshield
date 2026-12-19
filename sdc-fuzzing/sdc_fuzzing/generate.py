@@ -268,7 +268,7 @@ TEMPLATE = """\
 /* SPDX-License-Identifier: Apache-2.0 */
 //
 // {title}
-// 由 scripts/sdc-fuzzing 自动生成，请勿手工修改；重新运行 sdc-fuzzing 会覆盖本文件。
+// 由 sdc-fuzzing 自动生成，请勿手工修改；重新运行 sdc-fuzzing 会覆盖本文件。
 //
 // 来源
 {origin}
@@ -491,7 +491,7 @@ def render_meson(filenames: list) -> str:
     return ("""# Copyright 2025 Intel Corporation.
 # SPDX-License-Identifier: Apache-2.0
 #
-# sdc_fuzzing/: 由 scripts/sdc-fuzzing 自动生成的测试用例（2026-12-19 起）。
+# sdc_fuzzing/: 由 sdc-fuzzing 自动生成的测试用例（2026-12-19 起）。
 # 请勿手工修改本文件：重新运行 sdc-fuzzing 会覆盖它。全部 BETA；x86-64 不参与构建。
 
 if host_machine.cpu_family() == 'aarch64'
@@ -515,7 +515,7 @@ def _ensure_subdir(repo: pathlib.Path) -> None:
     meson = repo / "tests" / "cpu" / "meson.build"
     text = meson.read_text(encoding="utf-8") if meson.exists() else ""
     if GEN_SUBDIR_LINE not in text:
-        addition = ("# sdc_fuzzing/: 从 panic 信息自动生成的测试用例（scripts/sdc_fuzzing）。\n"
+        addition = ("# sdc_fuzzing/: 从 panic 信息自动生成的测试用例（sdc-fuzzing）。\n"
                     f"{GEN_SUBDIR_LINE}\n")
         text = text + ("\n" if text and not text.endswith("\n\n") else "") + addition
         meson.parent.mkdir(parents=True, exist_ok=True)
@@ -542,7 +542,7 @@ def write_tests(repo: pathlib.Path, specs) -> list:
     return written
 
 
-GENERATED_MARK = "由 scripts/sdc-fuzzing 自动生成"
+GENERATED_MARK = "由 sdc-fuzzing 自动生成"
 
 
 def remove_stale(repo: pathlib.Path, keep_ids) -> list:

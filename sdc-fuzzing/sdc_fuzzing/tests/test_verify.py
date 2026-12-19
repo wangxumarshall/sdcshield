@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from scripts.sdc_fuzzing import generate, kernel, verify
+from sdc_fuzzing import generate, kernel, verify
 
 YAML_PASS = "tests:\n- { test: sdc_fuzzing_abc, result: pass }\nexit: pass\n"
 YAML_FAIL = "tests:\n- { test: sdc_fuzzing_abc, result: fail }\nexit: fail\n"

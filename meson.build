@@ -69,7 +69,7 @@ generated_short_ids = configure_file(
     output: 'sandstone_short_ids.h',
     command: [
         perl, files('scripts/generate-short-ids.pl'),
-        '@OUTPUT@', 'tests',
+        '@OUTPUT@', 'tests', 'sdc-fuzzing',
     ]
 )
 

@@ -65,20 +65,20 @@ readelf -p .rodata /usr/lib/debug/lib/modules/$(uname -r)/vmlinux | grep -m1 'Li
 
 ```console
 # 完整流程：收集、分析、生成、验证（在 SDCShield 仓库根目录下执行）
-python3 scripts/sdc-fuzzing
+python3 sdc-fuzzing/sdc-fuzzing
 
 # 只收集和分析，生成报告
-python3 scripts/sdc-fuzzing --stage analyze
+python3 sdc-fuzzing/sdc-fuzzing --stage analyze
 
 # 指定日志文件或目录（可以是目录，会递归查找）
-python3 scripts/sdc-fuzzing --input /path/to/vmcore-dmesg.txt --stage analyze
+python3 sdc-fuzzing/sdc-fuzzing --input /path/to/vmcore-dmesg.txt --stage analyze
 
 # 指定 vmlinux、输出目录；调整三个压力模块的强度
-python3 scripts/sdc-fuzzing --vmlinux /path/to/vmlinux --out /path/to/out \
+python3 sdc-fuzzing/sdc-fuzzing --vmlinux /path/to/vmlinux --out /path/to/out \
     --stores 4 --addr-checks 4 --compare-interval 20
 
 # 只生成用例，不运行验证（生成的用例未经证实，报告里会标明）
-python3 scripts/sdc-fuzzing --stage generate --no-verify
+python3 sdc-fuzzing/sdc-fuzzing --stage generate --no-verify
 ```
 
 常用参数：
@@ -99,7 +99,7 @@ python3 scripts/sdc-fuzzing --stage generate --no-verify
 **临时文件**：验证阶段会在临时目录里写少量文件。根分区空间已满的机器上，请把临时目录指到有空间的分区：
 
 ```console
-mkdir -p /home/sdc/tmp && TMPDIR=/home/sdc/tmp python3 scripts/sdc-fuzzing
+mkdir -p /home/sdc/tmp && TMPDIR=/home/sdc/tmp python3 sdc-fuzzing/sdc-fuzzing
 ```
 
 **生成的用例不会自动提交到 git**：它们留在工作区的 `tests/cpu/sdc_fuzzing/`，同时在 `tests/cpu/meson.build`

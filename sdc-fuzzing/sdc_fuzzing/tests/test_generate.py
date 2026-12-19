@@ -138,6 +138,15 @@ def spec_for(operands_list):
     return generate.spec_from_lift(analysis, lift.LiftResult("ok", "", items), pressure.PressureConfig())
 
 
+class ResultSlotTest(unittest.TestCase):
+    def test_results_overlapping_the_pressure_module_are_refused(self):
+        # 压力模块 P1 从第 32 个槽位开始写，并且同时写真实值和黄金值。指令序列的结果如果也落在
+        # 这之后的槽位里，就会被 P1 写成两边相同的值，不再受到检查——这样的序列不能生成用例
+        with self.assertRaisesRegex(ValueError, "槽位"):
+            spec_for([("ldr", "x1, [x0, #8]")] * 33)
+        spec_for([("ldr", "x1, [x0, #8]")] * 32)         # 正好用满前 32 个槽位时可以
+
+
 class PointerChainTest(unittest.TestCase):
     def test_loaded_value_used_as_pointer_gets_pointer_filled_buffer(self):
         # 真实序列 ldr x3,[x3,x2]; ldr x1,[x3]：第一次装载得到的值要当指针用，

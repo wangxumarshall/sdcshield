@@ -89,6 +89,12 @@ def suspect_text(first, items) -> str:
 def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConfig) -> TestSpec:
     """由转写结果生成用例规格：钉住的指令操作 bufs_a，纯 C++ 模型用同样的输入操作 bufs_b。"""
     items = lifted.items
+    # 压力模块 P1 从第 P1_BASE 个槽位开始写，并且同时写真实值和黄金值；
+    # 指令序列的结果不能落到这个区域里，否则会被 P1 写成两边相同的值，不再受到检查
+    result_slots = sum(len(lift.writes(item.instr)) for item in items)
+    if result_slots > pressure.P1_BASE:
+        raise ValueError(f"指令序列的结果要占 {result_slots} 个槽位，会与压力模块 P1 的写入区"
+                         f"（从第 {pressure.P1_BASE} 个槽位开始）重叠")
     produced = _unique(reg for item in items for reg in lift.writes(item.instr))
     bases = _unique(mem[0] for item in items for mem in [lift.memory(item.instr)] if mem)
     indexes = {mem[2] for item in items for mem in [lift.memory(item.instr)] if mem}

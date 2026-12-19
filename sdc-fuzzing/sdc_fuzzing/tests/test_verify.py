@@ -70,6 +70,22 @@ class InstructionShapeTest(unittest.TestCase):
         self.assertFalse(g[5].ok)
         self.assertIn("ldr r, [r, wr, sxtw #3]", g[5].detail)
 
+    def test_each_pinned_instruction_must_be_present_in_order(self):
+        # 钉住两条形状相同的指令，反汇编里只有一条：不能算通过。只核对“出现过”的时候，一条就能顶两条
+        lines = "ffff80008013ae3c:\tb9400000 \tldr\tx1, [x0]\nffff80008013ae44:\t8b010000 \tadd\tx0, x1, x2\n"
+        g = self._gates(lines, ["ldr r, [r]", "add r, r, r", "ldr r, [r]"])
+        self.assertFalse(g[5].ok)
+        self.assertEqual(g[5].detail.count("ldr r, [r]"), 1)
+        # 顺序颠倒也不能通过
+        lines = "ffff80008013ae3c:\t8b010000 \tadd\tx0, x1, x2\nffff80008013ae44:\tb9400000 \tldr\tx1, [x0]\n"
+        g = self._gates(lines, ["ldr r, [r]", "add r, r, r"])
+        self.assertFalse(g[5].ok)
+        # 钉住的指令之间隔着别的指令是允许的
+        lines = "ffff80008013ae3c:\tb9400000 \tldr\tx1, [x0]\nffff80008013ae40:\td503201f \tnop\n" \
+                "ffff80008013ae44:\t8b010000 \tadd\tx0, x1, x2\n"
+        g = self._gates(lines, ["ldr r, [r]", "add r, r, r"])
+        self.assertTrue(g[5].ok, g[5].detail)
+
     def test_missing_shapes_fails(self):
         g = self._gates(self.LINES_RIGHT, [])
         self.assertFalse(g[5].ok)

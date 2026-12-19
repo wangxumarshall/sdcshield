@@ -140,6 +140,8 @@ def _template(instr: kernel.Instr) -> tuple:
         vector = any(_VECTOR_RE.match(op) for op in registers)
         values = ", ".join(f"{_width(op, vector)}{number}" for number, op in enumerate(registers))
         if kind == "load":
+            if any(_norm(op) is None for op in registers):
+                raise ValueError(_text(instr))        # 装载到零寄存器：结果没有地方保存，按不支持的指令处理
             outs = ", ".join(f'"{"=w" if vector else "=r"}"({_var(_norm(op))})' for op in registers)
             sources = [base] + ([index] if index else [])
             # 同一个变量不能既做输出又做输入：既是基址又是目的的寄存器先复制到临时变量
@@ -156,8 +158,10 @@ def _template(instr: kernel.Instr) -> tuple:
             code = (" ".join(copies) + " " if copies else "") + \
                 f'asm volatile("{instr.mnemonic} {values}, {address}" : {outs} : {ins} : "memory");'
         else:
-            sources = [_norm(op) for op in registers] + [base] + ([index] if index else [])
-            ins = ", ".join(f'"r"({_var(reg)})' for reg in sources)
+            # 源操作数是零寄存器（xzr、wzr）时没有对应的变量，直接给一个值为 0 的输入
+            sources = [(_var(_norm(op)) if _norm(op) else "0") for op in registers] \
+                + [_var(base)] + ([_var(index)] if index else [])
+            ins = ", ".join(f'"r"({source})' for source in sources)
             address = _address(len(registers), imm, len(registers) + 1 if index else None, extend, amount)
             code = f'asm volatile("{instr.mnemonic} {values}, {address}" : : {ins} : "memory");'
         return "pinned", code
@@ -275,6 +279,24 @@ def _c_address(memory_operand) -> str:
     return text
 
 
+def _shifted_register(right: str, register: str, modifier: str, narrow: bool) -> str:
+    """移位形式的第二个源操作数（例如 x2, asr #1）。lsl、lsr 是普通移位；asr 是算术右移，左边补符号位；
+    ror 是循环右移。32 位形式只在低 32 位里移位。right 是已经截到 32 位的写法，register 是完整的 64 位写法。"""
+    shift, amount_text = modifier.split()
+    amount = int(amount_text[1:])
+    if shift in ("lsl", "lsr"):
+        return f"({right} {_ALU_OPERATORS[shift]} {amount})"
+    if shift == "asr":
+        if narrow:
+            return f"(uint32_t)((int32_t)(uint32_t)({register}) >> {amount})"
+        return f"(uint64_t)((int64_t)({register}) >> {amount})"
+    if shift == "ror" and amount:
+        if narrow:
+            return f"(({right} >> {amount}) | ({right} << {32 - amount}))"
+        return f"(({register} >> {amount}) | ({register} << {64 - amount}))"
+    return right                      # ror #0 等于没有移位
+
+
 def model_code(instr: kernel.Instr) -> str:
     """与这条指令等价的纯 C++ 计算，操作的是 m_ 前缀的模型变量。
 
@@ -316,7 +338,7 @@ def model_code(instr: kernel.Instr) -> str:
         statements = []
         for number, reg in enumerate(registers):
             # stp 的第二个寄存器写到紧挨着下一个同样宽度的位置
-            source = f"m_{_norm(reg)}"
+            source = f"m_{_norm(reg)}" if _norm(reg) else "0"     # 零寄存器：存进去的是 0
             if access != "uint64_t":
                 source = f"({access}){source}"
             statements.append(f"*({access} *)(uintptr_t)"
@@ -344,9 +366,8 @@ def model_code(instr: kernel.Instr) -> str:
             right = operands[2][1:]
         elif _norm(operands[2]):
             right = low(f"m_{_norm(operands[2])}")
-            if len(operands) == 4 and operands[3].startswith(("lsl", "lsr")):
-                shift = operands[3].split()
-                right = f"({right} {_ALU_OPERATORS[shift[0]]} {shift[1][1:]})"
+            if len(operands) == 4:
+                right = _shifted_register(right, f"m_{_norm(operands[2])}", operands[3], narrow)
         else:
             raise ValueError(text)
         return f"m_{destination} = {keep(low('m_' + left) + ' ' + _ALU_OPERATORS[mnemonic] + ' ' + right)};"

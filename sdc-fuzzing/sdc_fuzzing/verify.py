@@ -49,8 +49,13 @@ _HEX_TOKEN_RE = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{8})?$")
 
 
 def shapes_in(disassembly: str) -> set:
-    """反汇编文本里每条指令的形状（助记符加操作数，寄存器编号统一写成 r）。"""
-    found = set()
+    """反汇编文本里出现过的指令形状（助记符加操作数，寄存器编号统一写成 r）。"""
+    return set(shape_sequence(disassembly))
+
+
+def shape_sequence(disassembly: str) -> list:
+    """反汇编文本里每条指令的形状，按出现顺序排列，重复的保留。"""
+    found = []
     for line in disassembly.splitlines():
         match = _OBJDUMP_RE.match(line)
         if not match:
@@ -61,8 +66,16 @@ def shapes_in(disassembly: str) -> set:
         if not tokens:
             continue
         operands = " ".join(tokens[1:]).split("//")[0].strip()
-        found.add(f"{tokens[0]} {lift._REGISTER_RE.sub(lift.register_shape, operands)}".rstrip())
+        found.append(f"{tokens[0]} {lift._REGISTER_RE.sub(lift.register_shape, operands)}".rstrip())
     return found
+
+
+def missing_in_order(sequence, expected) -> list:
+    """钉住的指令必须按原顺序出现在反汇编里，每一条都要有（中间隔着别的指令不要紧）。
+    只核对“出现过”不够：同一种形状可能出现多次，一条不能顶两条，顺序颠倒也不能算数。
+    返回按顺序找不到的那些。"""
+    remaining = iter(sequence)
+    return [shape for shape in expected if not any(item == shape for item in remaining)]
 
 
 _EVIDENCE_RE = r"sdc-fuzzing evidence: {name}=([1-9][0-9]*)"
@@ -271,11 +284,11 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
             else:
                 # 逐条核对钉住的指令形状（助记符加操作数）：只看助记符的话，
                 # 把序列换成普通 C++ 后文件里别的同类指令也能让它通过
-                found = shapes_in(_run(run, ["objdump", "-d", objects[0]]))
-                missing = [shape for shape in spec.instr_shapes if shape not in found]
+                found = shape_sequence(_run(run, ["objdump", "-d", objects[0]]))
+                missing = missing_in_order(found, spec.instr_shapes)
                 record("V6", not missing,
-                       f"反汇编里有全部 {len(spec.instr_shapes)} 条钉住的指令"
-                       if not missing else "反汇编里缺少这些钉住的指令：" + "；".join(missing))
+                       f"反汇编里按顺序有全部 {len(spec.instr_shapes)} 条钉住的指令"
+                       if not missing else "反汇编里没有按顺序找到这些钉住的指令：" + "；".join(missing))
         else:
             record("V6", False, "既没有要核对的指令，也没有运行证据的要求")
         if not results[-1].ok:

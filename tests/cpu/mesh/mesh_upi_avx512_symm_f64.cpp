@@ -311,6 +311,16 @@ static int mesh_upi_avx512_symm_f64_run(struct test *test, int cpu) {
     do {
         // ---------- 写阶段:认领块,FP 生产,NEON 存储 ----------
         while (true) {
+                // 填充超时守卫（2026-12-05 全量紧窗挖雷实录：本循环原本无任何
+                // 时间检查——运行时尺寸缓冲的单轮填充在紧窗下超框架宽限被杀。
+                // 放弃本轮：不进读校验（部分填充会假失败），诚实 SKIP 出口。
+                // 长窗行为不变（时间充裕时照旧跑完全部块）。
+                if (!test_time_condition(test)) {
+                    log_skip(TestResourceIssueSkipCategory,
+                             "fill round did not complete within the window "
+                             "(runtime-sized buffer; honest skip per #331)");
+                    return EXIT_SKIP;
+                }
             uint64_t block = td->next_block.fetch_add(1, std::memory_order_seq_cst);
             if (block >= td->num_blocks) break;
 

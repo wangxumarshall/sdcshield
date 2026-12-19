@@ -111,6 +111,20 @@ class AnalyzeStageTest(unittest.TestCase):
                 rc = self._run(pathlib.Path(tempfile.mkdtemp()), "--stores", value, "--stage", "analyze")
             self.assertEqual(rc, 2, value)
 
+    @unittest.skipIf(os.geteuid() == 0, "root 不受目录权限限制")
+    def test_unreadable_input_subdirectory_is_reported_on_screen(self):
+        # --input 给的目录能读，但下面有一个子目录进不去：屏幕上要提示，否则分析结果不全而无人知道
+        d = pathlib.Path(tempfile.mkdtemp())
+        locked = d / "locked"
+        locked.mkdir()
+        locked.chmod(0o000)
+        self.addCleanup(locked.chmod, 0o755)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = self._run(d, "--input", str(d), "--out", str(d / "out"), "--stage", "analyze")
+        self.assertEqual(rc, 0)
+        self.assertIn("1 个目录没有权限进入", out.getvalue())
+
     def test_failed_test_is_deleted_and_passing_test_kept(self):
         # 两个制造入口型用例：先遇到的（futex）验证通过，后遇到的（读文件）验证失败。
         # 必须删掉失败那个的源文件、保留通过那个，构建脚本里只剩通过的用例。

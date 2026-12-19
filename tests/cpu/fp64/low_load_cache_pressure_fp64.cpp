@@ -44,6 +44,7 @@
 
 namespace { /* ODR: per-TU LLPData */
 struct LLPData {
+    uint64_t duty_us = 1000;   /* knob init 期缓存（run 线程禁调） */
     alignas(64) double slot[LLP_MAX_THREADS];   /* FP-reg str/ldr via asm */
     alignas(64) std::atomic<uint64_t> started[LLP_MAX_THREADS];
     uint64_t duty_us;                /* duty knob, clamped once in test_init */

@@ -162,6 +162,16 @@ static int mesh_upi_sse_sym_run(struct test *test, int cpu) {
 
         // 所有线程竞争分配块并写入随机浮点数据（每块 BLOCK_ELEMENTS 个元素）
         while (true) {
+                // 填充超时守卫（2026-12-05 全量紧窗挖雷实录：本循环原本无任何
+                // 时间检查——运行时尺寸缓冲的单轮填充在紧窗下超框架宽限被杀。
+                // 放弃本轮：不进读校验（部分填充会假失败），诚实 SKIP 出口。
+                // 长窗行为不变（时间充裕时照旧跑完全部块）。
+                if (!test_time_condition(test)) {
+                    log_skip(TestResourceIssueSkipCategory,
+                             "fill round did not complete within the window "
+                             "(runtime-sized buffer; honest skip per #331)");
+                    return EXIT_SKIP;
+                }
             uint64_t block = td->next_block.fetch_add(1, std::memory_order_seq_cst);
             if (block >= td->num_blocks) break;
             // 块号 64 位,与偏移乘法同宽:首轮修 32 位乘法偏移回绕(元素偏移

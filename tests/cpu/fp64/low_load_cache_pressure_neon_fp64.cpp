@@ -30,6 +30,7 @@
 
 namespace { /* ODR: per-TU LLPNData */
 struct LLPNData {
+    uint64_t duty_us = 1000;   /* knob init 期缓存（run 线程禁调） */
     alignas(64) double slot[LLPN_MAX_THREADS][2];   /* FP64 epoch vectors */
     alignas(64) std::atomic<uint64_t> started[LLPN_MAX_THREADS];
     uint64_t duty_us;                /* duty knob, clamped once in test_init */

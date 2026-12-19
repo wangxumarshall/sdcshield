@@ -78,6 +78,7 @@ tests_set_base.add(
         'memory/memcpy1.cpp',
         'memory/memcpy_l1d_size.cpp',
         'memory/memcpy_l2_cache_size.cpp',
+        'memory/memcpy_l2_pointer_chase.cpp',
         'L3_cache_920/memcpy_l3_cache_size.cpp',
         'memory/memcpy_sem.cpp',
         'memory/memcpy_shuffle.cpp',
@@ -174,6 +175,28 @@ tests_set_base.add(
         'L3_cache_920/mesh_upi_avx2_read_only_int.cpp',
         'mesh/mesh_upi_avx2_symm_int.cpp',
         'L3_cache_920/mesh_upi_avx2_write_only_int.cpp',
+        'L3_cache_920/mesh_upi_avx2_write_only_int_ext.cpp',
+        'L3_cache_920/l3_execute_neon_fp64_poufetch.cpp',
+        'L3_cache_920/l3_execute_neon_poufetch.cpp',
+        'L3_cache_920/l3_execute_poufetch.cpp',
+        'L3_cache_920/llc_randomized_load_immrd.cpp',
+        'L3_cache_920/llc_randomized_load_neon_immrd.cpp',
+        'L3_cache_920/llc_uniform_load_immrd.cpp',
+        'L3_cache_920/llc_uniform_load_neon_immrd.cpp',
+        'L3_cache_920/llcstress_immrd.cpp',
+        'L3_cache_920/llcstress_neon_fp64_immrd.cpp',
+        'L3_cache_920/llcstress_neon_immrd.cpp',
+        'L3_cache_920/memcpy_l3_cache_size_immcmp.cpp',
+        'L3_cache_920/memcpy_l3_cache_size_neon_immcmp.cpp',
+        'L3_cache_920/mesh_upi_avx2_read_L3_int_sumrd.cpp',
+        'L3_cache_920/mesh_upi_avx2_read_only_int_sumrd.cpp',
+        'L3_cache_920/mesh_upi_avx2_write_only_int_immrd.cpp',
+        'L3_cache_920/mesh_upi_avx512_asymm_read_L3_int_sumrd.cpp',
+        'L3_cache_920/mesh_upi_avx512_asymm_read_only_int_sumrd.cpp',
+        'L3_cache_920/mesh_upi_avx512_asymm_write_only_int_sumrd.cpp',
+        'L3_cache_920/mesh_upi_sse_read_L3_int_sumrd.cpp',
+        'L3_cache_920/mesh_upi_sse_read_only_int_sumrd.cpp',
+        'L3_cache_920/mesh_upi_sse_write_only_int_sumrd.cpp',
         'mesh/mesh_upi_avx512_asymm_distrib_int.cpp',
         'mesh/mesh_upi_avx512_asymm_distrib_write_int.cpp',
         'mesh/mesh_upi_avx512_asymm_int.cpp',
@@ -349,9 +372,12 @@ tests_set_base.add(
 if host_machine.cpu_family() == 'aarch64'
     tests_set_base.add(
         files(
-            'misc/adaptive_mem_sdc.cpp',
-            'misc/adaptive_mem_sdc_detect.cpp',
-            'misc/adaptive_mem_sdc_stress.cpp',
+            # memcpy 舰队计算臂：NEON 件 aarch64 门控（标量母本双臂在上方
+            # 公共列表 memory/memcpy_l2_pointer_chase.cpp；规则 5 x86 untouched）
+            'memory/memcpy_l2_pointer_chase_calc.cpp',
+            '../../sdc-fuzzing/adaptive/adaptive_mem_sdc.cpp',
+            '../../sdc-fuzzing/adaptive/adaptive_mem_sdc_detect.cpp',
+            '../../sdc-fuzzing/adaptive/adaptive_mem_sdc_stress.cpp',
             'misc/fmov_train_3ldp_stp.cpp',
             'misc/fmov_train_3ldr_str.cpp',
             'misc/fmov_train_ldr_str.cpp',
@@ -365,6 +391,7 @@ if host_machine.cpu_family() == 'aarch64'
             'misc/fmov_train_gdroop_ldp_stp_intr.cpp',
             'misc/loop_check_m.cpp',
             'misc/mite.cpp',
+            'misc/mix_pressure_spectrum.cpp',
             'misc/movdq2q.cpp',
             'misc/neon_rot_ldr_at_top.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor.cpp',
@@ -465,7 +492,7 @@ if host_machine.cpu_family() == 'aarch64'
             # directory).  NOTE: no .fracture_loop_count override in the
             # test — the rotation model relies on the framework's
             # default auto-fracture re-forking short-lived children.
-            'L3_cache_920/adaptive_l3_sdc.cpp',
+            '../../sdc-fuzzing/adaptive/adaptive_l3_sdc.cpp',
             'cache/flushed_memcpy.cpp',
             'cache/flushed_memcpy_bis.cpp',
             'cache/sfence.cpp',
@@ -492,6 +519,7 @@ if host_machine.cpu_family() == 'aarch64'
             'misc/mrn_rmw_fwd_vs_l1d.cpp',
             'misc/mrn_rmw_timing_probe.cpp',
             'misc/movbe_l1d_variants.cpp',
+            'misc/neon_regcalc_chain.cpp',
             'misc/neon_rot_1src.cpp',
             'misc/neon_rot_fwd_probe.cpp',
             'misc/neon_rot_ldr_at_top_dump.cpp',
@@ -507,12 +535,20 @@ if host_machine.cpu_family() == 'aarch64'
             'misc/neon_rot_ldr_at_top_rfport_v2.cpp',
             'misc/neon_rot_ldr_at_top_robfill_np.cpp',
             'misc/neon_rot_ldr_at_top_robfill.cpp',
+            'misc/db_bank_transfer_cas.cpp',
+            'misc/db_load_addr_capture.cpp',
+            'misc/db_load_addr_gap_sweep.cpp',
+            'misc/db_load_addr_zero_probe.cpp',
+            'misc/db_load_agu_pointer_chase.cpp',
+            'misc/db_load_store_mixed_stress.cpp',
+            'misc/db_load_stale_data_probe.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_dualcmp.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_dump.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_fp64_dump.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_fp64_dup2.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_fp64_dup3.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_gps.cpp',
+            'misc/neon_rot_ldr_at_top_replay.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_k2pureload.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_k4bgap.cpp',
             'misc/neon_rot_ldr_at_top_rowmajor_k4gap.cpp',
@@ -1443,6 +1479,32 @@ sandstone_tests += [
 
 # ARM ACLE CRC tests (tests/cpu/crc/crc32*.cpp). The __crc32b/h/w intrinsics
 # from <arm_acle.h> require the +crc extension, which the baseline build's
+# db_bank_transfer_lse 需要 FEAT_LSE（armv8.1-a 基线原子指令）——tests 构建
+# 的默认 march（armv8-a）下汇编器直接拒绝 ldaddal（binutils 汇编器门，实测
+# 2026-11-28；tests_crc_a 同款情形同款解法）。本件的存在意义就是 LSE 硬件
+# 路径（ldaddal 1 行钉死，与 db_bank_transfer_cas 独占对臂成判别对），运行
+# 时另有 HWCAP_ATOMICS 诚实 SKIP 门。仅 aarch64 构建（x86 构建图零新增）。
+if host_machine.cpu_family() == 'aarch64'
+    tests_lse_a = static_library(
+        'tests_lse',
+        sources : files(
+            'misc/db_bank_transfer_lse.cpp',
+        ),
+        build_by_default: false,
+        include_directories : [
+            tests_common_incdirs,
+        ],
+        dependencies: [
+            boost_dep,
+        ],
+        cpp_args : [
+            tests_common_cpp_args,
+            '-march=armv8.1-a',
+        ],
+    )
+    sandstone_tests += [tests_lse_a]
+endif
+
 # empty -march on aarch64 does not enable (armv8.1-a implies +crc). The
 # reference tree gets this for free because its top-level meson.build sets
 # march_base='armv8.1-a' globally on aarch64; this fork does not, so the 3
@@ -1799,7 +1861,7 @@ if host_machine.cpu_family() == 'aarch64'
 
     tests_sve_adaptive_a = static_library(
         'tests_sve_adaptive',
-        sources: ['misc/adaptive_mem_sdc_sve.cpp'],
+        sources: ['../../sdc-fuzzing/adaptive/adaptive_mem_sdc_sve.cpp'],
         build_by_default: false,
         include_directories: [tests_common_incdirs],
         cpp_args: [tests_common_cpp_args, sve2_march, sve_sanitize_exempt],
@@ -1833,3 +1895,23 @@ subdir('sve')
 # fmov/: LDP/STP 拷贝探针族 + adaptive_ldp_stp 引擎（346 套件
 # SIMDFPLoadStoreMemLoopCpy 谱系）。同上自门控模式，x86-64 untouched。
 subdir('fmov')
+# supplement/: 假覆盖修复工程（11 批次真覆盖件，2026-12-04 起）。
+# 自门控同上：子目录 meson.build 包 aarch64 guard，x86-64 untouched。
+subdir('supplement')
+# instr_cover/: 未覆盖 CPU 指令移植工程（51 件 633 清单，2026-12-04 起）。
+subdir('instr_cover')
+# uarch_frontier/: 边缘微架构面工程（ROB/DC 维护/SB 饱和/预取，2026-12-04）。
+subdir('uarch_frontier')
+# 0203_pattern/: 0203 panic 指令序列五形态压力件（25 件，2026-12-07 起）。
+subdir('0203_pattern')
+# 0203_pattern_str/: 0203 panic 序列写侧多 str 谱系（2026-12-13 用户指令
+# 目录化——多次 str 终值/WAW/四连写洪流/连写回环自 0203_pattern 迁入，
+# 含 wr_shared.h/rot_shared.h 底盘；D 族经 ../0203_pattern_str/ 引用）。
+subdir('0203_pattern_str')
+# 0203_old/: 0203_pattern 40 件第一版存档（2026-12-08 用户裁决——各创建
+# 提交原样 + _old 命名；两例外见 0203_old/README_0203_old.md）。
+subdir('0203_old')
+# 0103_pattern/: 0103 CPU27 HPCG 序列压力件（2026-12-15 起步四件——
+# gather 链/SymGS RAW 链/L1D 驻留 RMW/FP64 FMA 风暴；画像依据
+# docs/reports/2026-12-15-0103-cpu27-l1d-hpcg-sigbus-pm.md）。
+subdir('0103_pattern')

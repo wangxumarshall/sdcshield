@@ -1,3 +1,4 @@
+import os
 import pathlib
 import tempfile
 import unittest
@@ -47,3 +48,21 @@ class CollectTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnreadableDirectoryTest(unittest.TestCase):
+    @unittest.skipIf(os.geteuid() == 0, "root 不受目录权限限制")
+    def test_unreadable_subdirectory_is_reported(self):
+        # 给出的目录可以读，但它下面的一个子目录没有权限进入：里面的日志读不到，必须报告出来，
+        # 不能悄悄跳过（原来递归查找时直接略过，分析结果不全而没有任何提示）
+        root = pathlib.Path(tempfile.mkdtemp())
+        locked = root / "locked"
+        (locked / "crash").mkdir(parents=True)
+        (locked / "crash" / "vmcore-dmesg.txt").write_text("x\n")
+        locked.chmod(0o000)
+        self.addCleanup(locked.chmod, 0o755)
+        (root / "messages").write_text("x\n")
+        denied = []
+        found = collect.discover([root], unreadable=denied)
+        self.assertEqual([source.path.name for source in found], ["messages"])
+        self.assertEqual(denied, [str(locked)])

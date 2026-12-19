@@ -130,6 +130,13 @@ static int mesh_upi_avx512_asymm_int_run(struct test *test, int cpu) {
             // ---------- 写者：静态遍历写入所有块 ----------
             // （单写者无需 next_block 动态分配；本轮状态无需清零——
             //   global_sum 单调累计，由 B1 后的差分快照取值。）
+                // 填充超时守卫（2026-12-05 紧窗挖雷实录；长窗行为不变）。
+                if (!test_time_condition(test)) {
+                    log_skip(TestResourceIssueSkipCategory,
+                             "fill round did not complete within the window "
+                             "(runtime-sized buffer; honest skip per #331)");
+                    return EXIT_SKIP;
+                }
             for (uint32_t block = 0; block < NUM_BLOCKS; ++block) {
                 size_t offset = block * BLOCK_ELEMENTS;
                 int32_t vals[BLOCK_ELEMENTS];

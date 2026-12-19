@@ -167,6 +167,13 @@ class RenderFutexTest(unittest.TestCase):
         self.assertEqual(errors.strip(), "", errors[-1500:])
 
 
+    def test_helper_wait_has_a_timeout_so_shutdown_cannot_hang(self):
+        # 工作线程结束的那一刻，助手线程可能刚检查过停止标志、还没进入等待，清理时发出的唤醒会落空，
+        # 助手线程就会一直等下去。等待带上超时，它最多再等一小段时间就重新检查停止标志
+        self.assertIn("const timespec fe_wait", entry.FUTEX_INIT)
+        self.assertIn("FUTEX_WAIT_PRIVATE, 0, &fe_wait", entry.FUTEX_INIT)
+
+
 class RenderEntryTest(unittest.TestCase):
     def test_rendered_entry_test_compiles_with_the_project_flags(self):
         from sdc_fuzzing import generate

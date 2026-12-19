@@ -168,6 +168,33 @@ class ModelCodeTest(unittest.TestCase):
         self.assertEqual(m(instr(0, "ldr", "w2, [x21]")), "m_x2 = *(uint32_t *)(uintptr_t)(m_x21);")
         self.assertEqual(m(instr(0, "ldr", "x0, [x1, #8]")), "m_x0 = *(uint64_t *)(uintptr_t)(m_x1 + 8);")
 
+    def test_shifted_register_operands_are_modelled_for_every_shift(self):
+        # 内联汇编接受 lsl、lsr、asr、ror 四种移位形式，模型原来只算前两种：asr、ror 的指令被当作没有移位，
+        # 结果与钉住的指令不同，这类用例在第三道验证被删除
+        text = lift.model_code(instr(0, "add", "x0, x1, x2, asr #1"))
+        self.assertIn("m_x1 + (uint64_t)((int64_t)(m_x2) >> 1)", text)          # 算术右移：补符号位
+        text = lift.model_code(instr(0, "orr", "x3, x3, x4, ror #63"))
+        self.assertIn("((m_x4 >> 63) | (m_x4 << 1))", text)                    # 循环右移 63 位 = 左移 1 位
+        text = lift.model_code(instr(0, "add", "w0, w1, w2, asr #1"))
+        self.assertIn("(int32_t)(uint32_t)(m_x2) >> 1", text)                   # 32 位形式只在低 32 位里移
+        text = lift.model_code(instr(0, "orr", "w3, w3, w4, ror #31"))
+        self.assertIn("((uint32_t)(m_x4) >> 31) | ((uint32_t)(m_x4) << 1)", text)
+
+    def test_store_of_the_zero_register_stores_zero(self):
+        # str xzr, [x0] 是内核里常见的“把内存清零”的写法。零寄存器没有对应的变量，
+        # 原来会生成 v_None、m_None，编译失败，这类用例全部被删除
+        self.assertEqual(lift._template(instr(0, "str", "xzr, [x0]")),
+                         ("pinned", 'asm volatile("str %0, [%1]" : : "r"(0), "r"(v_x0) : "memory");'))
+        self.assertEqual(lift._template(instr(0, "str", "wzr, [x20, #16]")),
+                         ("pinned", 'asm volatile("str %w0, [%1, #16]" : : "r"(0), "r"(v_x20) : "memory");'))
+        self.assertEqual(lift.model_code(instr(0, "str", "xzr, [x0]")),
+                         "*(uint64_t *)(uintptr_t)(m_x0) = 0;")
+        self.assertEqual(lift.model_code(instr(0, "str", "wzr, [x20, #16]")),
+                         "*(uint32_t *)(uintptr_t)(m_x20 + 16) = (uint32_t)0;")
+        self.assertEqual(lift.reads(instr(0, "str", "xzr, [x0]")), ["x0"])      # 零寄存器不是读到的寄存器
+        with self.assertRaises(ValueError):
+            lift._template(instr(0, "ldr", "xzr, [x0]"))                       # 装载到零寄存器没有意义，不支持
+
 class NarrowRegisterTest(unittest.TestCase):
     """32 位寄存器（w）的运算指令要按 32 位形式钉住：只看低 32 位，结果的高 32 位清零。
     原来把它映射成 64 位寄存器，钉住的是 64 位形式的指令，与内核里出错的那条不是同一条指令。"""

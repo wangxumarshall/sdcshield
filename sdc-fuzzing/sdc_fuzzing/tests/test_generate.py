@@ -187,6 +187,25 @@ class PairStoreTest(unittest.TestCase):
         for name in sorted(set(re.findall(r"uint64_t ([vm]_\w+) =", text))):
             self.assertGreater(len(re.findall(rf"\b{name}\b", text)), 1, f"变量 {name} 声明后没有被使用")
 
+    def test_store_of_buffer_addresses_makes_destination_compared_by_position(self):
+        # 0104 记录 1：stp x23, x24, [sp, #48] 存进去的是另外两个缓冲区的地址。两条路径的缓冲区基址不同，
+        # 逐字节比较这个缓冲区必然不同；必须按“第几个缓冲区、区内偏移”比较，存入的地址可能指向别的缓冲区
+        spec = spec_for([("stp", "x23, x24, [sp, #48]"), ("ldr", "w23, [x0, #24]")])
+        self.assertEqual(spec.pointer_buffers[0], True)
+        text = generate.render(spec)
+        self.assertIn("fe_normalize(state->bufs_a[index][slot], state->bufs_a)", text)
+        self.assertIn("fe_normalize(state->bufs_b[index][slot], state->bufs_b)", text)
+
+    def test_store_destination_cannot_also_supply_offsets(self):
+        # 同一个缓冲区既被存入地址、又要提供小的偏移量：装出来的偏移会是一个地址，计算地址时越界。拒绝生成
+        with self.assertRaisesRegex(ValueError, "既当指针又当偏移"):
+            spec_for([("stp", "x23, x24, [sp, #48]"), ("ldr", "x20, [sp, #16]"), ("ldr", "x5, [x6, x20]")])
+
+    def test_store_of_loaded_pointer_makes_destination_compared_by_position(self):
+        spec = spec_for([("ldr", "x3, [x1, #8]"), ("ldr", "x4, [x3]"), ("str", "x3, [x6]")])
+        self.assertEqual(spec.pointer_buffers, [True, True])  # x1 的缓冲区：装出来的值要当指针用；
+                                                              # x6 的缓冲区：存进去的是装出来的指针
+
 
 def description_line(text):
     return next(line for line in text.splitlines() if "压力模块" in line and "DECLARE_TEST" not in line and '"' in line)

@@ -130,6 +130,16 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
                     raise ValueError(f"缓冲区 {memory[0]} 既当指针又当偏移，无法准备输入数据")
                 pointer_buffers[memory[0]] = role == "pointer"
 
+    # 往缓冲区里存入地址（作基址用的寄存器的值，或装载得到的指针），也就是别的缓冲区的地址：
+    # 两条路径的缓冲区基址不同，这个缓冲区不能逐字节比较，要按“第几个缓冲区、区内偏移”比较
+    for item in items:
+        memory = lift.memory(item.instr)
+        if memory and memory[0] in pointer_buffers and any(
+                reg in buf_regs or roles.get(reg) == "pointer" for reg in lift.stored(item.instr)):
+            if wanted.get(memory[0]) == "offset":
+                raise ValueError(f"缓冲区 {memory[0]} 既当指针又当偏移，无法准备输入数据")
+            pointer_buffers[memory[0]] = True
+
     lines = ["        /* 输入：地址寄存器指向测试自己的缓冲区，索引寄存器取小的随机数 */"]
     for number, reg in enumerate(buf_regs):
         lines.append(f"        uint64_t v_{reg} = reinterpret_cast<uint64_t>(state->bufs_a[{number}]);")
@@ -223,39 +233,46 @@ def render(spec: TestSpec) -> str:
         raise ValueError("缺少黄金值比较")
     origin = "\n".join(f"// {key}：{value}" for key, value in spec.origin.items())
     pressure_cfg = pressure.PressureConfig(compare_interval_s=spec.compare_interval_s)
-    return TEMPLATE.format(
-        test_id=spec.test_id,
-        title=spec.title,
-        kind_label=spec.kind_label,
-        modules_label=spec.modules_label,
-        origin=origin,
-        nbufs=spec.nbufs,
-        prelude=spec.prelude,
-        body=spec.body,
-        inject=spec.inject,
-        check=spec.check,
-        tick=pressure.p3_tick(pressure_cfg, "fe_check(test, state)"),
-        final=pressure.p3_final("fe_check(test, state)"),
-        small=SMALL_VALUE,
-        buf_bytes=FE_BUF_BYTES,
-        max_bufs=FE_MAX_BUFS,
-        compare_bytes=spec.compare_bytes,
-        includes=spec.includes,
-        granularity="1 << 14" if spec.loop_granularity == 1 << 14 else str(spec.loop_granularity),
-        # 只有钉住指令的用例用到归一化函数；制造入口型用例里不生成它，避免“定义了却没有使用”的警告
-        normalize=NORMALIZE_BLOCK if "fe_normalize(" in spec.body else "",
-        pointer_list=", ".join(["true" if flag else "false" for flag in spec.pointer_buffers]
-                               + ["false"] * (FE_MAX_BUFS - len(spec.pointer_buffers))),
-        members=spec.members,
-        init_extra=spec.init_extra,
-        cleanup_extra=spec.cleanup_extra,
-        final_extra=spec.final_extra,
-        # 运行证据：验证阶段通过环境变量指定一个文件，用例把这条路径被执行的次数记进去。
-        # 框架会把测试进程的标准输出丢弃，所以不能靠打印。
-        evidence_print=(EVIDENCE_TEMPLATE.format(name=spec.evidence) if spec.evidence else ""),
-        aggregate=(f"    shared->evidence.fetch_add(state->{spec.evidence}, std::memory_order_relaxed);"
-                   if spec.evidence else ""),
-    )
+
+    def render_with(normalize: str) -> str:
+        return TEMPLATE.format(
+            test_id=spec.test_id,
+            title=spec.title,
+            kind_label=spec.kind_label,
+            modules_label=spec.modules_label,
+            origin=origin,
+            nbufs=spec.nbufs,
+            prelude=spec.prelude,
+            body=spec.body,
+            inject=spec.inject,
+            check=spec.check,
+            tick=pressure.p3_tick(pressure_cfg, "fe_check(test, state)"),
+            final=pressure.p3_final("fe_check(test, state)"),
+            small=SMALL_VALUE,
+            buf_bytes=FE_BUF_BYTES,
+            max_bufs=FE_MAX_BUFS,
+            compare_bytes=spec.compare_bytes,
+            includes=spec.includes,
+            granularity="1 << 14" if spec.loop_granularity == 1 << 14 else str(spec.loop_granularity),
+            normalize=normalize,
+            pointer_list=", ".join(["true" if flag else "false" for flag in spec.pointer_buffers]
+                                   + ["false"] * (FE_MAX_BUFS - len(spec.pointer_buffers))),
+            members=spec.members,
+            init_extra=spec.init_extra,
+            cleanup_extra=spec.cleanup_extra,
+            final_extra=spec.final_extra,
+            # 运行证据：验证阶段通过环境变量指定一个文件，用例把这条路径被执行的次数记进去。
+            # 框架会把测试进程的标准输出丢弃，所以不能靠打印。
+            evidence_print=(EVIDENCE_TEMPLATE.format(name=spec.evidence) if spec.evidence else ""),
+            aggregate=(f"    shared->evidence.fetch_add(state->{spec.evidence}, std::memory_order_relaxed);"
+                       if spec.evidence else ""),
+            )
+
+    # 归一化函数只在用到时生成（负载或指针缓冲区的比较用到它），避免“定义了却没有使用”的警告
+    rendered = render_with("")
+    if "fe_normalize(" in rendered:
+        rendered = render_with(NORMALIZE_BLOCK)
+    return rendered
 
 
 NORMALIZE_BLOCK = '''// 指针类的结果按“第几个缓冲区、区内偏移”归一化：两条路径的缓冲区基址不同，
@@ -414,11 +431,11 @@ void fe_check(struct test *test, FeThread *state)
     {check}
     for (size_t index = 0; index < FE_BUFS; ++index) {{
         if (FE_POINTER_BUFFERS[index]) {{
-            // 指针缓冲区里存放的是各自的地址，不能逐字节比较；比较的是它们在缓冲区内的位置
-            uint64_t base_a = reinterpret_cast<uint64_t>(state->bufs_a[index]);
-            uint64_t base_b = reinterpret_cast<uint64_t>(state->bufs_b[index]);
+            // 指针缓冲区里存放的是各自的地址，不能逐字节比较；按“第几个缓冲区、区内偏移”比较。
+            // 存进去的地址可能指向别的缓冲区，所以要在全部缓冲区里归一化
             for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot)
-                if (state->bufs_a[index][slot] - base_a != state->bufs_b[index][slot] - base_b)
+                if (fe_normalize(state->bufs_a[index][slot], state->bufs_a)
+                    != fe_normalize(state->bufs_b[index][slot], state->bufs_b))
                     memcmp_or_fail(state->bufs_a[index] + slot, state->bufs_b[index] + slot, 1,
                                    "sdc-fuzzing: pointer buffer %zu mismatch at slot %zu", index, slot);
         }} else {{

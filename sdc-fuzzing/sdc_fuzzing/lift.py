@@ -203,6 +203,13 @@ def memory(instr: kernel.Instr):
     return _memory(instr)
 
 
+def stored(instr: kernel.Instr) -> list:
+    """存储指令写进内存的寄存器（64 位名）；不是存储指令时为空列表。"""
+    if classify(instr) != "store":
+        return []
+    return [reg for reg in (_norm(op) for op in _reg_operands(instr)) if reg]
+
+
 _ALU_OPERATORS = {"add": "+", "sub": "-", "orr": "|", "and": "&", "eor": "^", "lsl": "<<", "lsr": ">>"}
 _REGISTER_RE = re.compile(r"\b(?:[xwqdszh]\d+|wsp|sp)\b")
 

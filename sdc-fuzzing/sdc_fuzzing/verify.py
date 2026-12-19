@@ -61,7 +61,7 @@ def shapes_in(disassembly: str) -> set:
         if not tokens:
             continue
         operands = " ".join(tokens[1:]).split("//")[0].strip()
-        found.add(f"{tokens[0]} {lift._REGISTER_RE.sub('r', operands)}".rstrip())
+        found.add(f"{tokens[0]} {lift._REGISTER_RE.sub(lift.register_shape, operands)}".rstrip())
     return found
 
 

@@ -220,6 +220,12 @@ class GeneratedTextTest(unittest.TestCase):
             self.assertNotIn("{{", text)
             self.assertNotIn("}}", text)
 
+    def test_description_names_what_is_pinned(self):
+        # 有确认的嫌疑指令：钉住的是嫌疑指令到出错指令的序列；没有时钉住的是出错指令所在的代码段，说法要跟着变
+        self.assertIn("嫌疑指令序列的钉住版本", description_line(generate.render(spec())))
+        self.assertIn("出错指令所在代码段的钉住版本",
+                      description_line(generate.render(spec_for([("ldr", "x0, [x1, #264]")]))))
+
     def test_description_lists_only_attached_modules(self):
         self.assertIn("带 P1/P2/P3 压力模块", description_line(generate.render(spec())))      # 有地址比对
         line = description_line(generate.render(spec_for([("ldr", "x0, [x1, #264]")])))      # 没有地址比对

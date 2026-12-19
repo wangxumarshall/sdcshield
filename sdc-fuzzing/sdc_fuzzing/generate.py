@@ -222,6 +222,8 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
         pointer_buffers=[pointer_buffers[reg] for reg in buf_regs],
         instr_shapes=[lift.shape(item.instr) for item in items],
         modules_label="/".join(name.split()[0] for name in modules),
+        # 有确认的嫌疑指令时钉住的是嫌疑指令到出错指令的序列；没有时钉住的是出错指令所在的代码段
+        kind_label="嫌疑指令序列的钉住版本" if analysis.suspects else "出错指令所在代码段的钉住版本",
     )
 
 

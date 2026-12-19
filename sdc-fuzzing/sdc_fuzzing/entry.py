@@ -3,7 +3,7 @@
 让内核一次又一次走过出错的那条路径。只接入压力模块 P3（黄金值比较移出循环）。"""
 from __future__ import annotations
 
-from . import generate, pressure
+from . import generate, pressure, records
 
 EVIDENCE = {"procfs_read": "bytes_read", "futex_pingpong": "ctx_switches",
             "trampoline_flood": "page_faults"}
@@ -125,7 +125,7 @@ def spec_from_trigger(analysis, cfg: pressure.PressureConfig):
         return None
     first = analysis.suspects[0] if analysis.suspects else None
     origin = {
-        "来源文件": analysis.record.source.name,
+        "来源文件": records.source_label(analysis.record.source),
         "记录类型": "可幸存记录",
         "CPU": "—" if analysis.record.cpu is None else str(analysis.record.cpu),
         "出错位置": site,

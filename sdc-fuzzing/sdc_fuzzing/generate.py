@@ -6,7 +6,7 @@ import dataclasses
 import hashlib
 import pathlib
 
-from . import lift, pressure
+from . import lift, pressure, records
 
 GEN_DIR = pathlib.Path("tests/cpu/sdc_fuzzing")
 GEN_SUBDIR_LINE = "subdir('sdc_fuzzing')"
@@ -190,7 +190,7 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
     offset = site.split("+")[1].split("/")[0] if "+" in site else ""
     first = analysis.suspects[0] if analysis.suspects else None
     origin = {
-        "来源文件": analysis.record.source.name,
+        "来源文件": records.source_label(analysis.record.source),
         "记录类型": "致命记录" if analysis.record.kind.name == "OOPS" else analysis.record.kind.name,
         "CPU": "—" if analysis.record.cpu is None else str(analysis.record.cpu),
         "出错位置": site,

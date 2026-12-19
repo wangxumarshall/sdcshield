@@ -292,3 +292,12 @@ def dedup(records: list) -> list:
         groups.setdefault(key, []).append(record)
         kept.append(record)
     return kept
+
+
+def source_label(path) -> str:
+    """报告和用例文件头里文件的叫法。每个转储目录里都有一份 vmcore-dmesg.txt，
+    只写文件名分不清记录来自哪一次转储，所以带上转储目录名；其他文件照旧只写文件名。"""
+    path = pathlib.Path(path)
+    if path.name.startswith("vmcore-dmesg") and path.parent.name not in ("", "/", path.name):
+        return f"{path.parent.name}/{path.name}"
+    return path.name

@@ -40,7 +40,7 @@ def _row(number: int, rec: records.Record, analysis) -> str:
             first = analysis.suspects[0]
             suspect = f"{first.addr:#x} {first.instr.mnemonic} {first.instr.operands}".rstrip()
         family = analysis.family or "—"
-    cells = [str(number), rec.source.name, label, cpu, process, _site(rec, analysis),
+    cells = [str(number), records.source_label(rec.source), label, cpu, process, _site(rec, analysis),
              form, read_write, suspect, family, "—"]
     return "| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |"
 
@@ -99,7 +99,7 @@ def _analysis_markdown(recs, analyses) -> str:
     if details:
         lines += ["", "## 逐条备注", ""]
         for number, rec, items in details:
-            lines += [f"### 第 {number} 条（{rec.source.name}:{rec.line_no}）", ""] + \
+            lines += [f"### 第 {number} 条（{records.source_label(rec.source)}:{rec.line_no}）", ""] + \
                      [f"- {item}" for item in items] + [""]
     return "\n".join(lines) + "\n"
 
@@ -150,9 +150,9 @@ def _census_markdown(recs, censuses, warnings) -> str:
     chains = escalation_chains(recs)
     lines += ["", f"## 升级链（可幸存记录之后出现致命记录）：{len(chains)} 条", ""]
     lines += chains or ["- 无"]
-    unknown = [f"{rec.source.name}:{rec.line_no}" for rec in recs if rec.kind is records.RecKind.UNKNOWN]
+    unknown = [f"{records.source_label(rec.source)}:{rec.line_no}" for rec in recs if rec.kind is records.RecKind.UNKNOWN]
     lines += ["", f"无法识别的记录 {len(unknown)} 条" + ("：" + "，".join(unknown) if unknown else "")]
-    incomplete = [f"{rec.source.name}:{rec.line_no}" for rec in recs
+    incomplete = [f"{records.source_label(rec.source)}:{rec.line_no}" for rec in recs
                   if rec.kind is not records.RecKind.UNKNOWN and not rec.complete]
     lines += ["", f"不完整的记录 {len(incomplete)} 条（与其他内核打印交织或被截断，字段不可靠）"
                   + ("：" + "，".join(incomplete) if incomplete else "")]
@@ -170,7 +170,7 @@ def write_analysis(out_dir: pathlib.Path, recs, censuses, analyses, warnings=())
     summary = {
         "records": [
             {
-                "source": rec.source.name, "line": rec.line_no, "kind": KIND_LABELS[rec.kind],
+                "source": records.source_label(rec.source), "line": rec.line_no, "kind": KIND_LABELS[rec.kind],
                 "cpu": rec.cpu, "pid": rec.pid, "comm": rec.comm, "kernel_release": rec.kernel_release,
                 "complete": rec.complete, "far": None if rec.far is None else f"{rec.far:#x}",
                 "site": _site(rec, None),

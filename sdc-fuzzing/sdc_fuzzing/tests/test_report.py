@@ -40,6 +40,22 @@ class DetailReportTest(unittest.TestCase):
         self.assertNotIn("ffff80008013ae08", text)             # 嫌疑指令之前的指令不在窗口里
         self.assertIn("嫌疑 1：x20 由装载指令", text)
 
+    def test_dump_files_are_named_with_their_dump_directory(self):
+        # 0104 上 25 个转储目录里各有一份 vmcore-dmesg.txt：只写文件名，分不清记录来自哪一次转储
+        a = self._analysis()
+        rec = a.record
+        rec.source = pathlib.Path("/home/sdc/vmcore/127.0.0.1-2026-11-26-22:14:09/vmcore-dmesg.txt")
+        out = pathlib.Path(tempfile.mkdtemp())
+        report.write_analysis(out, [rec], {}, [a], [])
+        text = (out / "analysis.md").read_text(encoding="utf-8")
+        self.assertIn("| 127.0.0.1-2026-11-26-22:14:09/vmcore-dmesg.txt |", text)
+        self.assertIn("### 第 1 条（127.0.0.1-2026-11-26-22:14:09/vmcore-dmesg.txt:", text)
+        self.assertIn('"source": "127.0.0.1-2026-11-26-22:14:09/vmcore-dmesg.txt"',
+                      (out / "summary.json").read_text(encoding="utf-8"))
+        # 普通日志文件和用户给出的文件照旧只写文件名
+        self.assertEqual(records.source_label(pathlib.Path("/var/log/messages-20260930")), "messages-20260930")
+        self.assertEqual(records.source_label(pathlib.Path("/tmp/dmesg.txt")), "dmesg.txt")
+
 
 class EscalationChainTest(unittest.TestCase):
     def _record(self, kind, cpu, ts):

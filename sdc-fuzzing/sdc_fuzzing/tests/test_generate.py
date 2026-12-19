@@ -225,6 +225,15 @@ class GeneratedTextTest(unittest.TestCase):
         self.assertIn("0xffff80008013ae3c ldr x20, [x0, w25, sxtw #3]", pinned.origin["嫌疑指令"])
         self.assertNotIn("没有钉进用例", pinned.origin["嫌疑指令"])
 
+    def test_header_names_the_dump_directory(self):
+        victim = kernel.Instr(addr=0x108, mnemonic="ldr", operands="x0, [x1, #264]", raw="")
+        analysis = analyze.Analysis(record=records.Record(
+            kind=records.RecKind.OOPS, line_no=2709,
+            source=pathlib.Path("/home/sdc/vmcore/127.0.0.1-2026-11-26-22:14:09/vmcore-dmesg.txt")),
+            victim=analyze.Victim(addr=0x108, symbol="f", frame="f+0x8/0x10", how="pc"), window=[victim])
+        spec_ = generate.spec_from_lift(analysis, lift.lift_window(analysis), pressure.PressureConfig())
+        self.assertIn("// 来源文件：127.0.0.1-2026-11-26-22:14:09/vmcore-dmesg.txt", generate.render(spec_))
+
 
 class StaleFileTest(unittest.TestCase):
     def test_stale_generated_files_are_removed_but_hand_written_ones_are_kept(self):

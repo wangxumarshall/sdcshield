@@ -138,6 +138,21 @@ class ModelCodeTest(unittest.TestCase):
                          "*(uint32_t *)(uintptr_t)(m_sp + 48) = (uint32_t)m_x23; "
                          "*(uint32_t *)(uintptr_t)(m_sp + 52) = (uint32_t)m_x24;")
 
+    def test_pair_load_whose_base_is_also_a_destination(self):
+        # ldp w0, w1, [x0]：硬件用原来的 x0 计算两个数据的地址。模型如果先写入 m_x0、再算第二个地址，
+        # 第二次装载就会从读到的数据值那里读（0104 实测：SIGSEGV，故障地址 0x2d24）——要先把地址都算出来
+        m = lift.model_code
+        self.assertEqual(m(instr(0, "ldp", "w0, w1, [x0]")),
+                         "uint64_t fe_addr0 = (m_x0), fe_addr1 = (m_x0 + 4); "
+                         "m_x0 = *(uint32_t *)(uintptr_t)(fe_addr0); m_x1 = *(uint32_t *)(uintptr_t)(fe_addr1);")
+        # 索引寄存器是目的寄存器时同理
+        text = m(instr(0, "ldp", "x1, x2, [x20, x1]"))
+        self.assertIn("uint64_t fe_addr0 = (m_x20 + m_x1), fe_addr1 = (m_x20 + 8 + m_x1); ", text)
+        # 基址和索引都不是目的寄存器时，写法不变
+        self.assertEqual(m(instr(0, "ldp", "x0, x1, [sp, #8]")),
+                         "m_x0 = *(uint64_t *)(uintptr_t)(m_sp + 8); "
+                         "m_x1 = *(uint64_t *)(uintptr_t)(m_sp + 16);")
+
     def test_signed_loads_sign_extend_in_the_model(self):
         # ldrsb、ldrsh、ldrsw 读出的值带符号扩展。原来的模型按无符号类型读取，ldrsw 还按 64 位读 8 个字节，
         # 与钉住的指令结果不同，生成的用例在健康核上也与黄金值不一致

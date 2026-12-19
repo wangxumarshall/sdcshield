@@ -21,11 +21,15 @@ class Pool:
 
     # ---- 静态种子 ----
     def load_static(self):
-        text = open(self.md_path, encoding="utf-8").read()
+        with open(self.md_path, encoding="utf-8") as handle:
+            text = handle.read()
         m = re.search(r"## 附：Testcase Pool 机器可读名单.*?```\w*\n(.*?)```", text, re.S)
+        if m is None:
+            raise ValueError(f"用例名单 {self.md_path} 里没有找到「附：Testcase Pool 机器可读名单」一节（其中应当有一个代码块，每行一个用例名）")
         self.active = [l.strip() for l in m.group(1).splitlines() if l.strip()]
-        sec = re.search(r"## 二、基础级(.*?)(?=\n## )", text, re.S)
-        self.basic = re.findall(r"`([a-z0-9_]+)`", sec.group(1))
+        # 基础级一节到下一个二级标题为止；它已经是文件最后一节时到文件末尾为止
+        sec = re.search(r"## 二、基础级(.*?)(?=\n## |\Z)", text, re.S)
+        self.basic = re.findall(r"`([a-z0-9_]+)`", sec.group(1)) if sec else []
 
     # ---- 运行时可疑级 ----
     def mark_suspicious(self, core: int, test: str) -> bool:

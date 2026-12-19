@@ -275,6 +275,24 @@ def _c_address(memory_operand) -> str:
     return text
 
 
+def _shifted_register(right: str, register: str, modifier: str, narrow: bool) -> str:
+    """移位形式的第二个源操作数（例如 x2, asr #1）。lsl、lsr 是普通移位；asr 是算术右移，左边补符号位；
+    ror 是循环右移。32 位形式只在低 32 位里移位。right 是已经截到 32 位的写法，register 是完整的 64 位写法。"""
+    shift, amount_text = modifier.split()
+    amount = int(amount_text[1:])
+    if shift in ("lsl", "lsr"):
+        return f"({right} {_ALU_OPERATORS[shift]} {amount})"
+    if shift == "asr":
+        if narrow:
+            return f"(uint32_t)((int32_t)(uint32_t)({register}) >> {amount})"
+        return f"(uint64_t)((int64_t)({register}) >> {amount})"
+    if shift == "ror" and amount:
+        if narrow:
+            return f"(({right} >> {amount}) | ({right} << {32 - amount}))"
+        return f"(({register} >> {amount}) | ({register} << {64 - amount}))"
+    return right                      # ror #0 等于没有移位
+
+
 def model_code(instr: kernel.Instr) -> str:
     """与这条指令等价的纯 C++ 计算，操作的是 m_ 前缀的模型变量。
 
@@ -344,9 +362,8 @@ def model_code(instr: kernel.Instr) -> str:
             right = operands[2][1:]
         elif _norm(operands[2]):
             right = low(f"m_{_norm(operands[2])}")
-            if len(operands) == 4 and operands[3].startswith(("lsl", "lsr")):
-                shift = operands[3].split()
-                right = f"({right} {_ALU_OPERATORS[shift[0]]} {shift[1][1:]})"
+            if len(operands) == 4:
+                right = _shifted_register(right, f"m_{_norm(operands[2])}", operands[3], narrow)
         else:
             raise ValueError(text)
         return f"m_{destination} = {keep(low('m_' + left) + ' ' + _ALU_OPERATORS[mnemonic] + ' ' + right)};"

@@ -73,7 +73,10 @@ def run_collect(args) -> tuple:
     files = [pathlib.Path(path) for path in args.messages]
     if not args.messages:
         files.append(pathlib.Path("/var/log"))
-    sources = collect.discover(roots + files + explicit_inputs)
+    denied_dirs = []
+    sources = collect.discover(roots + files + explicit_inputs, unreadable=denied_dirs)
+    for path in denied_dirs:
+        warnings.append(f"目录没有权限进入，其中的文件没有读取: {path}")
     recs = []
     for source in sources:
         try:
@@ -269,7 +272,11 @@ def main(argv=None) -> int:
     repo = pathlib.Path(args.repo)
     recs, warnings = run_collect(args)
     print(f"收集到 {len(recs)} 条记录")
-    denied = [warning for warning in warnings if "没有权限" in warning]
+    denied_dirs = [warning for warning in warnings if "没有权限进入" in warning]
+    if denied_dirs:
+        print(f"有 {len(denied_dirs)} 个目录没有权限进入，其中的文件没有收集。"
+              "读全需要 root 权限，或先把这些目录复制到有权限的目录。")
+    denied = [warning for warning in warnings if "没有权限" in warning and "没有权限进入" not in warning]
     if denied:
         print(f"有 {len(denied)} 个文件没有权限读取，其中的记录没有收集。"
               "读全需要 root 权限：用 sudo 运行本程序，或先把这些文件复制到有权限的目录，"

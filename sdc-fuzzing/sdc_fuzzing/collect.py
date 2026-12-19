@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """收集 panic 信息：找到 kdump 转储目录和内核日志文件。"""
 import dataclasses
+import os
 import pathlib
 
 KDUMP_DEFAULT = pathlib.Path("var/crash")
@@ -82,8 +83,9 @@ def _classify(path: pathlib.Path, explicit: bool):
     return "user" if explicit else None
 
 
-def discover(roots) -> list:
-    """在给定目录里递归找出日志文件；直接传入的文件一律收下。按路径排序并去重。"""
+def discover(roots, unreadable=None) -> list:
+    """在给定目录里递归找出日志文件；直接传入的文件一律收下。按路径排序并去重。
+    没有权限进入的目录记到 unreadable 列表里（调用方给了列表的话），不让程序崩溃。"""
     found = {}
     for root in roots:
         root = pathlib.Path(root)
@@ -94,10 +96,17 @@ def discover(roots) -> list:
             continue
         if not _is_dir(root):
             continue
-        for path in sorted(root.rglob("*")):
-            if not _is_file(path):
-                continue
-            kind = _classify(path, False)
-            if kind and path not in found:
-                found[path] = Source(kind, path)
+        def note_error(error):
+            # 递归查找时进入不了的目录（多半是没有权限）：记下来交给调用方提示，不能悄悄略过
+            if unreadable is not None and isinstance(error, OSError) and error.filename not in unreadable:
+                unreadable.append(error.filename)
+
+        for directory, _subdirectories, names in os.walk(root, onerror=note_error):
+            for name in names:
+                path = pathlib.Path(directory, name)
+                if not _is_file(path):
+                    continue
+                kind = _classify(path, False)
+                if kind and path not in found:
+                    found[path] = Source(kind, path)
     return [found[key] for key in sorted(found)]

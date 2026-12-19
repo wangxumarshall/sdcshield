@@ -116,6 +116,17 @@ class ModelCodeTest(unittest.TestCase):
         self.assertEqual(m(instr(0, "strb", "w6, [x0]")),
                          "*(uint8_t *)(uintptr_t)(m_x0) = (uint8_t)m_x6;")
 
+    def test_pair_store_writes_both_registers(self):
+        # 0104 记录 1：钉住的 stp 往内存写两个寄存器，模型原来只写第一个——
+        # 两条路径的缓冲区内容因此不同，用例在健康核上比较缓冲区也会失败
+        m = lift.model_code
+        self.assertEqual(m(instr(0, "stp", "x23, x24, [sp, #48]")),
+                         "*(uint64_t *)(uintptr_t)(m_sp + 48) = m_x23; "
+                         "*(uint64_t *)(uintptr_t)(m_sp + 56) = m_x24;")
+        self.assertEqual(m(instr(0, "stp", "x29, x30, [sp]")),
+                         "*(uint64_t *)(uintptr_t)(m_sp) = m_x29; "
+                         "*(uint64_t *)(uintptr_t)(m_sp + 8) = m_x30;")
+
 
 if __name__ == "__main__":
     unittest.main()

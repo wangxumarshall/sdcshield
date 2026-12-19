@@ -263,7 +263,6 @@ def model_code(instr: kernel.Instr) -> str:
         if memory_operand is None or memory_operand[0] is None:
             raise ValueError(text)
         access = _access_type(instr)
-        address = _c_address(memory_operand)
         registers = _reg_operands(instr)
         if kind == "load":
             statements = []
@@ -273,10 +272,16 @@ def model_code(instr: kernel.Instr) -> str:
                 shifted = (base, imm + 8 * number, index, extend, amount)
                 statements.append(f"m_{_norm(reg)} = *({access} *)(uintptr_t)({_c_address(shifted)});")
             return " ".join(statements)
-        source = f"m_{_norm(registers[0])}"
-        if access != "uint64_t":
-            source = f"({access}){source}"
-        return f"*({access} *)(uintptr_t)({address}) = {source};"
+        base, imm, index, extend, amount = memory_operand
+        statements = []
+        for number, reg in enumerate(registers):
+            # stp 的第二个寄存器写到紧挨着的下一个 8 字节
+            source = f"m_{_norm(reg)}"
+            if access != "uint64_t":
+                source = f"({access}){source}"
+            statements.append(f"*({access} *)(uintptr_t)"
+                              f"({_c_address((base, imm + 8 * number, index, extend, amount))}) = {source};")
+        return " ".join(statements)
     if kind == "mrs_tpidr":
         return f'asm volatile("mrs %0, tpidr_el0" : "=r"(m_{_norm(operands[0])}));'
     if kind != "alu":

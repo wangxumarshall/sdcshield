@@ -1,4 +1,5 @@
 import pathlib
+import re
 import tempfile
 import unittest
 
@@ -172,6 +173,19 @@ class PointerChainTest(unittest.TestCase):
         text = generate.render(spec)
         self.assertIn("state->actual[0] = fe_normalize(v_x3, state->bufs_a);", text)
         self.assertIn("state->expected[0] = fe_normalize(m_x3, state->bufs_b);", text)
+
+
+class PairStoreTest(unittest.TestCase):
+    """0104 记录 1 的形状：出错指令 ldr w23, [x0, #24] 之前是一条成对存储 stp x23, x24, [sp, #48]。"""
+
+    def test_model_writes_both_registers_and_every_variable_is_used(self):
+        text = generate.render(spec_for([("stp", "x23, x24, [sp, #48]"), ("ldr", "w23, [x0, #24]")]))
+        self.assertIn('asm volatile("stp %0, %1, [%2, #48]"', text)
+        self.assertIn("*(uint64_t *)(uintptr_t)(m_sp + 48) = m_x23;", text)
+        self.assertIn("*(uint64_t *)(uintptr_t)(m_sp + 56) = m_x24;", text)
+        # 声明出来的每个变量都要被读到：没用到的变量会带来编译警告，第一道验证就会拦下整个用例
+        for name in sorted(set(re.findall(r"uint64_t ([vm]_\w+) =", text))):
+            self.assertGreater(len(re.findall(rf"\b{name}\b", text)), 1, f"变量 {name} 声明后没有被使用")
 
 
 class StaleFileTest(unittest.TestCase):

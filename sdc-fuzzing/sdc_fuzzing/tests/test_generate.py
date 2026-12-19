@@ -175,6 +175,18 @@ class MetadataEscapingTest(unittest.TestCase):
         self.assertIn('"带 \\"引号\\" 的标题\\\\: ', text)
 
 
+class PressureKnobBoundTest(unittest.TestCase):
+    def test_too_many_stores_are_refused(self):
+        # 压力模块 P1 从第 32 个槽位开始写，两组各写 stores+1 个槽位；比较缓冲区一共只有 512 个槽位。
+        # --stores 取得过大时写入会超出缓冲区，必须拒绝，而不是生成一个会越界写的用例
+        with self.assertRaisesRegex(ValueError, "stores"):
+            generate.spec_from_lift(analyze.Analysis(record=records.Record(kind=records.RecKind.OOPS,
+                                                                         source=pathlib.Path("d"), line_no=1)),
+                                    lift.LiftResult("ok", "", []),
+                                    pressure.PressureConfig(stores=480))
+        spec_for([("ldr", "x0, [x1, #264]")])      # 默认的 4 次可以
+
+
 class PointerChainTest(unittest.TestCase):
     def test_loaded_value_used_as_pointer_gets_pointer_filled_buffer(self):
         # 真实序列 ldr x3,[x3,x2]; ldr x1,[x3]：第一次装载得到的值要当指针用，

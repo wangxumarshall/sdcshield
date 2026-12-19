@@ -89,6 +89,13 @@ class AnalyzeStageTest(unittest.TestCase):
         generated_dir = d / "tests" / "cpu" / "sdc_fuzzing"
         self.assertFalse(generated_dir.exists() and list(generated_dir.glob("*.cpp")))
 
+    def test_pressure_knobs_out_of_range_are_refused(self):
+        # --stores 过大时压力模块的写入会超出比较缓冲区；命令行上直接拒绝
+        for value in ("480", "0", "-1", "abc"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc = self._run(pathlib.Path(tempfile.mkdtemp()), "--stores", value, "--stage", "analyze")
+            self.assertEqual(rc, 2, value)
+
     def test_failed_test_is_deleted_and_passing_test_kept(self):
         # 两个制造入口型用例：先遇到的（futex）验证通过，后遇到的（读文件）验证失败。
         # 必须删掉失败那个的源文件、保留通过那个，构建脚本里只剩通过的用例。

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import argparse
 import pathlib
 import sys
 
@@ -41,10 +42,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="运行到哪一步（默认 all）")
     parser.add_argument("--force", action="store_true",
                         help="记录分散在多个核时仍然继续生成")
-    parser.add_argument("--stores", type=int, default=4, metavar="N",
-                        help="压力模块 P1：连续写入次数（默认 4）")
-    parser.add_argument("--addr-checks", type=int, default=4, metavar="N",
-                        help="压力模块 P2：地址比对次数（默认 4）")
+    parser.add_argument("--stores", type=_bounded(1, 64), default=4, metavar="N",
+                        help="压力模块 P1：连续写入次数，1 到 64（默认 4）")
+    parser.add_argument("--addr-checks", type=_bounded(1, 64), default=4, metavar="N",
+                        help="压力模块 P2：地址比对次数，1 到 64（默认 4）")
     parser.add_argument("--compare-interval", type=float, default=20.0, metavar="SECONDS",
                         help="压力模块 P3：黄金值比较间隔秒数（默认 20）")
     parser.add_argument("--no-verify", action="store_true", help="生成后不运行验证门")
@@ -136,6 +137,19 @@ def run_analyze(args, recs) -> tuple:
         "other": census.census(recs, kinds=(kinds.OTHER_WARN,)),
     }
     return censuses, analyses, warnings + mismatch_warnings
+
+
+def _bounded(low: int, high: int):
+    """命令行上取值范围有限的整数参数。--stores 取得过大时，压力模块 P1 的写入会超出比较缓冲区。"""
+    def convert(text: str) -> int:
+        try:
+            value = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"应当是 {low} 到 {high} 之间的整数")
+        if not low <= value <= high:
+            raise argparse.ArgumentTypeError(f"应当是 {low} 到 {high} 之间的整数（现在是 {value}）")
+        return value
+    return convert
 
 
 def _reconfigure(repo: pathlib.Path) -> None:

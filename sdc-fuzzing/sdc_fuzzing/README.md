@@ -104,8 +104,8 @@ python3 sdc-fuzzing/sdc-fuzzing --stage generate --no-verify
 | `--repo PATH` | SDCShield 仓库根目录，默认当前目录 |
 | `--out DIR` | 报告目录，默认 `<仓库>/sdc_fuzzing_out/<时间戳>` |
 | `--force` | 记录分散在多个核上时仍然继续生成 |
-| `--stores N` | 连续写入的次数，默认 4 |
-| `--addr-checks N` | 地址比对的次数，默认 4 |
+| `--stores N` | 连续写入的次数，1 到 64，默认 4 |
+| `--addr-checks N` | 地址比对的次数，1 到 64，默认 4 |
 | `--compare-interval SECONDS` | 黄金值比较的间隔秒数，默认 20 |
 | `--no-verify` | 生成后不运行验证 |
 

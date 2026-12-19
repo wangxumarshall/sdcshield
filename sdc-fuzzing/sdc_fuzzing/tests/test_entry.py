@@ -29,6 +29,37 @@ def reference_compile_command(compile_commands: str):
     return None
 
 
+def syntax_errors(spec):
+    """用工程的编译参数对渲染出的用例做一次语法检查，返回编译器的报错和警告（通过时为空字符串）。
+    没有构建参数表或找不到参照的编译命令时返回 None。"""
+    import subprocess
+    from sdc_fuzzing import generate
+    compile_commands = pathlib.Path("builddir/compile_commands.json")
+    if not compile_commands.exists():
+        return None
+    found = reference_compile_command(compile_commands.read_text())
+    if found is None:
+        return None
+    args, directory, reference = found
+    source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
+    (source.parent / "sdc_fuzzing_inject.h").write_text("/* off */\n")
+    source.write_text(generate.render(spec), encoding="utf-8")
+    kept, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        if arg == "-o":
+            skip = True
+            continue
+        if arg == reference:
+            continue
+        kept.append(arg)
+    proc = subprocess.run(kept + [f"-DTEST_ID_{spec.test_id}=1", "-fsyntax-only", str(source)],
+                          capture_output=True, text=True, cwd=directory)
+    return proc.stderr if proc.returncode == 0 else f"{proc.stderr}\n编译器返回 {proc.returncode}"
+
+
 class EntrySpecTest(unittest.TestCase):
     def test_procfs_read(self):
         s = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
@@ -111,45 +142,33 @@ class ReferenceCompileCommandTest(unittest.TestCase):
 
 class RenderTrampolineTest(unittest.TestCase):
     def test_rendered_trampoline_test_compiles_with_the_project_flags(self):
-        import subprocess
-        from sdc_fuzzing import generate
         a = survivable()
         a.trigger = ("trampoline_flood", "")
-        spec = entry.spec_from_trigger(a, pressure.PressureConfig())
-        compile_commands = pathlib.Path("builddir/compile_commands.json")
-        if not compile_commands.exists():
-            self.skipTest("没有 builddir/compile_commands.json")
-        found = reference_compile_command(compile_commands.read_text())
-        if found is None:
-            self.skipTest("找不到参照的编译命令")
-        args, directory, reference = found
-        source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
-        (source.parent / "sdc_fuzzing_inject.h").write_text("/* off */\n")
-        source.write_text(generate.render(spec), encoding="utf-8")
-        kept, skip = [], False
-        for arg in args:
-            if skip:
-                skip = False
-                continue
-            if arg == "-o":
-                skip = True
-                continue
-            if arg == reference:
-                continue
-            kept.append(arg)
-        proc = subprocess.run(kept + [f"-DTEST_ID_{spec.test_id}=1", "-fsyntax-only", str(source)],
-                              capture_output=True, text=True, cwd=directory)
-        self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
-
+        errors = syntax_errors(entry.spec_from_trigger(a, pressure.PressureConfig()))
+        if errors is None:
+            self.skipTest("没有 builddir/compile_commands.json，或找不到参照的编译命令")
+        self.assertEqual(errors.strip(), "", errors[-1500:])
 
     def test_evidence_names(self):
         self.assertEqual(entry.EVIDENCE["procfs_read"], "bytes_read")
         self.assertEqual(entry.EVIDENCE["futex_pingpong"], "ctx_switches")
 
 
+class RenderFutexTest(unittest.TestCase):
+    """futex 触发方式：两个线程靠 futex 等待和唤醒。线程之间共享的状态必须声明成原子类型，
+    生成的代码才能编译（0104 的真实数据里没有出现过这种触发方式，所以此前没有任何测试编译过它）。"""
+
+    def test_rendered_futex_test_compiles_with_the_project_flags(self):
+        a = survivable()
+        a.trigger = ("futex_pingpong", "")
+        errors = syntax_errors(entry.spec_from_trigger(a, pressure.PressureConfig()))
+        if errors is None:
+            self.skipTest("没有 builddir/compile_commands.json，或找不到参照的编译命令")
+        self.assertEqual(errors.strip(), "", errors[-1500:])
+
+
 class RenderEntryTest(unittest.TestCase):
     def test_rendered_entry_test_compiles_with_the_project_flags(self):
-        import subprocess
         from sdc_fuzzing import generate
         spec = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
         text = generate.render(spec)
@@ -159,30 +178,10 @@ class RenderEntryTest(unittest.TestCase):
         self.assertIn("shared->evidence.fetch_add(state->bytes_read", text)
         self.assertIn("shared->evidence.load()", text)
         self.assertIn("sdc-fuzzing evidence: bytes_read=%llu", text)
-        compile_commands = pathlib.Path("builddir/compile_commands.json")
-        if not compile_commands.exists():
-            self.skipTest("没有 builddir/compile_commands.json")
-        found = reference_compile_command(compile_commands.read_text())
-        if found is None:
-            self.skipTest("找不到参照的编译命令")
-        args, directory, reference = found
-        source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
-        (source.parent / "sdc_fuzzing_inject.h").write_text("/* off */\n")
-        source.write_text(text, encoding="utf-8")
-        kept, skip = [], False
-        for arg in args:
-            if skip:
-                skip = False
-                continue
-            if arg == "-o":
-                skip = True
-                continue
-            if arg == reference:
-                continue
-            kept.append(arg)
-        proc = subprocess.run(kept + [f"-DTEST_ID_{spec.test_id}=1", "-fsyntax-only", str(source)],
-                              capture_output=True, text=True, cwd=directory)
-        self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
+        errors = syntax_errors(spec)
+        if errors is None:
+            self.skipTest("没有 builddir/compile_commands.json，或找不到参照的编译命令")
+        self.assertEqual(errors.strip(), "", errors[-1500:])
 
 
 if __name__ == "__main__":

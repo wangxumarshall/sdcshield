@@ -28,9 +28,12 @@ READ_BODY = """\
 
 FUTEX_MEMBERS = """\
     uint64_t ctx_switches = 0;       // 完成的等待与唤醒来回次数
-    uint32_t futex_word = 0;         // 0 表示轮到工作线程，1 表示轮到助手线程
-    bool helper_stop = false;
+    std::atomic<uint32_t> futex_word{0};   // 0 表示轮到工作线程，1 表示轮到助手线程
+    std::atomic<bool> helper_stop{false};
     std::thread helper;"""
+
+# futex 系统调用要的是 32 位整数的地址；原子变量与它地址相同、大小相同
+FUTEX_WORD = "reinterpret_cast<uint32_t *>(&state->futex_word)"
 
 FUTEX_INIT = """\
     state->helper = std::thread([state] {
@@ -38,26 +41,26 @@ FUTEX_INIT = """\
             while (state->futex_word.load(std::memory_order_acquire) == 0) {
                 if (state->helper_stop.load(std::memory_order_relaxed))
                     return;
-                syscall(SYS_futex, &state->futex_word, FUTEX_WAIT_PRIVATE, 0, nullptr, nullptr, 0);
+                syscall(SYS_futex, """ + FUTEX_WORD + """, FUTEX_WAIT_PRIVATE, 0, nullptr, nullptr, 0);
             }
             state->futex_word.store(0, std::memory_order_release);
-            syscall(SYS_futex, &state->futex_word, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+            syscall(SYS_futex, """ + FUTEX_WORD + """, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
         }
     });"""
 
 FUTEX_CLEANUP = """\
     if (state->helper.joinable()) {
         state->helper_stop = true;
-        syscall(SYS_futex, &state->futex_word, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+        syscall(SYS_futex, """ + FUTEX_WORD + """, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
         state->helper.join();
     }"""
 
 FUTEX_BODY = """\
         /* 制造入口：唤醒助手线程并等它唤醒自己，每完成一次来回就是两次线程切换 */
         state->futex_word.store(1, std::memory_order_release);
-        syscall(SYS_futex, &state->futex_word, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+        syscall(SYS_futex, """ + FUTEX_WORD + """, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
         while (state->futex_word.load(std::memory_order_acquire) == 1)
-            syscall(SYS_futex, &state->futex_word, FUTEX_WAIT_PRIVATE, 1, nullptr, nullptr, 0);
+            syscall(SYS_futex, """ + FUTEX_WORD + """, FUTEX_WAIT_PRIVATE, 1, nullptr, nullptr, 0);
         state->ctx_switches += 1;"""
 
 

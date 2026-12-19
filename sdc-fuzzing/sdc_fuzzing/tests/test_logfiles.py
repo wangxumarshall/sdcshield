@@ -37,8 +37,9 @@ class ReadTextTest(unittest.TestCase):
         self.addCleanup(p.chmod, 0o644)
         if os.access(p, os.R_OK):
             self.skipTest("当前用户是 root，无法模拟无权读取")
-        with self.assertRaisesRegex(logfiles.FindErrorError, "无法读取"):
+        with self.assertRaisesRegex(logfiles.FindErrorError, "无法读取") as caught:
             logfiles.read_text(p)
+        self.assertIn("没有权限", str(caught.exception))       # 程序据此在屏幕上提示需要 root 权限
 
 
 if __name__ == "__main__":

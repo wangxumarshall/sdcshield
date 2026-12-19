@@ -27,6 +27,9 @@ def read_text(path) -> str:
             return path.read_text(encoding="utf-8", errors="replace")
         with opener(path, "rb") as handle:
             return handle.read().decode("utf-8", errors="replace")
+    except PermissionError:
+        # 无权读取（没有 root 时常见的情形）：单独说明，程序据此在屏幕上提示需要 root 权限
+        raise FindErrorError(f"无法读取 {path}: 没有权限（需要 root 权限）") from None
     except (OSError, lzma.LZMAError, EOFError) as exc:
         # 无权读取（没有 root 时常见的情形）、文件损坏、解压失败，都变成可报告的错误
         raise FindErrorError(f"无法读取 {path}: {getattr(exc, 'strerror', None) or exc}") from None

@@ -248,6 +248,11 @@ def main(argv=None) -> int:
     repo = pathlib.Path(args.repo)
     recs, warnings = run_collect(args)
     print(f"收集到 {len(recs)} 条记录")
+    denied = [warning for warning in warnings if "没有权限" in warning]
+    if denied:
+        print(f"有 {len(denied)} 个文件没有权限读取，其中的记录没有收集。"
+              "读全需要 root 权限：用 sudo 运行本程序，或先把这些文件复制到有权限的目录，"
+              "再用 --kdump-dir、--messages 指定。")
     if args.stage == "collect":
         for warning in warnings:
             print(warning)

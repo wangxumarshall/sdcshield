@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import pathlib
 import subprocess
 import sys
@@ -43,6 +44,25 @@ class AnalyzeStageTest(unittest.TestCase):
                        "--stage", "analyze")
         self.assertEqual(rc, 0)
         self.assertIn("missing.log", (d / "out" / "census.md").read_text(encoding="utf-8"))
+
+    def test_unreadable_files_are_summarised_on_screen(self):
+        # 0104 上普通用户读不了 25 份转储日志和 12 个内核日志：原来只写进 census.md，
+        # 屏幕上只显示“收集到 4 条记录”，用户不知道还有更多记录没有收集
+        if os.geteuid() == 0:
+            self.skipTest("root 可以读任何文件，无法模拟无权读取")
+        d = pathlib.Path(tempfile.mkdtemp())
+        dump = d / "127.0.0.1-2026-11-26-22:14:09"
+        dump.mkdir()
+        locked = dump / "vmcore-dmesg.txt"
+        locked.write_text("x\n")
+        locked.chmod(0o000)
+        self.addCleanup(locked.chmod, 0o644)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = self._run(d, "--kdump-dir", str(dump), "--out", str(d / "out"), "--stage", "analyze")
+        self.assertEqual(rc, 0)
+        self.assertIn("有 1 个文件没有权限读取", out.getvalue())
+        self.assertIn("sudo", out.getvalue())
 
     def test_input_directory_is_scanned(self):
         d = pathlib.Path(tempfile.mkdtemp())

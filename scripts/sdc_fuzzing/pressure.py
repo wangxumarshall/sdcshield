@@ -59,7 +59,7 @@ def p2_code(cfg: PressureConfig) -> str:
     """把算出的地址与预期的地址比对 cfg.addr_checks 次，任何一次不符都报告出错。"""
     return "\n".join(
         'if (fe_composed != fe_expected) report_fail_msg('
-        '"find_error P2: composed address %llx != expected %llx", '
+        '"sdc-fuzzing P2: composed address %llx != expected %llx", '
         '(unsigned long long)fe_composed, (unsigned long long)fe_expected);'
         for _ in range(cfg.addr_checks))
 

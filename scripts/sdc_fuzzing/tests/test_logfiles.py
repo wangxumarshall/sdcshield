@@ -5,7 +5,7 @@ import pathlib
 import tempfile
 import unittest
 
-from scripts.find_error import logfiles
+from scripts.sdc_fuzzing import logfiles
 
 
 class ReadTextTest(unittest.TestCase):

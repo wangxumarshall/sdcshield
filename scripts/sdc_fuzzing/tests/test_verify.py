@@ -2,10 +2,10 @@ import pathlib
 import tempfile
 import unittest
 
-from scripts.find_error import generate, kernel, verify
+from scripts.sdc_fuzzing import generate, kernel, verify
 
-YAML_PASS = "tests:\n- { test: find_error_abc, result: pass }\nexit: pass\n"
-YAML_FAIL = "tests:\n- { test: find_error_abc, result: fail }\nexit: fail\n"
+YAML_PASS = "tests:\n- { test: sdc_fuzzing_abc, result: pass }\nexit: pass\n"
+YAML_FAIL = "tests:\n- { test: sdc_fuzzing_abc, result: fail }\nexit: fail\n"
 
 
 class FakeRun:
@@ -19,9 +19,9 @@ class FakeRun:
 
     def __call__(self, argv, timeout=120, env=None):
         self.calls.append((argv, env))
-        if self.evidence and env and env.get("FIND_ERROR_EVIDENCE_FILE"):
-            with open(env["FIND_ERROR_EVIDENCE_FILE"], "a", encoding="utf-8") as handle:
-                handle.write(f"find_error evidence: {self.evidence}=4096\n")
+        if self.evidence and env and env.get("SDC_FUZZING_EVIDENCE_FILE"):
+            with open(env["SDC_FUZZING_EVIDENCE_FILE"], "a", encoding="utf-8") as handle:
+                handle.write(f"sdc-fuzzing evidence: {self.evidence}=4096\n")
         for key, outputs in self.script:
             if key in argv:
                 return outputs.pop(0) if outputs else ""
@@ -30,10 +30,10 @@ class FakeRun:
 
 def gates_for(script, **kwargs):
     repo = pathlib.Path(tempfile.mkdtemp())
-    obj = repo / "builddir/tests/cpu/find_error/libtests_find_error.a.p/find_error_abc.cpp.o"
+    obj = repo / "builddir/tests/cpu/sdc_fuzzing/libtests_sdc_fuzzing.a.p/sdc_fuzzing_abc.cpp.o"
     obj.parent.mkdir(parents=True)
     obj.write_bytes(b"")
-    spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={},
+    spec = generate.TestSpec(test_id="sdc_fuzzing_abc", title="t", origin={},
                              body=kwargs.pop("body", "x"),
                              check=generate.CHECK_STATEMENT, compare_bytes=4096,
                              entry_kind=kwargs.pop("entry_kind", "pinned"),
@@ -54,7 +54,7 @@ class InstructionShapeTest(unittest.TestCase):
                    "ffff80008013ae48:\tf9400340 \tldr\tx0, [x26]\n")
 
     def _gates(self, lines, shapes):
-        return gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        return gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                           ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", [lines])],
                          entry_kind="pinned", expect_instr="ldr", instr_shapes=shapes)
 
@@ -77,14 +77,14 @@ class InstructionShapeTest(unittest.TestCase):
 
 class EntryGateTest(unittest.TestCase):
     def test_v6_needs_evidence(self):
-        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS])],
                       entry_kind="entry", expect_instr=None, evidence="bytes_read", body="state->bytes_read += 1;",
                       evidence_written="bytes_read")
         self.assertTrue(g[5].ok, g[5].detail)
 
     def test_v6_fails_without_evidence_line(self):
-        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS])],
                       entry_kind="entry", expect_instr=None, evidence="bytes_read", body="state->bytes_read += 1;")
         self.assertFalse(g[5].ok)                       # 用例没有报告任何运行证据
@@ -94,28 +94,28 @@ class GatesTest(unittest.TestCase):
     def test_multi_thread_run_is_required_to_pass(self):
         # 框架在一个子进程里让多个工作线程共用同一份 test->data：只做单线程运行发现不了
         # 线程之间互相改写数据的问题，所以还要用多个线程再跑一次
-        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
                        ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         self.assertFalse(g[2].ok)
         self.assertIn("多线程", g[2].detail)
 
     def test_all_pass(self):
-        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
                        ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         self.assertEqual([x.gate for x in g], ["V1", "V2", "V3", "V4", "V5", "V6", "V7"])
         self.assertTrue(all(x.ok for x in g), [(x.gate, x.detail) for x in g])
 
     def test_quiet_skip_fails_v3_and_dependents(self):
-        yaml_skip = "tests:\n- { test: find_error_abc, result: skip }\nexit: pass\n"
-        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]), ("-o", [yaml_skip]),
+        yaml_skip = "tests:\n- { test: sdc_fuzzing_abc, result: skip }\nexit: pass\n"
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]), ("-o", [yaml_skip]),
                        ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         self.assertFalse(g[2].ok)
         self.assertFalse(any(x.ok for x in g[3:]))
 
     def test_injection_must_go_red(self):
-        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS] * 6),
                        ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         self.assertTrue(g[2].ok)
@@ -123,27 +123,27 @@ class GatesTest(unittest.TestCase):
         self.assertFalse(g[4].ok)
 
     def test_missing_pinned_instruction_fails_v6(self):
-        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", ["ffff80008013ae40:\tnop\n"])])
         self.assertFalse(g[5].ok)
         self.assertIn("ldr", g[5].detail)
 
     def test_v6_accepts_objdump_output_with_raw_bytes(self):
         # objdump 默认在助记符前面打印机器码字节
-        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        g = gates_for([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
                        ("-d", ["   138:\tb9402260 \tldr\tw0, [x19]\n   13c:\tb9400000 \tadd\tx0, x0, x1\n"])])
         self.assertTrue(g[5].ok, g[5].detail)
 
     def test_build_warning_in_generated_file_fails_v1(self):
-        g = gates_for([("ninja", ["../tests/cpu/find_error/find_error_abc.cpp:9:3: warning: unused variable\n"])])
+        g = gates_for([("ninja", ["../tests/cpu/sdc_fuzzing/sdc_fuzzing_abc.cpp:9:3: warning: unused variable\n"])])
         self.assertFalse(g[0].ok)
         self.assertIn("unused variable", g[0].detail)
 
     def test_build_error_shows_the_compiler_message(self):
         # 编译失败时要报出编译器指出的那一行错误，不能只有 ninja 的最后一句
         output = ("[5/9] Compiling C++ object x.cpp.o\n"
-                  "../tests/cpu/find_error/find_error_abc.cpp:142:40: error: too few arguments to function\n"
+                  "../tests/cpu/sdc_fuzzing/sdc_fuzzing_abc.cpp:142:40: error: too few arguments to function\n"
                   "ninja: build stopped: subcommand failed.\n")
 
         def run(argv, timeout=120, env=None):
@@ -153,31 +153,31 @@ class GatesTest(unittest.TestCase):
                 raise error
             return ""
         gates = verify.run_gates(pathlib.Path(tempfile.mkdtemp()),
-                                 generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x"),
+                                 generate.TestSpec(test_id="sdc_fuzzing_abc", title="t", origin={}, body="x"),
                                  run=run, check_user_time=False)
         self.assertFalse(gates[0].ok)
-        self.assertIn("find_error_abc.cpp:142:40: error: too few arguments to function", gates[0].detail)
+        self.assertIn("sdc_fuzzing_abc.cpp:142:40: error: too few arguments to function", gates[0].detail)
 
     def test_v4_runs_with_preload_and_size(self):
-        run = FakeRun([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        run = FakeRun([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         repo = pathlib.Path(tempfile.mkdtemp())
-        spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x",
+        spec = generate.TestSpec(test_id="sdc_fuzzing_abc", title="t", origin={}, body="x",
                                  check=generate.CHECK_STATEMENT, compare_bytes=4096)
         verify.run_gates(repo, spec, run=run, check_user_time=False)
         preloaded = [env for _, env in run.calls if env and "fe_shim.so" in env.get("LD_PRELOAD", "")]
         self.assertEqual(len(preloaded), 1)                    # 只有注错方法一那一次运行带预载
-        self.assertEqual(preloaded[0].get("FIND_ERROR_FLIP_SIZE"), "4096")
+        self.assertEqual(preloaded[0].get("SDC_FUZZING_FLIP_SIZE"), "4096")
         self.assertTrue(any(argv[:2] == ["gcc", "-shared"] for argv, _ in run.calls))
 
     def test_inject_header_restored_after_gates(self):
         repo = pathlib.Path(tempfile.mkdtemp())
-        run = FakeRun([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        run = FakeRun([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
-        spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x",
+        spec = generate.TestSpec(test_id="sdc_fuzzing_abc", title="t", origin={}, body="x",
                                  check=generate.CHECK_STATEMENT, compare_bytes=4096)
         verify.run_gates(repo, spec, run=run, check_user_time=False)
-        self.assertNotIn("define", (repo / generate.GEN_DIR / "find_error_inject.h").read_text())
+        self.assertNotIn("define", (repo / generate.GEN_DIR / "sdc_fuzzing_inject.h").read_text())
 
 
 class CpuTimeTest(unittest.TestCase):
@@ -187,7 +187,7 @@ class CpuTimeTest(unittest.TestCase):
         from unittest import mock
         times = [type("T", (), {"children_user": 0.0, "children_system": 0.0})()]
         clock = type("Clock", (), {"children_user": user, "children_system": system})()
-        script = [("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        script = [("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                   ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])]
         with mock.patch.object(verify.os, "times", side_effect=lambda: times.pop(0) if times else clock):
             return gates_for(script, check_user_time=True)
@@ -204,9 +204,9 @@ class AbnormalExitTest(unittest.TestCase):
         def run(argv, timeout=120, env=None):
             if "-o" in argv:
                 raise kernel.ToolError("builddir/sdcshield 执行失败: exit: invalid")
-            return "find_error_abc\n" if "--list-tests" in argv else ""
+            return "sdc_fuzzing_abc\n" if "--list-tests" in argv else ""
         repo = pathlib.Path(tempfile.mkdtemp())
-        spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x",
+        spec = generate.TestSpec(test_id="sdc_fuzzing_abc", title="t", origin={}, body="x",
                                  check=generate.CHECK_STATEMENT)
         gates = verify.run_gates(repo, spec, run=run, check_user_time=False)
         self.assertEqual(gates[0].gate, "V1")
@@ -221,9 +221,9 @@ class AbnormalExitTest(unittest.TestCase):
             if "-o" in argv:
                 pathlib.Path(argv[argv.index("-o") + 1]).write_text(YAML_FAIL)
                 raise kernel.ToolError("builddir/sdcshield 执行失败: exit: fail")
-            return "find_error_abc\n" if "--list-tests" in argv else ""
+            return "sdc_fuzzing_abc\n" if "--list-tests" in argv else ""
         repo = pathlib.Path(tempfile.mkdtemp())
-        spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x",
+        spec = generate.TestSpec(test_id="sdc_fuzzing_abc", title="t", origin={}, body="x",
                                  check=generate.CHECK_STATEMENT)
         gates = verify.run_gates(repo, spec, run=run, check_user_time=False)
         self.assertEqual(gates[2].detail, "结果文件里的结果是 fail")
@@ -231,14 +231,14 @@ class AbnormalExitTest(unittest.TestCase):
 
 class MultiThreadArgumentTest(unittest.TestCase):
     def test_second_and_last_runs_use_several_threads(self):
-        run = FakeRun([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+        run = FakeRun([("gcc", [""]), ("--list-tests", ["sdc_fuzzing_abc\n"]),
                        ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
                        ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         repo = pathlib.Path(tempfile.mkdtemp())
-        spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x",
+        spec = generate.TestSpec(test_id="sdc_fuzzing_abc", title="t", origin={}, body="x",
                                  check=generate.CHECK_STATEMENT, expect_instr="ldr",
                                  instr_shapes=["ldr r, [r]"])
-        obj = repo / "builddir/tests/cpu/find_error/libtests_find_error.a.p/find_error_abc.cpp.o"
+        obj = repo / "builddir/tests/cpu/sdc_fuzzing/libtests_sdc_fuzzing.a.p/sdc_fuzzing_abc.cpp.o"
         obj.parent.mkdir(parents=True)
         obj.write_bytes(b"")
         verify.run_gates(repo, spec, run=run, check_user_time=False)
@@ -278,7 +278,7 @@ class ShimTest(unittest.TestCase):
         plain = subprocess.run([str(d / "prog")], capture_output=True, text=True, env=base_env).stdout
         loaded = subprocess.run([str(d / "prog")], capture_output=True, text=True,
                                 env={**base_env, "LD_PRELOAD": str(d / "fe_shim.so"),
-                                     "FIND_ERROR_FLIP_SIZE": "4096"}).stdout
+                                     "SDC_FUZZING_FLIP_SIZE": "4096"}).stdout
         self.assertEqual(plain.strip(), "0 0 0")
         self.assertEqual(loaded.strip(), "0 1 1")
 

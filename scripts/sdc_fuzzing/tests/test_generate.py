@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from scripts.find_error import analyze, generate, kernel, lift, pressure, records
+from scripts.sdc_fuzzing import analyze, generate, kernel, lift, pressure, records
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 
@@ -22,7 +22,7 @@ def spec():
 class GenerateTest(unittest.TestCase):
     def test_id_is_stable(self):
         self.assertEqual(generate.test_id_for("a"), generate.test_id_for("a"))
-        self.assertRegex(generate.test_id_for("a"), r"^find_error_[0-9a-f]{8}$")
+        self.assertRegex(generate.test_id_for("a"), r"^sdc_fuzzing_[0-9a-f]{8}$")
         self.assertNotEqual(generate.test_id_for("a"), generate.test_id_for("b"))
 
     def test_render_has_required_parts(self):
@@ -30,7 +30,7 @@ class GenerateTest(unittest.TestCase):
         text = generate.render(s)
         self.assertIn(s.test_id, text)
         for needle in ("TEST_QUALITY_BETA", ".fracture_loop_count = -1", "random64()", "memcmp_or_fail(",
-                       "#if !defined(__aarch64__)", '#include "find_error_inject.h"', "FIND_ERROR_INJECT",
+                       "#if !defined(__aarch64__)", '#include "sdc_fuzzing_inject.h"', "SDC_FUZZING_INJECT",
                        "find_busiest_group+0x140/0xb60", "TEST_LOOP(test, 1 << 14)"):
             self.assertIn(needle, text)
         self.assertIn('asm volatile("ldr %0, [%1, %w2, sxtw #3]"', text)
@@ -65,13 +65,13 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(s.origin["压力模块"], "P1 连续写入 4 次；P2 地址比对 4 次；P3 比较间隔 20.0 秒")
         text = generate.render(s)
         self.assertIn('asm volatile("str %0, [%1]"', text)
-        self.assertIn("find_error P2: composed address", text)
+        self.assertIn("sdc-fuzzing P2: composed address", text)
         self.assertIn("std::chrono::duration<double>(20.0)", text)
 
     def test_meson_and_write(self):
         m = generate.render_meson(["a.cpp", "b.cpp"])
         self.assertIn("if host_machine.cpu_family() == 'aarch64'", m)
-        self.assertIn("'tests_find_error'", m)
+        self.assertIn("'tests_sdc_fuzzing'", m)
         self.assertIn("sandstone_tests += [", m)
         self.assertIn("'a.cpp',", m)
         empty = generate.render_meson([])
@@ -81,20 +81,20 @@ class GenerateTest(unittest.TestCase):
         (d / "tests/cpu/meson.build").write_text("# x\n")
         paths = generate.write_tests(d, [spec(), spec()])
         self.assertEqual(len(paths), 1)
-        self.assertTrue((d / "tests/cpu/find_error/meson.build").exists())
-        self.assertEqual((d / "tests/cpu/meson.build").read_text().count("subdir('find_error')"), 1)
+        self.assertTrue((d / "tests/cpu/sdc_fuzzing/meson.build").exists())
+        self.assertEqual((d / "tests/cpu/meson.build").read_text().count("subdir('sdc_fuzzing')"), 1)
         generate.write_tests(d, [spec(), spec()])
-        self.assertEqual((d / "tests/cpu/meson.build").read_text().count("subdir('find_error')"), 1)
+        self.assertEqual((d / "tests/cpu/meson.build").read_text().count("subdir('sdc_fuzzing')"), 1)
         generate.write_inject_header(d, True)
-        self.assertIn("#define FIND_ERROR_INJECT 1", (d / "tests/cpu/find_error/find_error_inject.h").read_text())
+        self.assertIn("#define SDC_FUZZING_INJECT 1", (d / "tests/cpu/sdc_fuzzing/sdc_fuzzing_inject.h").read_text())
         generate.write_inject_header(d, False)
-        self.assertNotIn("define", (d / "tests/cpu/find_error/find_error_inject.h").read_text())
+        self.assertNotIn("define", (d / "tests/cpu/sdc_fuzzing/sdc_fuzzing_inject.h").read_text())
 
     def test_write_keeps_untouched_files_and_covers_cwd_without_meson(self):
         d = pathlib.Path(tempfile.mkdtemp())
         paths = generate.write_tests(d, [spec()])
         self.assertEqual(len(paths), 1)
-        self.assertTrue((d / "tests/cpu/meson.build").read_text().strip().endswith("subdir('find_error')"))
+        self.assertTrue((d / "tests/cpu/meson.build").read_text().strip().endswith("subdir('sdc_fuzzing')"))
         before = paths[0].stat().st_mtime_ns
         generate.write_tests(d, [spec()])
         self.assertEqual(paths[0].stat().st_mtime_ns, before)      # 内容相同不重写
@@ -181,8 +181,8 @@ class StaleFileTest(unittest.TestCase):
         generate.write_tests(d, [generated])
         stale = d / generate.GEN_DIR / f"{generated.test_id}.cpp"
         self.assertTrue(stale.exists())
-        hand_written = d / generate.GEN_DIR / "find_error_00000001.cpp"
-        hand_written.write_text("// 手写的测试，不是 find_error 生成的\n")
+        hand_written = d / generate.GEN_DIR / "sdc_fuzzing_00000001.cpp"
+        hand_written.write_text("// 手写的测试，不是 sdc_fuzzing 生成的\n")
         removed = generate.remove_stale(d, keep_ids=[])
         self.assertEqual([path.name for path in removed], [f"{generated.test_id}.cpp"])
         self.assertFalse(stale.exists())

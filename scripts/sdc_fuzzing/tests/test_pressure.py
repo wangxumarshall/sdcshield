@@ -1,7 +1,7 @@
 import re
 import unittest
 
-from scripts.find_error import pressure
+from scripts.sdc_fuzzing import pressure
 
 
 class PressureTest(unittest.TestCase):

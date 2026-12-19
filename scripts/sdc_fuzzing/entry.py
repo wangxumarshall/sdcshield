@@ -135,7 +135,7 @@ def spec_from_trigger(analysis, cfg: pressure.PressureConfig):
     }
     return generate.TestSpec(
         test_id=generate.test_id_for(f"entry:{kind}:{detail}"),
-        title=f"find_error 自动生成：制造入口（{DESCRIPTION[kind]}）",
+        title=f"sdc-fuzzing 自动生成：制造入口（{DESCRIPTION[kind]}）",
         origin=origin,
         body=body,
         entry_kind="entry",

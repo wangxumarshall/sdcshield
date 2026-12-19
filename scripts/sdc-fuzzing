@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""sdc-fuzzing：从内核 panic 信息自动生成 SDCShield 测试用例。
+
+流水线：收集 -> 分析 -> 反汇编 -> 转写 -> 生成 -> 加压力 -> 验证。
+只用 Python 标准库；规则固定，不依赖网络或大模型。使用说明见 scripts/sdc_fuzzing/README.md。
+"""
+import os
+import sys
+
+# 把仓库根目录加入搜索路径，再按包的方式导入，包内模块之间的相对导入才能成立
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from scripts.sdc_fuzzing.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

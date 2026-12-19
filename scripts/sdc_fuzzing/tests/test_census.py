@@ -1,7 +1,7 @@
 import pathlib
 import unittest
 
-from scripts.find_error import census, records
+from scripts.sdc_fuzzing import census, records
 
 
 def rec(kind, cpu, ts):

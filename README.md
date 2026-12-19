@@ -353,16 +353,16 @@ sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/
 - `SDCSHIELD_ARM64_SPEC_MAX_VL=<bits>` 压低假定的最大档（只降不升，未实现档回退内核授予值）。
 - 用例规格声明覆盖由 `scripts/check-arm64-requires.py` 保证诚实。
 
-### find_error — 从 panic 信息自动生成测试用例（2026-12-19）
+### sdc-fuzzing — 从 panic 信息自动生成测试用例（2026-12-19）
 
-`scripts/find_error/` 是一个只用 Python 标准库的程序：在鲲鹏 920 上收集内核 panic 记录，分析出嫌疑指令，
+`scripts/sdc_fuzzing/` 是一个只用 Python 标准库的程序：在鲲鹏 920 上收集内核 panic 记录，分析出嫌疑指令，
 反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
-使用方法、需要的权限和辅助工具见 `scripts/find_error/README.md`；给支持 SVE 的后续芯片做适配要做的事，见 `scripts/find_error/ADAPT_920B.md`。
+使用方法、需要的权限和辅助工具见 `scripts/sdc_fuzzing/README.md`；给支持 SVE 的后续芯片做适配要做的事，见 `scripts/sdc_fuzzing/ADAPT_920B.md`。
 
-用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1107，含 SKIP 级 1111，与引入 find_error 之前相同。
-find_error 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部通过七项验证；随后按“15 分钟内检出 SDC 才提交”
+用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1107，含 SKIP 级 1111，与引入 sdc-fuzzing 之前相同。
+sdc-fuzzing 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部通过七项验证；随后按“15 分钟内检出 SDC 才提交”
 的规则做了检出测试（5 个用例各在全部 192 个核上运行 15 分钟，CPU179 在线），全部没有检出 SDC，
-因此这 5 个用例没有入库，已从工作区删除。生成用例的方法保留在 `scripts/find_error/`。
+因此这 5 个用例没有入库，已从工作区删除。生成用例的方法保留在 `scripts/sdc_fuzzing/`。
 
 ### neon_920 — NEON 类输入测试收集包（172 件，2026-11-26）
 

@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from scripts.find_error import collect
+from scripts.sdc_fuzzing import collect
 
 
 class CollectTest(unittest.TestCase):

@@ -10,7 +10,7 @@ _UNSUPPORTED = {".zst"}
 
 
 class FindErrorError(Exception):
-    """find_error 的可预期错误：消息是给用户看的，不输出堆栈。"""
+    """sdc-fuzzing 的可预期错误：消息是给用户看的，不输出堆栈。"""
 
 
 def read_text(path) -> str:

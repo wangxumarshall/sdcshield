@@ -8,8 +8,8 @@ import pathlib
 
 from . import lift, pressure
 
-GEN_DIR = pathlib.Path("tests/cpu/find_error")
-GEN_SUBDIR_LINE = "subdir('find_error')"
+GEN_DIR = pathlib.Path("tests/cpu/sdc_fuzzing")
+GEN_SUBDIR_LINE = "subdir('sdc_fuzzing')"
 FE_BUF_BYTES = 65536          # 每个输入缓冲区 64 KB，按 64 KB 对齐
 FE_MAX_BUFS = 8
 FE_COMPARE_BYTES = 4096       # 一次黄金值比较的字节数（注错验证按这个大小识别要翻位的比较）
@@ -18,7 +18,7 @@ INDEX_MASK = "0x3f"           # 作索引用的寄存器取 0 到 63
 
 CHECK_STATEMENT = ("if (memcmp(state->actual, state->expected, state->bytes) != 0)\n"
                    "        memcmp_or_fail(state->actual, state->expected, "
-                   "state->bytes / sizeof(uint64_t), \"find_error: data mismatch\");")
+                   "state->bytes / sizeof(uint64_t), \"sdc-fuzzing: data mismatch\");")
 INJECT_STATEMENT = "state->actual[0] ^= 1;"
 
 
@@ -51,7 +51,7 @@ class TestSpec:
 
 def test_id_for(key: str) -> str:
     """用例名由规范化后的指令序列决定：序列相同，用例名就相同。"""
-    return "find_error_" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]
+    return "sdc_fuzzing_" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]
 
 
 def _sequence_key(items) -> str:
@@ -187,7 +187,7 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
     }
     return TestSpec(
         test_id=test_id_for(_sequence_key(items)),
-        title=f"find_error 自动生成：{function}+{offset}" if offset else f"find_error 自动生成：{function}",
+        title=f"sdc-fuzzing 自动生成：{function}+{offset}" if offset else f"sdc-fuzzing 自动生成：{function}",
         origin=origin,
         body="\n".join(lines),
         compare_bytes=FE_COMPARE_BYTES,
@@ -256,9 +256,9 @@ uint64_t fe_normalize(uint64_t value, uint64_t *const (&buffers)[FE_MAX_BUFS])
 
 
 EVIDENCE_TEMPLATE = """\
-    if (const char *fe_evidence_file = getenv("FIND_ERROR_EVIDENCE_FILE")) {{
+    if (const char *fe_evidence_file = getenv("SDC_FUZZING_EVIDENCE_FILE")) {{
         if (FILE *fe_file = fopen(fe_evidence_file, "a")) {{
-            fprintf(fe_file, "find_error evidence: {name}=%llu\\n",
+            fprintf(fe_file, "sdc-fuzzing evidence: {name}=%llu\\n",
                     (unsigned long long)shared->evidence.load());
             fclose(fe_file);
         }}
@@ -268,7 +268,7 @@ TEMPLATE = """\
 /* SPDX-License-Identifier: Apache-2.0 */
 //
 // {title}
-// 由 scripts/find_error 自动生成，请勿手工修改；重新运行 find_error 会覆盖本文件。
+// 由 scripts/sdc-fuzzing 自动生成，请勿手工修改；重新运行 sdc-fuzzing 会覆盖本文件。
 //
 // 来源
 {origin}
@@ -291,7 +291,7 @@ TEMPLATE = """\
 #else
 
 #include <sandstone.h>
-#include "find_error_inject.h"
+#include "sdc_fuzzing_inject.h"
 
 #include <chrono>
 #include <cstdint>
@@ -392,7 +392,7 @@ int fe_init(struct test *test)
 
 void fe_check(struct test *test, FeThread *state)
 {{
-#ifdef FIND_ERROR_INJECT
+#ifdef SDC_FUZZING_INJECT
     {inject}
 #endif
     {check}
@@ -404,10 +404,10 @@ void fe_check(struct test *test, FeThread *state)
             for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot)
                 if (state->bufs_a[index][slot] - base_a != state->bufs_b[index][slot] - base_b)
                     memcmp_or_fail(state->bufs_a[index] + slot, state->bufs_b[index] + slot, 1,
-                                   "find_error: pointer buffer %zu mismatch at slot %zu", index, slot);
+                                   "sdc-fuzzing: pointer buffer %zu mismatch at slot %zu", index, slot);
         }} else {{
             memcmp_or_fail(state->bufs_a[index], state->bufs_b[index], FE_BUF_BYTES / sizeof(uint64_t),
-                           "find_error: buffer %zu mismatch", index);
+                           "sdc-fuzzing: buffer %zu mismatch", index);
         }}
     }}
 }}
@@ -463,10 +463,10 @@ def render_meson(filenames: list) -> str:
     library = ""
     if filenames:
         library = """
-    if find_error_sources.length() > 0
-        find_error_lib = static_library(
-            'tests_find_error',
-            find_error_sources,
+    if sdc_fuzzing_sources.length() > 0
+        sdc_fuzzing_lib = static_library(
+            'tests_sdc_fuzzing',
+            sdc_fuzzing_sources,
             build_by_default: false,
             include_directories: [
                 framework_incdir,
@@ -484,25 +484,25 @@ def render_meson(filenames: list) -> str:
         )
 
         sandstone_tests += [
-            find_error_lib,
+            sdc_fuzzing_lib,
         ]
     endif
 """
     return ("""# Copyright 2025 Intel Corporation.
 # SPDX-License-Identifier: Apache-2.0
 #
-# find_error/: 由 scripts/find_error 自动生成的测试用例（2026-12-19 起）。
-# 请勿手工修改本文件：重新运行 find_error 会覆盖它。全部 BETA；x86-64 不参与构建。
+# sdc_fuzzing/: 由 scripts/sdc-fuzzing 自动生成的测试用例（2026-12-19 起）。
+# 请勿手工修改本文件：重新运行 sdc-fuzzing 会覆盖它。全部 BETA；x86-64 不参与构建。
 
 if host_machine.cpu_family() == 'aarch64'
-    find_error_sources = files(
+    sdc_fuzzing_sources = files(
 """ + listed + """    )
 """ + library + """endif
 """)
 
 
 def render_inject_header(enabled: bool) -> str:
-    return "#define FIND_ERROR_INJECT 1\n" if enabled else "/* find_error: 注错开关关闭 */\n"
+    return "#define SDC_FUZZING_INJECT 1\n" if enabled else "/* sdc-fuzzing: 注错开关关闭 */\n"
 
 
 def _write_if_changed(path: pathlib.Path, content: str) -> None:
@@ -515,7 +515,7 @@ def _ensure_subdir(repo: pathlib.Path) -> None:
     meson = repo / "tests" / "cpu" / "meson.build"
     text = meson.read_text(encoding="utf-8") if meson.exists() else ""
     if GEN_SUBDIR_LINE not in text:
-        addition = ("# find_error/: 从 panic 信息自动生成的测试用例（scripts/find_error）。\n"
+        addition = ("# sdc_fuzzing/: 从 panic 信息自动生成的测试用例（scripts/sdc_fuzzing）。\n"
                     f"{GEN_SUBDIR_LINE}\n")
         text = text + ("\n" if text and not text.endswith("\n\n") else "") + addition
         meson.parent.mkdir(parents=True, exist_ok=True)
@@ -535,14 +535,14 @@ def write_tests(repo: pathlib.Path, specs) -> list:
         path = directory / f"{test_id}.cpp"
         _write_if_changed(path, render(by_id[test_id]))
         written.append(path)
-    existing = sorted(p.name for p in directory.glob("find_error_*.cpp")) if directory.is_dir() else []
+    existing = sorted(p.name for p in directory.glob("sdc_fuzzing_*.cpp")) if directory.is_dir() else []
     _write_if_changed(directory / "meson.build", render_meson(existing))
-    _write_if_changed(directory / "find_error_inject.h", render_inject_header(False))
+    _write_if_changed(directory / "sdc_fuzzing_inject.h", render_inject_header(False))
     _ensure_subdir(repo)
     return written
 
 
-GENERATED_MARK = "由 scripts/find_error 自动生成"
+GENERATED_MARK = "由 scripts/sdc-fuzzing 自动生成"
 
 
 def remove_stale(repo: pathlib.Path, keep_ids) -> list:
@@ -551,7 +551,7 @@ def remove_stale(repo: pathlib.Path, keep_ids) -> list:
     directory = pathlib.Path(repo) / GEN_DIR
     removed = []
     if directory.is_dir():
-        for path in sorted(directory.glob("find_error_*.cpp")):
+        for path in sorted(directory.glob("sdc_fuzzing_*.cpp")):
             if path.stem in set(keep_ids):
                 continue
             try:
@@ -562,12 +562,12 @@ def remove_stale(repo: pathlib.Path, keep_ids) -> list:
                 path.unlink()
                 removed.append(path)
     if removed:
-        remaining = sorted(p.name for p in directory.glob("find_error_*.cpp"))
+        remaining = sorted(p.name for p in directory.glob("sdc_fuzzing_*.cpp"))
         _write_if_changed(directory / "meson.build", render_meson(remaining))
     return removed
 
 
 def write_inject_header(repo: pathlib.Path, enabled: bool) -> None:
-    path = pathlib.Path(repo) / GEN_DIR / "find_error_inject.h"
+    path = pathlib.Path(repo) / GEN_DIR / "sdc_fuzzing_inject.h"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_inject_header(enabled), encoding="utf-8")

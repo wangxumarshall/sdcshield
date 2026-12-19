@@ -1,6 +1,6 @@
-# find_error 使用说明
+# sdc-fuzzing 使用说明
 
-`find_error` 从鲲鹏 920 的内核 panic 信息出发，自动找出嫌疑指令，并在 SDCShield 里生成带压力模块的测试用例。
+`sdc-fuzzing` 从鲲鹏 920 的内核 panic 信息出发，自动找出嫌疑指令，并在 SDCShield 里生成带压力模块的测试用例。
 整条流程由固定规则完成，不依赖网络，也不依赖大模型；同样的输入永远得到同样的输出。
 
 ## 它做什么
@@ -65,20 +65,20 @@ readelf -p .rodata /usr/lib/debug/lib/modules/$(uname -r)/vmlinux | grep -m1 'Li
 
 ```console
 # 完整流程：收集、分析、生成、验证（在 SDCShield 仓库根目录下执行）
-python3 scripts/find_error/find_error.py
+python3 scripts/sdc-fuzzing
 
 # 只收集和分析，生成报告
-python3 scripts/find_error/find_error.py --stage analyze
+python3 scripts/sdc-fuzzing --stage analyze
 
 # 指定日志文件或目录（可以是目录，会递归查找）
-python3 scripts/find_error/find_error.py --input /path/to/vmcore-dmesg.txt --stage analyze
+python3 scripts/sdc-fuzzing --input /path/to/vmcore-dmesg.txt --stage analyze
 
 # 指定 vmlinux、输出目录；调整三个压力模块的强度
-python3 scripts/find_error/find_error.py --vmlinux /path/to/vmlinux --out /path/to/out \
+python3 scripts/sdc-fuzzing --vmlinux /path/to/vmlinux --out /path/to/out \
     --stores 4 --addr-checks 4 --compare-interval 20
 
 # 只生成用例，不运行验证（生成的用例未经证实，报告里会标明）
-python3 scripts/find_error/find_error.py --stage generate --no-verify
+python3 scripts/sdc-fuzzing --stage generate --no-verify
 ```
 
 常用参数：
@@ -89,7 +89,7 @@ python3 scripts/find_error/find_error.py --stage generate --no-verify
 | `--kdump-dir DIR`、`--messages PATH`、`--input PATH` | 日志来源，都可以重复给出；不给时自动查找 |
 | `--vmlinux PATH` | vmlinux 的路径；不给时自动查找 |
 | `--repo PATH` | SDCShield 仓库根目录，默认当前目录 |
-| `--out DIR` | 报告目录，默认 `<仓库>/find_error_out/<时间戳>` |
+| `--out DIR` | 报告目录，默认 `<仓库>/sdc_fuzzing_out/<时间戳>` |
 | `--force` | 记录分散在多个核上时仍然继续生成 |
 | `--stores N` | 连续写入的次数，默认 4 |
 | `--addr-checks N` | 地址比对的次数，默认 4 |
@@ -99,11 +99,11 @@ python3 scripts/find_error/find_error.py --stage generate --no-verify
 **临时文件**：验证阶段会在临时目录里写少量文件。根分区空间已满的机器上，请把临时目录指到有空间的分区：
 
 ```console
-mkdir -p /home/sdc/tmp && TMPDIR=/home/sdc/tmp python3 scripts/find_error/find_error.py
+mkdir -p /home/sdc/tmp && TMPDIR=/home/sdc/tmp python3 scripts/sdc-fuzzing
 ```
 
-**生成的用例不会自动提交到 git**：它们留在工作区的 `tests/cpu/find_error/`，同时在 `tests/cpu/meson.build`
-末尾加一行 `subdir('find_error')`。要不要入库由你决定；不想保留时删除该目录并去掉那一行即可。
+**生成的用例不会自动提交到 git**：它们留在工作区的 `tests/cpu/sdc_fuzzing/`，同时在 `tests/cpu/meson.build`
+末尾加一行 `subdir('sdc_fuzzing')`。要不要入库由你决定；不想保留时删除该目录并去掉那一行即可。
 
 ## 输出
 
@@ -116,8 +116,8 @@ mkdir -p /home/sdc/tmp && TMPDIR=/home/sdc/tmp python3 scripts/find_error/find_e
 | `generation.md` | 用例生成结果：每个用例七项检查的结果、被删除的用例及原因、跳过的记录及原因 |
 | `summary.json` | 上述内容的结构化形式 |
 
-生成的用例源码在 `<仓库>/tests/cpu/find_error/`，每个用例一个文件，文件头写明来源记录、嫌疑指令和接入的压力模块。
-目录里的 `meson.build` 也是程序生成的。**请勿手工修改这些文件**：重新运行 `find_error` 会覆盖它们。
+生成的用例源码在 `<仓库>/tests/cpu/sdc_fuzzing/`，每个用例一个文件，文件头写明来源记录、嫌疑指令和接入的压力模块。
+目录里的 `meson.build` 也是程序生成的。**请勿手工修改这些文件**：重新运行 `sdc-fuzzing` 会覆盖它们。
 
 ## 七项检查
 

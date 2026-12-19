@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""find_error：从内核 panic 信息自动生成 SDCShield 测试用例。
+"""sdc-fuzzing：从内核 panic 信息自动生成 SDCShield 测试用例。
 
 流水线：收集 -> 分析 -> 反汇编 -> 转写 -> 生成 -> 加压力 -> 验证。
 只用 Python 标准库；规则固定，不依赖网络或大模型。
@@ -13,10 +13,10 @@ import pathlib
 import sys
 
 if __package__ in (None, ""):
-    # 被当作脚本直接运行时（python3 scripts/find_error/find_error.py），把仓库根目录加入搜索路径，
+    # 被当作脚本直接运行时（python3 scripts/sdc-fuzzing），把仓库根目录加入搜索路径，
     # 再按包的方式导入，这样包内其余模块的相对导入才能成立
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-    from scripts.find_error import (analyze, census, collect, entry, generate as generate_module,
+    from scripts.sdc_fuzzing import (analyze, census, collect, entry, generate as generate_module,
                                    kernel, lift, logfiles, pressure, records, report, verify)
 else:
     from . import (analyze, census, collect, entry, generate as generate_module, kernel, lift,
@@ -25,7 +25,7 @@ else:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="find_error",
+        prog="sdc-fuzzing",
         description="从鲲鹏 920 的内核 panic 信息生成 SDCShield 测试用例",
     )
     parser.add_argument("--kdump-dir", action="append", default=[], metavar="DIR",
@@ -37,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vmlinux", metavar="PATH", help="崩溃内核的 vmlinux；不给时自动查找")
     parser.add_argument("--repo", default=".", metavar="PATH",
                         help="SDCShield 仓库根目录（默认当前目录）")
-    parser.add_argument("--out", metavar="DIR", help="报告输出目录（默认 <repo>/find_error_out/<时间戳>）")
+    parser.add_argument("--out", metavar="DIR", help="报告输出目录（默认 <repo>/sdc_fuzzing_out/<时间戳>）")
     parser.add_argument("--stage", choices=("collect", "analyze", "generate", "all"), default="all",
                         help="运行到哪一步（默认 all）")
     parser.add_argument("--force", action="store_true",
@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def default_out_dir(repo: pathlib.Path) -> pathlib.Path:
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    return repo / "find_error_out" / stamp
+    return repo / "sdc_fuzzing_out" / stamp
 
 
 def run_collect(args) -> tuple:

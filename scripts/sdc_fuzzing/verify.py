@@ -3,7 +3,7 @@
 
 注错验证是内置的，不需要另备软件：
   注错方法一  预载一个极小的替换程序，运行时接管比较函数，比较时故意翻一位
-  注错方法二  生成的用例自带编译期开关 FIND_ERROR_INJECT，打开后故意弄错一个值
+  注错方法二  生成的用例自带编译期开关 SDC_FUZZING_INJECT，打开后故意弄错一个值
 沿用的是 0102 上一直使用的两种做法。
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ import tempfile
 
 from . import generate, kernel, lift
 
-# 预载的替换程序：当比较的字节数等于环境变量 FIND_ERROR_FLIP_SIZE 时，先把第二个缓冲区
+# 预载的替换程序：当比较的字节数等于环境变量 SDC_FUZZING_FLIP_SIZE 时，先把第二个缓冲区
 # 的最后一个字节异或 1，再比较。比较由本程序自己完成，不借用系统库，避免预载时的递归问题。
 MEMCMP_SHIM_C = r"""#include <stdlib.h>
 
@@ -26,7 +26,7 @@ int memcmp(const void *a, const void *b, unsigned long n)
 {
     const unsigned char *x = (const unsigned char *)a;
     const unsigned char *y = (const unsigned char *)b;
-    const char *size_text = getenv("FIND_ERROR_FLIP_SIZE");
+    const char *size_text = getenv("SDC_FUZZING_FLIP_SIZE");
     unsigned long wanted = 0;
     if (size_text) {
         while (*size_text >= '0' && *size_text <= '9')
@@ -66,7 +66,7 @@ def shapes_in(disassembly: str) -> set:
 
 
 _RESULT_RE = re.compile(r"-\s*\{\s*test:\s*([A-Za-z0-9_]+)\s*,\s*result:\s*(\w+)")
-_EVIDENCE_RE = r"find_error evidence: {name}=([1-9][0-9]*)"
+_EVIDENCE_RE = r"sdc-fuzzing evidence: {name}=([1-9][0-9]*)"
 
 
 @dataclasses.dataclass
@@ -116,11 +116,11 @@ def _build(run, repo: pathlib.Path):
         message = str(exc)
         # ToolError 只带最后一行输出；编译错误在前面几行，这里重新取回编译器的错误行
         errors = [line.strip() for line in getattr(exc, "output", "").splitlines()
-                  if "error:" in line and "tests/cpu/find_error/" in line]
+                  if "error:" in line and "tests/cpu/sdc_fuzzing/" in line]
         detail = "；".join(dict.fromkeys(errors[:5])) or message
         return False, f"编译失败：{detail}"
     warnings = [line.strip() for line in output.splitlines()
-                if "warning:" in line and "tests/cpu/find_error/" in line]
+                if "warning:" in line and "tests/cpu/sdc_fuzzing/" in line]
     if warnings:
         return False, "生成的文件有编译警告：" + "；".join(warnings[:5])
     return True, "编译通过，生成的文件没有警告"
@@ -153,11 +153,11 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
             return results
 
         def short_run(env=None, threads=1):
-            out = pathlib.Path(tempfile.mkdtemp(prefix="find_error-gate-")) / "out.yaml"
+            out = pathlib.Path(tempfile.mkdtemp(prefix="sdc_fuzzing-gate-")) / "out.yaml"
             # “制造入口”型用例把运行证据写进这个文件（测试进程的标准输出会被框架丢弃）
             evidence_file = out.parent / "evidence.txt"
             env = dict(env or os.environ)
-            env["FIND_ERROR_EVIDENCE_FILE"] = str(evidence_file)
+            env["SDC_FUZZING_EVIDENCE_FILE"] = str(evidence_file)
             before = os.times()
             text = ""
             try:
@@ -200,13 +200,13 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
 
         # 注错方法一：预载替换程序
         try:
-            shim_dir = pathlib.Path(tempfile.mkdtemp(prefix="find_error-shim-"))
+            shim_dir = pathlib.Path(tempfile.mkdtemp(prefix="sdc_fuzzing-shim-"))
             (shim_dir / "fe_shim.c").write_text(MEMCMP_SHIM_C, encoding="utf-8")
             _run(run, ["gcc", "-shared", "-fPIC", "-o", str(shim_dir / "fe_shim.so"),
                        str(shim_dir / "fe_shim.c")])
             env = dict(os.environ)
             env["LD_PRELOAD"] = str(shim_dir / "fe_shim.so")
-            env["FIND_ERROR_FLIP_SIZE"] = str(spec.compare_bytes)
+            env["SDC_FUZZING_FLIP_SIZE"] = str(spec.compare_bytes)
             injected, _, _ = short_run(env)
             record("V4", injected == "fail",
                    "注错后用例报告了出错" if injected == "fail"

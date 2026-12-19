@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from scripts.find_error import analyze, entry, pressure, records
+from scripts.sdc_fuzzing import analyze, entry, pressure, records
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 
@@ -55,7 +55,7 @@ class EntrySpecTest(unittest.TestCase):
 class RenderTrampolineTest(unittest.TestCase):
     def test_rendered_trampoline_test_compiles_with_the_project_flags(self):
         import json, shlex, subprocess
-        from scripts.find_error import generate
+        from scripts.sdc_fuzzing import generate
         a = survivable()
         a.trigger = ("trampoline_flood", "")
         spec = entry.spec_from_trigger(a, pressure.PressureConfig())
@@ -67,7 +67,7 @@ class RenderTrampolineTest(unittest.TestCase):
                 args, directory = shlex.split(item["command"]), item["directory"]
                 break
         source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
-        (source.parent / "find_error_inject.h").write_text("/* off */\n")
+        (source.parent / "sdc_fuzzing_inject.h").write_text("/* off */\n")
         source.write_text(generate.render(spec), encoding="utf-8")
         kept, skip = [], False
         for arg in args:
@@ -93,7 +93,7 @@ class RenderTrampolineTest(unittest.TestCase):
 class RenderEntryTest(unittest.TestCase):
     def test_rendered_entry_test_compiles_with_the_project_flags(self):
         import json, shlex, subprocess
-        from scripts.find_error import generate
+        from scripts.sdc_fuzzing import generate
         spec = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
         text = generate.render(spec)
         # 缓冲区和计数都是每个工作线程一份的，跨线程只汇总证据计数：
@@ -101,7 +101,7 @@ class RenderEntryTest(unittest.TestCase):
         self.assertIn("FeThread *state = fe_thread_new();", text)
         self.assertIn("shared->evidence.fetch_add(state->bytes_read", text)
         self.assertIn("shared->evidence.load()", text)
-        self.assertIn("find_error evidence: bytes_read=%llu", text)
+        self.assertIn("sdc-fuzzing evidence: bytes_read=%llu", text)
         compile_commands = pathlib.Path("builddir/compile_commands.json")
         if not compile_commands.exists():
             self.skipTest("没有 builddir/compile_commands.json")
@@ -112,7 +112,7 @@ class RenderEntryTest(unittest.TestCase):
         else:
             self.skipTest("找不到参照的编译命令")
         source = pathlib.Path(tempfile.mkdtemp()) / f"{spec.test_id}.cpp"
-        (source.parent / "find_error_inject.h").write_text("/* off */\n")
+        (source.parent / "sdc_fuzzing_inject.h").write_text("/* off */\n")
         source.write_text(text, encoding="utf-8")
         kept, skip = [], False
         for arg in args:

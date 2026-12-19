@@ -55,7 +55,7 @@ class InstructionShapeTest(unittest.TestCase):
 
     def _gates(self, lines, shapes):
         return gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                          ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS]), ("-d", [lines])],
+                          ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", [lines])],
                          entry_kind="pinned", expect_instr="ldr", instr_shapes=shapes)
 
     def test_all_shapes_present_passes(self):
@@ -78,22 +78,31 @@ class InstructionShapeTest(unittest.TestCase):
 class EntryGateTest(unittest.TestCase):
     def test_v6_needs_evidence(self):
         g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                       ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS])],
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS])],
                       entry_kind="entry", expect_instr=None, evidence="bytes_read", body="state->bytes_read += 1;",
                       evidence_written="bytes_read")
         self.assertTrue(g[5].ok, g[5].detail)
 
     def test_v6_fails_without_evidence_line(self):
         g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                       ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS])],
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS])],
                       entry_kind="entry", expect_instr=None, evidence="bytes_read", body="state->bytes_read += 1;")
         self.assertFalse(g[5].ok)                       # 用例没有报告任何运行证据
 
 
 class GatesTest(unittest.TestCase):
+    def test_multi_thread_run_is_required_to_pass(self):
+        # 框架在一个子进程里让多个工作线程共用同一份 test->data：只做单线程运行发现不了
+        # 线程之间互相改写数据的问题，所以还要用多个线程再跑一次
+        g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+                       ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
+                       ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
+        self.assertFalse(g[2].ok)
+        self.assertIn("多线程", g[2].detail)
+
     def test_all_pass(self):
         g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                       ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS]),
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
                        ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         self.assertEqual([x.gate for x in g], ["V1", "V2", "V3", "V4", "V5", "V6", "V7"])
         self.assertTrue(all(x.ok for x in g), [(x.gate, x.detail) for x in g])
@@ -107,7 +116,7 @@ class GatesTest(unittest.TestCase):
 
     def test_injection_must_go_red(self):
         g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                       ("-o", [YAML_PASS, YAML_PASS, YAML_PASS, YAML_PASS]),
+                       ("-o", [YAML_PASS] * 6),
                        ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         self.assertTrue(g[2].ok)
         self.assertFalse(g[3].ok)
@@ -115,14 +124,14 @@ class GatesTest(unittest.TestCase):
 
     def test_missing_pinned_instruction_fails_v6(self):
         g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                       ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS]), ("-d", ["ffff80008013ae40:\tnop\n"])])
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", ["ffff80008013ae40:\tnop\n"])])
         self.assertFalse(g[5].ok)
         self.assertIn("ldr", g[5].detail)
 
     def test_v6_accepts_objdump_output_with_raw_bytes(self):
         # objdump 默认在助记符前面打印机器码字节
         g = gates_for([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                       ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS]),
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
                        ("-d", ["   138:\tb9402260 \tldr\tw0, [x19]\n   13c:\tb9400000 \tadd\tx0, x0, x1\n"])])
         self.assertTrue(g[5].ok, g[5].detail)
 
@@ -151,7 +160,7 @@ class GatesTest(unittest.TestCase):
 
     def test_v4_runs_with_preload_and_size(self):
         run = FakeRun([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                       ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         repo = pathlib.Path(tempfile.mkdtemp())
         spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x",
                                  check=generate.CHECK_STATEMENT, compare_bytes=4096)
@@ -164,7 +173,7 @@ class GatesTest(unittest.TestCase):
     def test_inject_header_restored_after_gates(self):
         repo = pathlib.Path(tempfile.mkdtemp())
         run = FakeRun([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                       ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
         spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x",
                                  check=generate.CHECK_STATEMENT, compare_bytes=4096)
         verify.run_gates(repo, spec, run=run, check_user_time=False)
@@ -179,7 +188,7 @@ class CpuTimeTest(unittest.TestCase):
         times = [type("T", (), {"children_user": 0.0, "children_system": 0.0})()]
         clock = type("Clock", (), {"children_user": user, "children_system": system})()
         script = [("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
-                  ("-o", [YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])]
+                  ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]), ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])]
         with mock.patch.object(verify.os, "times", side_effect=lambda: times.pop(0) if times else clock):
             return gates_for(script, check_user_time=True)
 
@@ -218,6 +227,29 @@ class AbnormalExitTest(unittest.TestCase):
                                  check=generate.CHECK_STATEMENT)
         gates = verify.run_gates(repo, spec, run=run, check_user_time=False)
         self.assertEqual(gates[2].detail, "结果文件里的结果是 fail")
+
+
+class MultiThreadArgumentTest(unittest.TestCase):
+    def test_second_and_last_runs_use_several_threads(self):
+        run = FakeRun([("gcc", [""]), ("--list-tests", ["find_error_abc\n"]),
+                       ("-o", [YAML_PASS, YAML_PASS, YAML_FAIL, YAML_FAIL, YAML_PASS, YAML_PASS]),
+                       ("-d", ["ffff80008013ae3c:\tldr\tx0, [x1]\n"])])
+        repo = pathlib.Path(tempfile.mkdtemp())
+        spec = generate.TestSpec(test_id="find_error_abc", title="t", origin={}, body="x",
+                                 check=generate.CHECK_STATEMENT, expect_instr="ldr",
+                                 instr_shapes=["ldr r, [r]"])
+        obj = repo / "builddir/tests/cpu/find_error/libtests_find_error.a.p/find_error_abc.cpp.o"
+        obj.parent.mkdir(parents=True)
+        obj.write_bytes(b"")
+        verify.run_gates(repo, spec, run=run, check_user_time=False)
+        runs = [argv for argv, _ in run.calls if argv[0].endswith("sdcshield") and "-o" in argv]
+        self.assertEqual(len(runs), 6)
+        self.assertNotIn("16", runs[0])                    # 第一次：全部核
+        self.assertIn("16", runs[1])                      # 第二次：16 个线程
+        self.assertNotIn("16", runs[2])                   # 注错一、注错二：全部核
+        self.assertNotIn("16", runs[3])
+        self.assertNotIn("16", runs[4])                   # 还原检查：全部核
+        self.assertIn("16", runs[5])                      # 还原检查：16 个线程
 
 
 class ShimTest(unittest.TestCase):

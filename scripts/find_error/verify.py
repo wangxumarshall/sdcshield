@@ -96,9 +96,17 @@ def _result_kind(text: str, test_id: str):
     return match.group(2) if match else None
 
 
-def _sdcshield_argv(repo: pathlib.Path, spec: generate.TestSpec, duration_ms: int, out: pathlib.Path) -> list:
-    return [str(repo / "builddir" / "sdcshield"), "--quality=-1", "-e", spec.test_id,
-            "-t", str(duration_ms), "-n", "1", "-Y", "-o", str(out)]
+def _sdcshield_argv(repo: pathlib.Path, spec: generate.TestSpec, duration_ms: int, out: pathlib.Path,
+                  threads: int = 1) -> list:
+    """threads 为 0 表示用全部核；否则用这么多个线程。"""
+    argv = [str(repo / "builddir" / "sdcshield"), "--quality=-1", "-e", spec.test_id,
+            "-t", str(duration_ms)]
+    if threads:
+        argv += ["-n", str(threads)]
+    return argv + ["-Y", "-o", str(out)]
+
+
+MULTI_THREADS = 16
 
 
 def _build(run, repo: pathlib.Path):
@@ -144,7 +152,7 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
                 skipped(gate)
             return results
 
-        def short_run(env=None):
+        def short_run(env=None, threads=1):
             out = pathlib.Path(tempfile.mkdtemp(prefix="find_error-gate-")) / "out.yaml"
             # “制造入口”型用例把运行证据写进这个文件（测试进程的标准输出会被框架丢弃）
             evidence_file = out.parent / "evidence.txt"
@@ -153,8 +161,8 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
             before = os.times()
             text = ""
             try:
-                text = _run(run, _sdcshield_argv(repo, spec, duration_ms, out), env=env,
-                            timeout=max(600, duration_ms // 1000 + 600))
+                text = _run(run, _sdcshield_argv(repo, spec, duration_ms, out, threads), env=env,
+                            timeout=max(600, duration_ms // 1000 * 6 + 120))
             except kernel.ToolError as exc:
                 # 用例报告出错、超时或异常退出时进程返回码非零：这是一道验证没通过，不是程序故障
                 if not out.exists():
@@ -169,13 +177,22 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
             return _result_kind(text, spec.test_id), cpu, text
 
         kind, cpu, run_text = short_run()
+        multi_ok, multi_detail = True, ""
+        if kind == "pass":
+            # 再用多个线程跑一次：框架在一个子进程里让多个工作线程共用同一份 test->data，
+            # 只做单线程运行发现不了线程之间互相改写数据的问题
+            multi_kind, _, multi_text = short_run(threads=MULTI_THREADS)
+            multi_ok = multi_kind == "pass"
+            multi_detail = ("" if multi_ok else
+                            f"；多线程（{MULTI_THREADS} 个线程）运行的结果是 {multi_kind}"
+                            if multi_kind else f"；多线程（{MULTI_THREADS} 个线程）运行没有正常结束：{multi_text}")
         if kind == "pass" and check_user_time and cpu < duration_ms / 2000:
             record("V3", False, f"用例通过但处理器耗时只有 {cpu:.2f} 秒，疑似没有真正运行")
             kind = None
         else:
-            record("V3", kind == "pass",
-                   "单线程运行通过" if kind == "pass"
-                   else (f"结果文件里的结果是 {kind}" if kind else (run_text or "没有结果文件")))
+            record("V3", kind == "pass" and multi_ok,
+                   "单线程和多线程运行都通过" if kind == "pass" and multi_ok
+                   else (f"结果文件里的结果是 {kind}" if kind else (run_text or "没有结果文件")) + multi_detail)
         if kind != "pass":
             for gate in ("V4", "V5", "V6", "V7"):
                 skipped(gate)
@@ -248,8 +265,9 @@ def run_gates(repo, spec: generate.TestSpec, duration_ms: int = 2000, run=kernel
         generate.write_inject_header(repo, False)
         built, detail = _build(run, repo)
         restored, _, _ = short_run() if built else (None, 0.0, "")
-        record("V7", built and restored == "pass",
-               "还原后重新编译并运行通过" if restored == "pass"
+        restored_multi, _, _ = short_run(threads=MULTI_THREADS) if built and restored == "pass" else (None, 0.0, "")
+        record("V7", built and restored == "pass" and restored_multi == "pass",
+               "还原后重新编译，单线程和多线程运行都通过" if restored == "pass" and restored_multi == "pass"
                else (f"还原后的结果是 {restored}" if built else detail))
         return results
     finally:

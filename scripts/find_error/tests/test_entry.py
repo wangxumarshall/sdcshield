@@ -96,7 +96,12 @@ class RenderEntryTest(unittest.TestCase):
         from scripts.find_error import generate
         spec = entry.spec_from_trigger(survivable(), pressure.PressureConfig())
         text = generate.render(spec)
-        self.assertIn("find_error evidence: bytes_read=", text)
+        # 缓冲区和计数都是每个工作线程一份的，跨线程只汇总证据计数：
+        # 框架在一个子进程里只调用一次初始化函数，多个工作线程共用同一个 test->data
+        self.assertIn("FeThread *state = fe_thread_new();", text)
+        self.assertIn("shared->evidence.fetch_add(state->bytes_read", text)
+        self.assertIn("shared->evidence.load()", text)
+        self.assertIn("find_error evidence: bytes_read=%llu", text)
         compile_commands = pathlib.Path("builddir/compile_commands.json")
         if not compile_commands.exists():
             self.skipTest("没有 builddir/compile_commands.json")

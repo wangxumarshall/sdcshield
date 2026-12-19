@@ -218,8 +218,8 @@ def render(spec: TestSpec) -> str:
         body=spec.body,
         inject=spec.inject,
         check=spec.check,
-        tick=pressure.p3_tick(pressure_cfg, "fe_check(test)"),
-        final=pressure.p3_final("fe_check(test)"),
+        tick=pressure.p3_tick(pressure_cfg, "fe_check(test, state)"),
+        final=pressure.p3_final("fe_check(test, state)"),
         small=SMALL_VALUE,
         buf_bytes=FE_BUF_BYTES,
         max_bufs=FE_MAX_BUFS,
@@ -237,6 +237,8 @@ def render(spec: TestSpec) -> str:
         # 运行证据：验证阶段通过环境变量指定一个文件，用例把这条路径被执行的次数记进去。
         # 框架会把测试进程的标准输出丢弃，所以不能靠打印。
         evidence_print=(EVIDENCE_TEMPLATE.format(name=spec.evidence) if spec.evidence else ""),
+        aggregate=(f"    shared->evidence.fetch_add(state->{spec.evidence}, std::memory_order_relaxed);"
+                   if spec.evidence else ""),
     )
 
 
@@ -257,7 +259,7 @@ EVIDENCE_TEMPLATE = """\
     if (const char *fe_evidence_file = getenv("FIND_ERROR_EVIDENCE_FILE")) {{
         if (FILE *fe_file = fopen(fe_evidence_file, "a")) {{
             fprintf(fe_file, "find_error evidence: {name}=%llu\\n",
-                    (unsigned long long)state->{name});
+                    (unsigned long long)shared->evidence.load());
             fclose(fe_file);
         }}
     }}"""
@@ -296,6 +298,8 @@ TEMPLATE = """\
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
+#include <atomic>
+#include <new>
 {includes}
 
 namespace {{
@@ -309,7 +313,13 @@ constexpr size_t FE_PAGE_BYTES = 4096;
 // 指针缓冲区：每个槽位都存放指向本缓冲区前半段的合法指针。装载后要当指针用的数据从这里来。
 constexpr bool FE_POINTER_BUFFERS[FE_MAX_BUFS] = {{{pointer_list}}};
 
-struct FeState {{
+// 框架在每个子进程里只调用一次初始化函数，然后让这个子进程的多个工作线程共用同一个 test->data。
+// 所以缓冲区必须每个线程自己一份，跨线程只汇总一个计数。
+struct FeShared {{                      // 整个子进程共用：只放跨线程汇总的计数
+    std::atomic<uint64_t> evidence{{0}};
+}};
+
+struct FeThread {{                     // 每个工作线程自己一份
     uint64_t *actual = nullptr;      // 指令序列的结果与压力写入区（真实值）
     uint64_t *expected = nullptr;    // 对应的黄金值
     size_t bytes = FE_COMPARE_BYTES;
@@ -320,7 +330,7 @@ struct FeState {{
 
 {normalize}
 
-void fe_release(FeState *state)
+void fe_release(FeThread *state)
 {{
     free(state->actual);
     free(state->expected);
@@ -332,16 +342,20 @@ void fe_release(FeState *state)
     state->expected = nullptr;
 }}
 
-int fe_init(struct test *test)
+FeThread *fe_thread_new()
 {{
-    auto *state = new FeState();
-    state->actual = static_cast<uint64_t *>(aligned_alloc(64, FE_COMPARE_BYTES));
-    state->expected = static_cast<uint64_t *>(aligned_alloc(64, FE_COMPARE_BYTES));
-    if (!state->actual || !state->expected) {{
+    auto *state = new (std::nothrow) FeThread();
+    if (!state)
+        return nullptr;
+    auto fail = [state]() {{
         fe_release(state);
         delete state;
-        return -ENOMEM;
-    }}
+        return nullptr;
+    }};
+    state->actual = static_cast<uint64_t *>(aligned_alloc(64, FE_COMPARE_BYTES));
+    state->expected = static_cast<uint64_t *>(aligned_alloc(64, FE_COMPARE_BYTES));
+    if (!state->actual || !state->expected)
+        return fail();
     // 两个数组初始内容相同（随机数据）；没有被写入的位置始终保持相同
     for (size_t slot = 0; slot < FE_COMPARE_BYTES / sizeof(uint64_t); ++slot)
         state->actual[slot] = random64();
@@ -349,11 +363,8 @@ int fe_init(struct test *test)
     for (size_t index = 0; index < FE_BUFS; ++index) {{
         state->bufs_a[index] = static_cast<uint64_t *>(aligned_alloc(65536, FE_BUF_BYTES));
         state->bufs_b[index] = static_cast<uint64_t *>(aligned_alloc(65536, FE_BUF_BYTES));
-        if (!state->bufs_a[index] || !state->bufs_b[index]) {{
-            fe_release(state);
-            delete state;
-            return -ENOMEM;
-        }}
+        if (!state->bufs_a[index] || !state->bufs_b[index])
+            return fail();
         if (FE_POINTER_BUFFERS[index]) {{
             // 两个缓冲区里对应的槽位指向各自缓冲区里的同一位置
             for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot) {{
@@ -367,14 +378,20 @@ int fe_init(struct test *test)
             memcpy(state->bufs_b[index], state->bufs_a[index], FE_BUF_BYTES);
         }}
     }}
-{init_extra}
-    test->data = state;
+    return state;
+}}
+
+int fe_init(struct test *test)
+{{
+    auto *shared = new (std::nothrow) FeShared();
+    if (!shared)
+        return -ENOMEM;
+    test->data = shared;
     return EXIT_SUCCESS;
 }}
 
-void fe_check(struct test *test)
+void fe_check(struct test *test, FeThread *state)
 {{
-    FeState *state = static_cast<FeState *>(test->data);
 #ifdef FIND_ERROR_INJECT
     {inject}
 #endif
@@ -397,7 +414,12 @@ void fe_check(struct test *test)
 
 int fe_run(struct test *test, int /*cpu*/)
 {{
-    FeState *state = static_cast<FeState *>(test->data);
+    FeShared *shared = static_cast<FeShared *>(test->data);
+    (void)shared;                     // 没有运行证据的用例不汇总计数
+    FeThread *state = fe_thread_new();
+    if (!state)
+        return -ENOMEM;
+{init_extra}
     {prelude}
     TEST_LOOP(test, {granularity}) {{
 {body}
@@ -405,19 +427,18 @@ int fe_run(struct test *test, int /*cpu*/)
     }}
     {final}
 {final_extra}
+{cleanup_extra}
+{aggregate}
 {evidence_print}
+    fe_release(state);
+    delete state;
     return EXIT_SUCCESS;
 }}
 
 int fe_cleanup(struct test *test)
 {{
-    FeState *state = static_cast<FeState *>(test->data);
-    if (state) {{
-{cleanup_extra}
-        fe_release(state);
-        delete state;
-        test->data = nullptr;
-    }}
+    delete static_cast<FeShared *>(test->data);
+    test->data = nullptr;
     return EXIT_SUCCESS;
 }}
 

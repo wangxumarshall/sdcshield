@@ -24,6 +24,9 @@
   - `tz`：读取一个 thermal_zone 温度文件。
 - 可选：崩溃转储目录，供日志预筛使用。
 
+随附的用例名单（`Testcase_Pool.md`）由 SVE 版本的用例组成，只能用于支持 SVE 的处理器。在其他机器上使用时，
+需要按 `Testcase_Pool.md` 里的说明，换成那台机器上能检出缺陷的用例。
+
 ## 准备配置
 
 ```console
@@ -87,7 +90,7 @@ timeout -k 30 <秒数> <sdcshield> --cpuset=<可靠池里的全部核> -e <用�
 
 干跑时可以在 `farron/state/synthetic_temp.txt` 里逐行写上温度，farron 会循环使用这些温度，不读取真实温度。
 
-启动时 farron 会把用例名单与 sdcshield 登记的用例核对一遍。名单里不属于 sdcshield 的用例会报告出来并跳过。
+启动时 farron 会把用例名单与 sdcshield 在本机能运行的用例核对一遍。名单里本机不能运行的用例会报告出来并跳过。
 
 ### status 与 report-error
 

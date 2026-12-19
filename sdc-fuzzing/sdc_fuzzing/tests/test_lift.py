@@ -137,6 +137,22 @@ class ModelCodeTest(unittest.TestCase):
         self.assertEqual(m(instr(0, "stp", "w23, w24, [sp, #48]")),
                          "*(uint32_t *)(uintptr_t)(m_sp + 48) = (uint32_t)m_x23; "
                          "*(uint32_t *)(uintptr_t)(m_sp + 52) = (uint32_t)m_x24;")
+
+    def test_signed_loads_sign_extend_in_the_model(self):
+        # ldrsb、ldrsh、ldrsw 读出的值带符号扩展。原来的模型按无符号类型读取，ldrsw 还按 64 位读 8 个字节，
+        # 与钉住的指令结果不同，生成的用例在健康核上也与黄金值不一致
+        m = lift.model_code
+        self.assertEqual(m(instr(0, "ldrsw", "x0, [x1, #8]")),
+                         "m_x0 = (uint64_t)(int64_t)*(int32_t *)(uintptr_t)(m_x1 + 8);")
+        self.assertEqual(m(instr(0, "ldrsh", "x3, [x3, x2]")),
+                         "m_x3 = (uint64_t)(int64_t)*(int16_t *)(uintptr_t)(m_x3 + m_x2);")
+        # 目的是 32 位寄存器时，符号扩展只到 32 位，写入时高 32 位清零
+        self.assertEqual(m(instr(0, "ldrsb", "w2, [x21]")),
+                         "m_x2 = (uint64_t)(uint32_t)(int32_t)*(int8_t *)(uintptr_t)(m_x21);")
+        # 无符号的装载不变
+        self.assertEqual(m(instr(0, "ldr", "w2, [x21]")), "m_x2 = *(uint32_t *)(uintptr_t)(m_x21);")
+        self.assertEqual(m(instr(0, "ldr", "x0, [x1, #8]")), "m_x0 = *(uint64_t *)(uintptr_t)(m_x1 + 8);")
+
 class NarrowRegisterTest(unittest.TestCase):
     """32 位寄存器（w）的运算指令要按 32 位形式钉住：只看低 32 位，结果的高 32 位清零。
     原来把它映射成 64 位寄存器，钉住的是 64 位形式的指令，与内核里出错的那条不是同一条指令。"""

@@ -214,12 +214,39 @@ def reg_value(rec: records.Record, reg: str):
     return rec.regs.get(reg)
 
 
-def _last_writer(window, reg, before_index):
-    """在 window[0:before_index] 里从后往前找最后一次写入 reg 的指令，返回 (下标, 指令)。"""
-    for index in range(before_index - 1, -1, -1):
-        if reg in dest_regs(window[index]):
-            return index, window[index]
+CALLEE_SAVED = {f"x{number}" for number in range(19, 29)}      # x19 到 x28：调用前后保持不变
+
+
+def _barrier(instr: "kernel.Instr"):
+    """这条指令是否切断“前面写入的寄存器值流到后面”。返回 "jump"（无条件跳转或返回）、
+    "call"（调用）或 None。条件分支在不跳转时顺序执行，寄存器的值照常流到下一条指令。"""
+    mnemonic = instr.mnemonic
+    if mnemonic in ("bl", "blr"):
+        return "call"
+    if mnemonic in ("b", "br", "ret"):
+        return "jump"
     return None
+
+
+def _search_back(window, reg, before_index):
+    """在 window[0:before_index] 里从后往前找最后一次写入 reg 的指令，只顺着顺序执行的路径找：
+    无条件跳转和返回之后的是另一段代码；调用会改写调用者保存的寄存器（x0 到 x18）。
+    返回 (下标, 指令, 阻断处的指令或 None)，前两项在没有写入指令时为 None。"""
+    for index in range(before_index - 1, -1, -1):
+        instr = window[index]
+        if reg in dest_regs(instr):
+            return index, instr, None
+        barrier = _barrier(instr)
+        if barrier == "jump" or (barrier == "call" and reg not in CALLEE_SAVED):
+            return None, None, instr
+    return None, None, None
+
+
+def _last_writer(window, reg, before_index):
+    """在 window[0:before_index] 里从后往前找最后一次写入 reg 的指令，返回 (下标, 指令)。
+    找不到，或者写入指令与后面隔着跳转、返回、调用时，返回 None。"""
+    index, instr, _ = _search_back(window, reg, before_index)
+    return (index, instr) if instr is not None else None
 
 
 def _anomalous(value: int) -> bool:
@@ -249,7 +276,15 @@ SOURCE_STORE = "写入污染或更早的损坏（需要 vmcore 才能继续追�
 def _collect_suspects(analysis, rec, victim_index, address_reg):
     found = _last_writer(analysis.window, address_reg, victim_index)
     if not found:
-        analysis.notes.append(f"窗口里找不到写入 {address_reg} 的指令")
+        _, _, barrier = _search_back(analysis.window, address_reg, victim_index)
+        if barrier is None:
+            analysis.notes.append(f"窗口里找不到写入 {address_reg} 的指令")
+        elif _barrier(barrier) == "call":
+            analysis.notes.append(f"出错指令之前隔着调用 {barrier.mnemonic} {barrier.operands}；{address_reg} 是"
+                                  f"调用者保存的寄存器，调用之后的值不由调用之前的指令决定，无法回溯")
+        else:
+            analysis.notes.append(f"出错指令之前隔着 {barrier.mnemonic} {barrier.operands}，它前面的代码不在"
+                                  f"出错指令的执行路径上，无法确定 {address_reg} 的值由哪条指令写入")
         return
     writer_index, writer = found
     if writer.mnemonic.startswith(LOADS):

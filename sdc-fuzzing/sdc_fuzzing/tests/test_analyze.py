@@ -180,6 +180,63 @@ class IndexedOperandTest(unittest.TestCase):
         self.assertTrue(any("出错地址与 x3+16 吻合" in note for note in analysis.notes), analysis.notes)
 
 
+class ControlFlowBarrierTest(unittest.TestCase):
+    """回溯“谁写入了这个寄存器”只能顺着顺序执行的路径找。
+    0104 的两条真实记录里，按地址顺序找到的写入指令其实隔着一条 ret，不在出错指令的执行路径上。"""
+
+    def analyze_window(self, window, regs, far=0x1800):
+        regs = dict(regs, sp=0xFFFF0000)
+        analysis = analyze.Analysis(
+            record=records.Record(kind=records.RecKind.OOPS, source=pathlib.Path("d"), line_no=1,
+                                  cpu=122, far=far, sp=0xFFFF0000, regs=regs),
+            victim=analyze.Victim(addr=window[-1].addr, symbol="f", frame="f+0x8/0x10", how="pc"),
+            window=window)
+        analyze.trace_fault_address(analysis, analysis.record, len(window) - 1)
+        analyze._classify_family(analysis)
+        return analysis
+
+    def test_adjacent_load_is_the_suspect(self):
+        a = self.analyze_window([instr(0x100, "ldp", "x19, x20, [sp, #16]"), instr(0x104, "ldr", "x2, [x20, x0]")],
+                                {"x20": 0x1000, "x0": 0x800})
+        self.assertEqual([(s.bad_reg, s.instr.mnemonic) for s in a.suspects], [("x20", "ldp")])
+
+    def test_return_ends_the_path(self):
+        # 0104 记录 4：ldp x19, x20, [sp, #16] 之后是 ret。ret 后面的代码是从别处跳过来的，x20 不是这条 ldp 装回来的
+        a = self.analyze_window([instr(0x100, "ldp", "x19, x20, [sp, #16]"), instr(0x104, "ret", ""),
+                                 instr(0x108, "ldr", "x2, [x20, x0]")],
+                                {"x20": 0x1000, "x0": 0x800})
+        self.assertEqual(a.suspects, [])
+        self.assertTrue(any("ret" in note and "执行路径" in note for note in a.notes), a.notes)
+        self.assertEqual(a.source_type, "未知")
+
+    def test_unconditional_branch_ends_the_path(self):
+        a = self.analyze_window([instr(0x100, "ldr", "x20, [x4]"), instr(0x104, "b", "ffff800080175be0 <f>"),
+                                 instr(0x108, "ldr", "x2, [x20, x0]")],
+                                {"x20": 0x1000, "x0": 0x800})
+        self.assertEqual(a.suspects, [])
+
+    def test_conditional_branch_keeps_the_fallthrough_path(self):
+        a = self.analyze_window([instr(0x100, "ldr", "x20, [x4]"), instr(0x104, "cbz", "x5, ffff800080175be0 <f>"),
+                                 instr(0x108, "ldr", "x2, [x20, x0]")],
+                                {"x20": 0x1000, "x0": 0x800})
+        self.assertEqual([(s.bad_reg, s.instr.mnemonic) for s in a.suspects], [("x20", "ldr")])
+
+    def test_call_clobbers_caller_saved_registers_only(self):
+        # 0104 记录 11 的形状：x1 是调用者保存的寄存器，调用之后它的值由被调用的函数决定
+        a = self.analyze_window([instr(0x100, "ldp", "x1, x19, [x4, #-48]"), instr(0x104, "bl", "ffff800080ea0c00 <__memcpy>"),
+                                 instr(0x108, "ldp", "x12, x13, [x1]")],
+                                {"x1": 0xFFFF0820}, far=0xFFFF0820)
+        self.assertTrue(any("出错地址与 x1 吻合" in note for note in a.notes), a.notes)
+        self.assertEqual(a.suspects, [])
+        self.assertTrue(any("调用" in note and "x1" in note for note in a.notes), a.notes)
+
+    def test_call_preserves_callee_saved_registers(self):
+        a = self.analyze_window([instr(0x100, "ldp", "x1, x20, [x4, #-48]"), instr(0x104, "bl", "ffff800080ea0c00 <f>"),
+                                 instr(0x108, "ldr", "x2, [x20, x0]")],
+                                {"x20": 0x1000, "x0": 0x800})
+        self.assertEqual([(s.bad_reg, s.instr.mnemonic) for s in a.suspects], [("x20", "ldp")])
+
+
 class SurvivableNotesTest(unittest.TestCase):
     def test_notes_when_no_vmlinux_and_when_function_is_unknown(self):
         a = analyze.analyze_record(survivable_record(), None)

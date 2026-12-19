@@ -314,7 +314,9 @@ def load_conf(path):
 
 
 def build_guardian(conf, engine, state_dir):
-    md = conf.get("farron", "pool_md", fallback=os.path.join(HERE, "Testcase_Pool.md"))
+    # 用例名单写相对路径时相对 farron/ 目录（配置示例就是这样写的），与启动时所在的目录无关
+    md = conf.get("farron", "pool_md", fallback="Testcase_Pool.md")
+    md = md if os.path.isabs(md) else os.path.join(HERE, md)
     total = total_cores_of(conf)
     known = set(int(x) for x in conf.get("farron", "known_faulty", fallback="").split() if x.strip())
     return Guardian(

@@ -14,7 +14,7 @@ from tempctl import TempController, TempDecision
 from pool import Pool
 from corestate import Health, Verdict, CoreStateManager
 from scheduler import Scheduler, TestEngine
-from farron import Guardian, FakeEngine, resolve_binary, check_pool, REPO_ROOT
+from farron import Guardian, FakeEngine, resolve_binary, check_pool, build_guardian, REPO_ROOT
 import logscan
 from logscan import extract_cpu_counts, scan_lines
 
@@ -270,6 +270,19 @@ class DeliveryTest(unittest.TestCase):
             check_pool(g, "/nonexistent/sdcshield")
         self.assertEqual((g.pool.active, g.pool.basic), (["movbe_sve"], ["mrn_nuke_sve"]))
         self.assertTrue(any("no_such_test" in m for m in messages), messages)
+
+    def test_pool_path_is_resolved_against_the_farron_directory(self):
+        # 配置里的用例名单写的是相对 farron/ 的路径，从仓库根目录启动时也要找得到
+        import configparser
+        conf = configparser.ConfigParser()
+        conf["farron"] = {"pool_md": "Testcase_Pool.md", "total_cores": "4"}
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(REPO_ROOT)                      # 从仓库根目录启动
+            g = build_guardian(conf, FakeEngine(), tempfile.mkdtemp())
+        finally:
+            os.chdir(old_cwd)
+        self.assertEqual(g.pool.md_path, os.path.join(REPO_ROOT, "farron", "Testcase_Pool.md"))
 
     def test_vmcore_scan_is_skipped_when_no_directory_is_configured(self):
         self.assertEqual(logscan.scan_dmesg_files(""), ({}, 0))

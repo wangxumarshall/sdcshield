@@ -51,7 +51,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 | 命令 | 作用 | 写入位置 |
 |---|---|---|
-| `python3 farron/selftest.py` | 自检：27 项单元与集成测试 | 无（只用临时目录） |
+| `python3 farron/selftest.py` | 自检：28 项单元与集成测试 | 无（只用临时目录） |
 | `python3 farron/farron.py demo` | 用合成的场景演示全过程：检出、可疑、深度测试、确诊、退役 | 无（只用临时目录） |
 | `python3 farron/farron.py run --dry-run` | 干跑：读取真实温度、做真实的日志预筛，测试部分用模拟的引擎代替 | `farron/state/` |
 | `python3 farron/farron.py run` | 真跑：调用 sdcshield 做定期测试，按 Ctrl-C 退出 | `farron/state/` |
@@ -67,7 +67,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 ```console
 $ python3 farron/selftest.py
-Ran 27 tests in 0.5s
+Ran 28 tests in 0.5s
 
 OK
 ```

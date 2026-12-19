@@ -1,0 +1,5 @@
+ffff80008013ae0c <find_busiest_group+0x104>:
+ffff80008013ae0c:	sxtw	x3, w3
+ffff80008013ae3c:	ldr	x20, [x0, w25, sxtw #3]
+ffff80008013ae44:	add	x27, x1, x20
+ffff80008013ae48:	ldr	x23, [x27, #288]

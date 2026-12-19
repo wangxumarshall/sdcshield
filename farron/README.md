@@ -51,7 +51,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 | 命令 | 作用 | 写入位置 |
 |---|---|---|
-| `python3 farron/selftest.py` | 自检：28 项单元与集成测试 | 无（只用临时目录） |
+| `python3 farron/selftest.py` | 自检：30 项单元与集成测试 | 无（只用临时目录） |
 | `python3 farron/farron.py demo` | 用合成的场景演示全过程：检出、可疑、深度测试、确诊、退役 | 无（只用临时目录） |
 | `python3 farron/farron.py run --dry-run` | 干跑：读取真实温度、做真实的日志预筛，测试部分用模拟的引擎代替 | `farron/state/` |
 | `python3 farron/farron.py run` | 真跑：调用 sdcshield 做定期测试，按 Ctrl-C 退出 | `farron/state/` |
@@ -67,7 +67,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 ```console
 $ python3 farron/selftest.py
-Ran 28 tests in 0.5s
+Ran 30 tests in 0.5s
 
 OK
 ```
@@ -166,7 +166,7 @@ farron 不直接修改应用的运行状态，它通过状态目录里的文件�
 1. **什么算检出**：结果文件里出现 `result: fail` 或 `result: crash`、`level: error`、`exit: fail` 或 `exit: crash`，
    或者控制台输出里出现 `E> `，任何一项出现即为检出。进程的退出码只作为附带信息：
    因超时被结束、又没有产生上述任何一种信号的运行，不算检出。
-2. **报错归到哪个核**：从结果文件的线程记录里找出状态为失败的线程，就是报错的核。
+2. **报错归到哪个核**：从结果文件的线程记录里找出状态为失败的记录，取其中记载的处理器编号。
 3. **已知故障核计入缺陷核的个数**：配置里 `known_faulty` 列出的核不进入可靠池，同时计入缺陷核的个数。
    在那台 128 核机器上，122 号核就属于这种情况，所以任何新的核一旦被确诊，缺陷核就是 2 个，判定为退役。
 4. **可疑级标记一直保留**：即使深度测试全部通过，曾经检出过的「核、用例」组合仍然保持最高优先级。

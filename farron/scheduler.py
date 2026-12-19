@@ -119,14 +119,25 @@ class TestEngine:
         self.cur = None
         self._console_f = None
 
-    @staticmethod
-    def parse_failed_cores(yaml_path):
-        """从 yaml threads 节提取 state: failed 的 thread 号（cpu-mask 等价提取）。"""
+    # 报错的线程记录：线程序号后面跟着它的处理器编号，再后面是 state: failed。
+    # 处理器编号取 id 里的 logical 一项；线程序号只是这个核在 --cpuset 里的位置，可靠池不是从 0 号核
+    # 连续排列时两者不相等（实测：--cpuset=5,6,7,8 时报错的是 thread 0，logical 是 5）
+    _FAILED_THREAD = re.compile(
+        r"- thread: (\S+)\s*\n\s+id: \{[^\n]*?logical: (\d+)[^\n]*\}\s*\n\s+state: failed")
+    _FAILED_THREAD_NO_ID = re.compile(r"- thread: (\d+)\s*\n\s+state: failed")
+
+    @classmethod
+    def parse_failed_cores(cls, yaml_path):
+        """从结果文件的线程记录里找出报错的处理器编号（去重，按出现的先后）。
+        记录里没有处理器编号时退回使用线程序号。"""
         if not (yaml_path and os.path.exists(yaml_path)):
             return []
-        text = open(yaml_path, errors="replace").read()
-        pat = re.compile(r"- thread: (\d+)\s*\n\s+id: \{[^\n]*\}\s*\n\s+state: failed")
-        return [int(m) for m in pat.findall(text)]
+        with open(yaml_path, errors="replace") as handle:
+            text = handle.read()
+        found = [int(logical) for _, logical in cls._FAILED_THREAD.findall(text)]
+        if not found:
+            found = [int(thread) for thread in cls._FAILED_THREAD_NO_ID.findall(text)]
+        return list(dict.fromkeys(found))
 
 
 class Scheduler:

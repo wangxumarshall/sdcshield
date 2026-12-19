@@ -284,6 +284,29 @@ class DeliveryTest(unittest.TestCase):
             os.chdir(old_cwd)
         self.assertEqual(g.pool.md_path, os.path.join(REPO_ROOT, "farron", "Testcase_Pool.md"))
 
+    def test_failed_cores_use_the_processor_number_not_the_thread_index(self):
+        # 结果文件的真实写法（交付版 sdcshield，用 --cpuset=5,6,7,8 运行）：报错的是 thread 0，处理器编号是 5。
+        # 只取线程序号会把报错算到 0 号核头上
+        yaml = ("tests:\n  threads:\n  - thread: main\n    messages: []\n"
+                "  - thread: 0\n    id: { logical: 5, package: 0, numa_node: 0, core: 2 }\n"
+                "    state: failed\n    time-to-fail: 3.8\n"
+                "  - thread: 1\n    id: { logical: 6, package: 0 }\n    loop-count: 8\n")
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
+            handle.write(yaml)
+            path = handle.name
+        self.addCleanup(os.remove, path)
+        self.assertEqual(TestEngine.parse_failed_cores(path), [5])
+
+    def test_failed_cores_are_listed_once(self):
+        # 用例重试了三次都失败：同一个核在结果文件里出现三次，只报一次
+        block = ("  - thread: {}\n    id: {{ logical: {}, package: 0 }}\n    state: failed\n"
+                 "    time-to-fail: 1.0\n")
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
+            handle.write("tests:\n  threads:\n" + block.format(0, 0) * 3 + block.format(1, 9))
+            path = handle.name
+        self.addCleanup(os.remove, path)
+        self.assertEqual(TestEngine.parse_failed_cores(path), [0, 9])
+
     def test_vmcore_scan_is_skipped_when_no_directory_is_configured(self):
         self.assertEqual(logscan.scan_dmesg_files(""), ({}, 0))
 

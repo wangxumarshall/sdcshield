@@ -1,0 +1,17 @@
+[ 104485.842920] Ignoring spurious kernel translation fault at virtual address ffff6040060997d6
+[ 104485.842931] WARNING: CPU: 179 PID: 10359 at arch/arm64/mm/fault.c:494 __do_kernel_fault+0x130/0x1b8
+[ 104485.843072] CPU: 179 PID: 10359 Comm: pmdalinux Kdump: loaded Not tainted 6.6.0-145.3.23.154.oe2403sp3.aarch64 #1
+[ 104485.843081] pc : __do_kernel_fault+0x130/0x1b8
+[ 104485.843087] sp : ffff8001de60b880
+[ 104485.843089] x29: ffff8001de60b880 x28: ffff604014586900 x27: 00000000ffffffd8
+[ 104485.843097] x23: 0000000080400009 x22: 0000000000000025 x21: ffff6040060997d6
+[ 104485.843101] x20: ffff8001de60b950 x19: 0000000096000044 x18: ffffffffffffffff
+[ 104485.843127] Call trace:
+[ 104485.843129]  __do_kernel_fault+0x130/0x1b8
+[ 104485.843146]  el1h_64_sync+0x78/0x80
+[ 104485.843152]  __memcpy+0x80/0x240
+[ 104485.843162]  seq_printf+0xc4/0xe8
+[ 104485.843172]  show_interrupts+0x1d4/0x498
+[ 104485.843182]  __arm64_sys_read+0x24/0x38
+[ 104485.843192]  invoke_syscall+0x50/0x128
+[ 104485.843202] ---[ end trace 0000000000000000 ]---

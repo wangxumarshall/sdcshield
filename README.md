@@ -481,6 +481,16 @@ ARM64 专属（`tests/cpu/neon_memcpy_cache/`），怀疑面 LSU + MMU：大窗�
 | `SDCSHIELD_MEMCPY2_PROT_EVERY` | 整数 ≥1（默认 64） | 每 N 迭代一次 mprotect 热页翻转 + 同址重拷 |
 | `SDCSHIELD_MEMCPY2_STATS` | 文件路径 | 每 worker 追加一行覆盖率（迭代/字节/跨页/锚定/regen/protect/mmu_sweeps/mmu_pages） |
 
+### sdc-fuzzing — 从 panic 信息自动生成测试用例（2026-12-19）
+
+仓库顶层有一个 `sdc-fuzzing/` 文件夹，里面是从 panic 信息自动生成测试用例的程序 `sdc-fuzzing/sdc-fuzzing`。
+它只用 Python 标准库，在鲲鹏 920 上收集内核 panic 记录，分析出嫌疑指令，反汇编后转写为 C++ 负载，
+自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
+运行方法：`python3 sdc-fuzzing/sdc-fuzzing`。需要的权限、辅助工具和输出说明见 `sdc-fuzzing/sdc_fuzzing/README.md`；
+给支持 SVE 的后续芯片做适配要做的事，见 `sdc-fuzzing/sdc_fuzzing/ADAPT_920B.md`。
+
+生成的用例质量级别为 BETA，留在工作区的 `tests/cpu/sdc_fuzzing/`，不会自动提交到 git；要不要入库由你决定。
+
 ## 运行测试
 
 ```console

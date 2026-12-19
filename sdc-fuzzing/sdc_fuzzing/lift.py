@@ -234,6 +234,7 @@ def shape(instr: kernel.Instr) -> str:
 
 
 _ACCESS_BYTES = {"uint8_t": 1, "uint16_t": 2, "uint32_t": 4, "uint64_t": 8}
+_SIGNED_ACCESS = {"ldrsb": "int8_t", "ldrsh": "int16_t", "ldrsw": "int32_t", "ldpsw": "int32_t"}
 
 
 def _access_type(instr: kernel.Instr) -> str:
@@ -244,6 +245,8 @@ def _access_type(instr: kernel.Instr) -> str:
         return "uint8_t"
     if mnemonic.startswith(("ldrh", "strh", "ldrsh")):
         return "uint16_t"
+    if mnemonic.startswith(("ldrsw", "ldpsw")):
+        return "uint32_t"                # 读 4 个字节再符号扩展到 64 位寄存器
     if registers and registers[0].startswith("w"):
         return "uint32_t"
     return "uint64_t"
@@ -290,10 +293,16 @@ def model_code(instr: kernel.Instr) -> str:
         if kind == "load":
             statements = []
             base, imm, index, extend, amount = memory_operand
+            signed = _SIGNED_ACCESS.get(instr.mnemonic)       # ldrsb、ldrsh、ldrsw：读出的值带符号扩展
             for number, reg in enumerate(registers):
                 # ldp 的第二个寄存器读的是紧挨着下一个同样宽度的值：间隔是一次访问的字节数
                 shifted = (base, imm + _ACCESS_BYTES[access] * number, index, extend, amount)
-                statements.append(f"m_{_norm(reg)} = *({access} *)(uintptr_t)({_c_address(shifted)});")
+                value = f"*({signed or access} *)(uintptr_t)({_c_address(shifted)})"
+                if signed:
+                    # 符号扩展到 64 位；目的是 32 位寄存器时只扩展到 32 位，高 32 位清零
+                    value = (f"(uint64_t)(uint32_t)(int32_t){value}" if reg.startswith("w")
+                             else f"(uint64_t)(int64_t){value}")
+                statements.append(f"m_{_norm(reg)} = {value};")
             return " ".join(statements)
         base, imm, index, extend, amount = memory_operand
         statements = []

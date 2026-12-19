@@ -1,0 +1,143 @@
+"""farron 调度器 + sdcshield 引擎封装。
+检出规则（战役 v2 演化，墙收教训内建）：
+  yaml `level: error` / `result: fail|crash` / `exit: fail|crash` / console `E> ` 任一命中 = 检出；
+  rc 仅作元数据——无信号的 rc=124/137（收尾超时墙收，mrn_reloaded 教训）不算检出。
+时长分配（规格 2-1"根据温度边界动态分配测试时长"）：
+  duration = base_ms × clamp(tail / boundary, 0.5, 2.0)——越接近边界暴露越充分。
+"""
+import os
+import re
+import signal
+import subprocess
+import time
+from dataclasses import dataclass, field
+
+from tempctl import TempDecision
+
+
+@dataclass
+class TestResult:
+    test: str
+    cores: str
+    detected: bool
+    rc: int
+    failed_cores: list = field(default_factory=list)
+    yaml_path: str = ""
+
+
+_YAML_ERR = re.compile(r"result: (fail|crash)|level: error|^exit: (fail|crash)", re.M)
+
+
+class TestEngine:
+    """sdcshield 封装：launch 后台起跑；poll 轮询（在跑返回 None）；kill 杀进程组（降载）。"""
+
+    def __init__(self, bin_path, out_dir):
+        self.bin = bin_path
+        self.out_dir = out_dir
+        os.makedirs(out_dir, exist_ok=True)
+        self.proc = None
+        self.cur = None
+        self.seq = 0
+        self._console_f = None
+
+    @property
+    def busy(self):
+        return self.proc is not None
+
+    @staticmethod
+    def line_has_error(line: str) -> bool:
+        return bool(_YAML_ERR.search(line)) or "E> " in line
+
+    def launch(self, test, cpuset, duration_ms, tag="t"):
+        self.seq += 1
+        yaml_p = os.path.join(self.out_dir, f"{tag}_{self.seq:04d}.yaml")
+        cons_p = os.path.join(self.out_dir, f"{tag}_{self.seq:04d}.console")
+        sec = duration_ms // 1000 + 15
+        argv = ["timeout", "-k", "30", str(sec), self.bin,
+                "--cpuset=" + cpuset, "-e", test, "-t", str(duration_ms), "-o", yaml_p]
+        self._console_f = open(cons_p, "w")
+        self.proc = subprocess.Popen(argv, stdout=self._console_f,
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+        self.cur = {"test": test, "cores": cpuset, "yaml": yaml_p, "console": cons_p}
+
+    def _signal(self) -> bool:
+        if self.cur is None:
+            return False
+        for p in (self.cur["yaml"], self.cur["console"]):
+            if os.path.exists(p):
+                try:
+                    with open(p, errors="replace") as f:
+                        for line in f:
+                            if self.line_has_error(line):
+                                return True
+                except OSError:
+                    pass
+        return False
+
+    def poll(self):
+        """在跑且无信号 → None；结束或有信号 → TestResult 并清位。"""
+        if self.proc is None:
+            return None
+        sig = self._signal()
+        rc = self.proc.poll()
+        if rc is None and not sig:
+            return None
+        if sig:
+            self.kill()
+            try:
+                self.proc.wait(timeout=10)
+            except Exception:
+                pass
+            rc = self.proc.returncode
+        failed = self.parse_failed_cores(self.cur["yaml"])
+        r = TestResult(self.cur["test"], self.cur["cores"], sig, rc or 0, failed,
+                       self.cur["yaml"])
+        self._close()
+        return r
+
+    def kill(self):
+        if self.proc is None:
+            return
+        try:
+            os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+        except Exception:
+            pass
+        time.sleep(1.0)
+        if self.proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+            except Exception:
+                pass
+
+    def _close(self):
+        try:
+            if self._console_f:
+                self._console_f.close()
+        except Exception:
+            pass
+        self.proc = None
+        self.cur = None
+        self._console_f = None
+
+    @staticmethod
+    def parse_failed_cores(yaml_path):
+        """从 yaml threads 节提取 state: failed 的 thread 号（cpu-mask 等价提取）。"""
+        if not (yaml_path and os.path.exists(yaml_path)):
+            return []
+        text = open(yaml_path, errors="replace").read()
+        pat = re.compile(r"- thread: (\d+)\s*\n\s+id: \{[^\n]*\}\s*\n\s+state: failed")
+        return [int(m) for m in pat.findall(text)]
+
+
+class Scheduler:
+    def __init__(self, base_ms=300000, deep_ms=600000, min_factor=0.5, max_factor=2.0):
+        self.base_ms = base_ms
+        self.deep_ms = deep_ms
+        self.min_factor = min_factor
+        self.max_factor = max_factor
+
+    def duration_ms(self, d: TempDecision) -> int:
+        if d.boundary <= 0:
+            return self.base_ms
+        f = min(self.max_factor, max(self.min_factor, d.tail / d.boundary))
+        return int(self.base_ms * f)

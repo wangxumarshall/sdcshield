@@ -406,6 +406,14 @@ sdc-fuzzing 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部�
 的规则做了检出测试（5 个用例各在全部 192 个核上运行 15 分钟，CPU179 在线），全部没有检出 SDC，
 因此这 5 个用例没有入库，已从工作区删除。生成用例的程序保留在 `sdc-fuzzing/` 文件夹里。
 
+### FARRON — 运行时 SDC 守护系统（2026-12-20）
+
+仓库顶层有一个 `farron/` 文件夹，里面是在应用运行期间不停检测 CPU 静默数据损坏的守护程序 farron：
+应用运行在可靠核上，检测用例按优先级定期巡逻，温度越界时自动降低测试负载，发现新错误时触发深度诊断，
+最后由健康分析决定是只屏蔽缺陷核，还是让整颗处理器退役。它调用本仓库构建出来的 sdcshield 运行用例。
+运行方法：先执行 `cp farron/farron.conf.example farron/farron.conf` 并按机器修改，再执行 `python3 farron/farron.py run`。
+需要的条件、全部命令和配置项见 `farron/README.md`；设计依据与实测数据见 `farron/DESIGN.md`。
+
 ### neon_920 — NEON 类输入测试收集包（172 件，2026-11-26）
 
 `tests/cpu/neon_920/`＝NEON 类输入测试的**复制快照收集包**：按 `docs/research/neon-input-inventory.md` 清单（用户指示剔除在途未完成的 L2_cache 整族，223→172，清单节已移除）自单一提交 `8581fa3f` 复制 172 件源文件——子目录镜像 `tests/cpu/` 七个原文件夹（fmov/fp64/L3_cache_920/memory-access/misc/neon_memcpy_cache/vector），`git show` 导出 cmp 机验 172/172 字节一致、原位零改动。**不接入构建**：无 meson.build、零 meson 引用（同测试 id 重复注册会破坏构建；ninja `no work to do` 实证构建图零影响）。`test_ids.txt`＝176 个测试 id（k7pattern 一文件四测试、spinlock even/odd 一文件双测试、7 个 fmov_train 同 id 双声明去重后各计 1），对照 `--quality=-1 --list-tests` 注册表 176/176 在册零缺失，且全部 NEON/标量数据面、零 `ARM64_REQUIRES` 门控——无 SVE 鲲鹏 920 主机全量可执行。运行：完整仓构建后 `--test-list-file tests/cpu/neon_920/test_ids.txt` 整包连跑或 `-e <id>` 单跑；性质与指引详见 `tests/cpu/neon_920/README.md`。

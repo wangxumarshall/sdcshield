@@ -56,3 +56,10 @@ fleet
 findings.md
 progress.md
 task_plan.md
+
+# farron：本机配置、运行状态和缓存不随仓库提交
+/farron/farron.conf
+/farron/state/
+/farron/state_perf/
+/farron/state_coperf/
+/farron/__pycache__/

@@ -1,0 +1,46 @@
+[farron]
+# farron 运行时守护的配置示例。使用时复制为同目录下的 farron.conf，再按机器修改：
+#   cp farron/farron.conf.example farron/farron.conf
+# farron.conf 记录的是本机的情况，不随仓库提交。
+
+# 处理器核数。留空则取系统报告的核数
+total_cores =
+# 已经确认有缺陷的核：直接从可靠资源池里去掉，并计入缺陷核的个数（多个用空格分开；没有就留空）
+known_faulty =
+# sdcshield 程序：写绝对路径，或相对仓库根目录的路径。默认是仓库里构建出来的程序
+sdcshield = builddir/sdcshield
+# 状态文件存放的目录（相对 farron/ 目录）
+state_dir = state
+# 用例名单（相对 farron/ 目录）
+pool_md = Testcase_Pool.md
+
+# ---- 温度控制器 ----
+# 温度来源。ipmi：用 ipmitool 读取 CPU 温度，需要能以 root 运行 ipmitool，sudo 口令放在环境变量
+#           FARRON_SUDO_PASSWORD 里，不要写进本文件；tz：读取下面的 thermal_zone 文件
+temp_source = tz
+tz_path = /sys/class/thermal/thermal_zone0/temp
+# 采样周期（秒）
+cadence_s = 5
+# 滑动窗口的样本数（5 秒 × 36 个 = 3 分钟）
+window_size = 36
+# 初始温度边界（°C）。最新一次温度超过边界就进入降载
+boundary_init = 70.0
+
+# ---- 定期测试 ----
+# 基础时长（毫秒）。实际时长随温度在它的 0.5 到 2 倍之间调整
+base_ms = 300000
+# 可疑状态下深度测试时，每个用例的时长（毫秒）
+deep_ms = 600000
+
+# ---- 日志预筛 ----
+# 查看内核日志和崩溃转储里的内核日志：某个核的报错次数达到阈值，就把它移出可靠资源池并做深度测试
+logscan_enabled = true
+logscan_threshold = 3
+# 间隔多少秒重新扫描一次
+logscan_interval_s = 600
+# 崩溃转储目录，其中每个子目录里的 vmcore-dmesg.txt 都会被扫描。留空则只扫描本次启动以来的内核日志
+vmcore_dir =
+
+# ---- 仅性能实测（perf）模式使用 ----
+# 这个核不在线时停止实测。留空则不检查
+perf_watch_core =

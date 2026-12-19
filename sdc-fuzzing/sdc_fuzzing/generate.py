@@ -13,7 +13,7 @@ GEN_SUBDIR_LINE = "subdir('sdc_fuzzing')"
 FE_BUF_BYTES = 65536          # 每个输入缓冲区 64 KB，按 64 KB 对齐
 FE_MAX_BUFS = 8
 FE_COMPARE_BYTES = 4096       # 一次黄金值比较的字节数（注错验证按这个大小识别要翻位的比较）
-SMALL_VALUE = "0x7ff8"        # 缓冲区里的值都很小，按它们算出的地址不会越界
+SMALL_VALUE = 0x7ff8          # 缓冲区里的值都很小，按它们算出的地址不会越界（有按比例放大的索引时再减小，见 small_value_for）
 INDEX_MASK = "0x3f"           # 作索引用的寄存器取 0 到 63
 
 CHECK_STATEMENT = ("if (memcmp(state->actual, state->expected, state->bytes) != 0)\n"
@@ -32,6 +32,7 @@ class TestSpec:
     body: str                          # TEST_LOOP 循环体里的代码
     check: str = CHECK_STATEMENT       # fe_check 里的一次黄金值比较
     compare_bytes: int = FE_COMPARE_BYTES
+    small_value: str = hex(SMALL_VALUE)  # 缓冲区里的值的上限（有按比例放大的索引时更小，见 small_value_for）
     entry_kind: str = "pinned"         # "pinned"（钉住指令）或 "entry"（制造入口）
     expect_instr: str | None = None
     prelude: str = ""                  # TEST_LOOP 之前的语句
@@ -84,6 +85,15 @@ def suspect_text(first, items) -> str:
     if any(item.instr.addr == first.addr for item in items):
         return text
     return text + "（与出错指令之间隔着跳转或调用，没有钉进用例；用例只钉住了出错指令所在的代码段）"
+
+
+def small_value_for(items, input_indexes) -> str:
+    """缓冲区里的值的上限。序列里算出来的值（例如装载的结果）可能被用作按比例放大的索引（如 [x20, x8, lsl #3]）：
+    0x7ff8 左移 3 位就超出了 64 KB 的缓冲区，所以上限要按放大的倍数减小，算出的地址才不会越界。
+    索引寄存器直接取输入的小随机数时（input_indexes，另有上限），不影响缓冲区里的值。"""
+    shifts = [int(mem[4] or 0) for item in items for mem in [lift.memory(item.instr)]
+              if mem and mem[2] is not None and mem[2] not in input_indexes]
+    return hex(SMALL_VALUE >> max(shifts, default=0))
 
 
 def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConfig) -> TestSpec:
@@ -220,6 +230,7 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
         origin=origin,
         body="\n".join(lines),
         compare_bytes=FE_COMPARE_BYTES,
+        small_value=small_value_for(items, index_regs),
         entry_kind="pinned",
         expect_instr=lifted.expect_instr,
         prelude=pressure.p3_decl(),
@@ -256,7 +267,7 @@ def render(spec: TestSpec) -> str:
             check=spec.check,
             tick=pressure.p3_tick(pressure_cfg, "fe_check(test, state)"),
             final=pressure.p3_final("fe_check(test, state)"),
-            small=SMALL_VALUE,
+            small=spec.small_value,
             buf_bytes=FE_BUF_BYTES,
             max_bufs=FE_MAX_BUFS,
             compare_bytes=spec.compare_bytes,

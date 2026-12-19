@@ -147,6 +147,17 @@ class ResultSlotTest(unittest.TestCase):
         spec_for([("ldr", "x1, [x0, #8]")] * 32)         # 正好用满前 32 个槽位时可以
 
 
+class ScaledIndexBoundTest(unittest.TestCase):
+    def test_loaded_offsets_are_bounded_by_the_largest_index_scale(self):
+        # 从缓冲区读出的值后面被当作按比例放大的索引：0x7ff8 左移 3 位是 0x3ffc0，超出了 64 KB 的缓冲区。
+        # 缓冲区里的值要按放大的倍数相应变小，按它算出的地址才不会越界
+        spec = spec_for([("ldr", "x8, [x0]"), ("ldr", "x2, [x20, x8, lsl #3]")])
+        self.assertIn("constexpr uint64_t FE_SMALL_VALUE = 0xfff;", generate.render(spec))
+        # 没有按比例放大的索引时，维持原来的上限
+        spec = spec_for([("ldr", "x8, [x0]"), ("ldr", "x2, [x20, x8]")])
+        self.assertIn("constexpr uint64_t FE_SMALL_VALUE = 0x7ff8;", generate.render(spec))
+
+
 class PointerChainTest(unittest.TestCase):
     def test_loaded_value_used_as_pointer_gets_pointer_filled_buffer(self):
         # 真实序列 ldr x3,[x3,x2]; ldr x1,[x3]：第一次装载得到的值要当指针用，

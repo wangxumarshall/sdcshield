@@ -158,5 +158,5 @@ mkdir -p /home/sdc/tmp && TMPDIR=/home/sdc/tmp python3 scripts/find_error/find_e
 
 ## 支持更新的鲲鹏芯片
 
-第一版只针对鲲鹏 920。给支持 SVE 的后续芯片做适配时要做的事情，见设计文档
-`docs/superpowers/specs/2026-12-18-find-error-design.md` 的第 8 节。
+第一版只针对鲲鹏 920。给支持 SVE 的后续芯片（如 920B）做适配时要做的事情，见同目录下的 `ADAPT_920B.md`。
+那份说明写了不需要改动的部分、要做的十件事、每件事改哪个文件，以及怎么判断做完。

@@ -357,7 +357,7 @@ sdcshield 启动时探测一次芯片规格（`arm64_spec_get()`：SVE/SVE2/SME/
 
 `scripts/find_error/` 是一个只用 Python 标准库的程序：在鲲鹏 920 上收集内核 panic 记录，分析出嫌疑指令，
 反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
-使用方法、需要的权限和辅助工具见 `scripts/find_error/README.md`。
+使用方法、需要的权限和辅助工具见 `scripts/find_error/README.md`；给支持 SVE 的后续芯片做适配要做的事，见 `scripts/find_error/ADAPT_920B.md`。
 
 用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1107，含 SKIP 级 1111，与引入 find_error 之前相同。
 find_error 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部通过七项验证；随后按“15 分钟内检出 SDC 才提交”

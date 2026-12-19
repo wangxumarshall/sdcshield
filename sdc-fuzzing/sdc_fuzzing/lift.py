@@ -220,6 +220,9 @@ def shape(instr: kernel.Instr) -> str:
     return f"{instr.mnemonic} {operands}".rstrip()
 
 
+_ACCESS_BYTES = {"uint8_t": 1, "uint16_t": 2, "uint32_t": 4, "uint64_t": 8}
+
+
 def _access_type(instr: kernel.Instr) -> str:
     """按助记符和寄存器名判断这次访存读写的宽度。"""
     mnemonic = instr.mnemonic
@@ -275,19 +278,19 @@ def model_code(instr: kernel.Instr) -> str:
             statements = []
             base, imm, index, extend, amount = memory_operand
             for number, reg in enumerate(registers):
-                # ldp 的第二个寄存器读的是紧挨着的下一个 8 字节
-                shifted = (base, imm + 8 * number, index, extend, amount)
+                # ldp 的第二个寄存器读的是紧挨着下一个同样宽度的值：间隔是一次访问的字节数
+                shifted = (base, imm + _ACCESS_BYTES[access] * number, index, extend, amount)
                 statements.append(f"m_{_norm(reg)} = *({access} *)(uintptr_t)({_c_address(shifted)});")
             return " ".join(statements)
         base, imm, index, extend, amount = memory_operand
         statements = []
         for number, reg in enumerate(registers):
-            # stp 的第二个寄存器写到紧挨着的下一个 8 字节
+            # stp 的第二个寄存器写到紧挨着下一个同样宽度的位置
             source = f"m_{_norm(reg)}"
             if access != "uint64_t":
                 source = f"({access}){source}"
             statements.append(f"*({access} *)(uintptr_t)"
-                              f"({_c_address((base, imm + 8 * number, index, extend, amount))}) = {source};")
+                              f"({_c_address((base, imm + _ACCESS_BYTES[access] * number, index, extend, amount))}) = {source};")
         return " ".join(statements)
     if kind == "mrs_tpidr":
         return f'asm volatile("mrs %0, tpidr_el0" : "=r"(m_{_norm(operands[0])}));'

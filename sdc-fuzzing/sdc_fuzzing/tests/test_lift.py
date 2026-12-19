@@ -127,6 +127,17 @@ class ModelCodeTest(unittest.TestCase):
                          "*(uint64_t *)(uintptr_t)(m_sp) = m_x29; "
                          "*(uint64_t *)(uintptr_t)(m_sp + 8) = m_x30;")
 
+    def test_pair_access_is_spaced_by_the_access_width(self):
+        # ldp/stp 的第二个寄存器紧挨着第一个：64 位访问间隔 8 字节，32 位访问间隔 4 字节。
+        # 原来固定按 8 字节算，ldp w 的模型读错了位置，生成的用例在健康核上也与黄金值不同
+        m = lift.model_code
+        self.assertEqual(m(instr(0, "ldp", "w0, w1, [sp, #8]")),
+                         "m_x0 = *(uint32_t *)(uintptr_t)(m_sp + 8); "
+                         "m_x1 = *(uint32_t *)(uintptr_t)(m_sp + 12);")
+        self.assertEqual(m(instr(0, "stp", "w23, w24, [sp, #48]")),
+                         "*(uint32_t *)(uintptr_t)(m_sp + 48) = (uint32_t)m_x23; "
+                         "*(uint32_t *)(uintptr_t)(m_sp + 52) = (uint32_t)m_x24;")
+
 
 if __name__ == "__main__":
     unittest.main()

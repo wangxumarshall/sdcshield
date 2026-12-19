@@ -37,11 +37,14 @@ FUTEX_WORD = "reinterpret_cast<uint32_t *>(&state->futex_word)"
 
 FUTEX_INIT = """\
     state->helper = std::thread([state] {
+        // 等待带 100 毫秒的超时：工作线程结束的那一刻，本线程可能刚检查过停止标志、还没进入等待，
+        // 清理时发出的唤醒会落空。有了超时，本线程最多再等 100 毫秒就重新检查停止标志
+        const timespec fe_wait{0, 100 * 1000 * 1000};
         for (;;) {
             while (state->futex_word.load(std::memory_order_acquire) == 0) {
                 if (state->helper_stop.load(std::memory_order_relaxed))
                     return;
-                syscall(SYS_futex, """ + FUTEX_WORD + """, FUTEX_WAIT_PRIVATE, 0, nullptr, nullptr, 0);
+                syscall(SYS_futex, """ + FUTEX_WORD + """, FUTEX_WAIT_PRIVATE, 0, &fe_wait, nullptr, 0);
             }
             state->futex_word.store(0, std::memory_order_release);
             syscall(SYS_futex, """ + FUTEX_WORD + """, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
@@ -115,7 +118,7 @@ def spec_from_trigger(analysis, cfg: pressure.PressureConfig):
         body = FUTEX_BODY
         granularity = 1 << 14
         includes = ("#include <atomic>\n#include <linux/futex.h>\n#include <sys/syscall.h>\n"
-                    "#include <thread>")
+                    "#include <thread>\n#include <time.h>")
         members = FUTEX_MEMBERS
         init_extra, cleanup_extra = FUTEX_INIT, FUTEX_CLEANUP
     elif kind == "trampoline_flood":

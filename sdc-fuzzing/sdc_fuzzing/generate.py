@@ -102,6 +102,10 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
     items = lifted.items
     # 压力模块 P1 从第 P1_BASE 个槽位开始写，并且同时写真实值和黄金值；
     # 指令序列的结果不能落到这个区域里，否则会被 P1 写成两边相同的值，不再受到检查
+    # 压力模块 P1 从第 P1_BASE 个槽位写到第 P1_BASE+stores 个槽位，不能超出比较缓冲区
+    if pressure.P1_BASE + pressure.p1_slot_count(cfg) > FE_COMPARE_BYTES // 8:
+        raise ValueError(f"--stores {cfg.stores} 太大：压力模块 P1 的写入会超出比较缓冲区"
+                         f"（{FE_COMPARE_BYTES // 8} 个槽位）")
     result_slots = sum(len(lift.writes(item.instr)) for item in items)
     if result_slots > pressure.P1_BASE:
         raise ValueError(f"指令序列的结果要占 {result_slots} 个槽位，会与压力模块 P1 的写入区"

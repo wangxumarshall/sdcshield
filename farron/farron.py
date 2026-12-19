@@ -291,15 +291,16 @@ def core_online(core: int) -> bool:
 
 
 def check_pool(g, binary):
-    """用例名单里的每个用例都应当是 sdcshield 登记过的：不存在的用例运行时只会报错，白白占用检测时间。
-    程序还不能运行时（例如干跑）跳过核对。"""
+    """用例名单里的每个用例都应当是 sdcshield 在本机能运行的：名单里没有的用例运行时只会被跳过，白白占用检测时间。
+    程序还不能运行时跳过核对。"""
     available = available_tests(binary)
     if available is None:
         g.log("无法运行 sdcshield 取得用例名单，跳过用例核对")
         return
     missing = [t for t in g.pool.active + g.pool.basic if t not in available]
     if missing:
-        g.log(f"用例名单里有 {len(missing)} 项不是 sdcshield 登记的用例，已跳过：" + " ".join(missing))
+        g.log(f"用例名单里有 {len(missing)} 项不在 sdcshield 当前可运行的用例名单里"
+              f"（没有登记，或者本机的芯片不能运行），已跳过：" + " ".join(missing))
     g.pool.active = [t for t in g.pool.active if t in available]
     g.pool.basic = [t for t in g.pool.basic if t in available]
     g.log(f"用例核对：活跃级 {len(g.pool.active)} 项，基础级 {len(g.pool.basic)} 项，均已在 sdcshield 中登记")

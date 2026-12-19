@@ -5,6 +5,7 @@ import configparser
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -283,6 +284,31 @@ class DeliveryTest(unittest.TestCase):
         finally:
             os.chdir(old_cwd)
         self.assertEqual(g.pool.md_path, os.path.join(REPO_ROOT, "farron", "Testcase_Pool.md"))
+
+    def test_engine_waits_for_the_run_to_finish_so_the_failing_core_is_known(self):
+        # 报错信号先出现，报错的核要到收尾时才写进结果文件。引擎发现信号后要让这次运行自己结束，
+        # 再读取结果；一看到信号就结束进程，就不知道该隔离哪个核
+        out_dir = tempfile.mkdtemp()
+        script = os.path.join(out_dir, "fake_sdcshield")
+        with open(script, "w") as handle:
+            handle.write("#!/bin/sh\n"
+                         "out=\"\"\n"
+                         "while [ $# -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then out=$2; shift; fi; shift; done\n"
+                         "echo 'exit: fail' > \"$out\"\n"
+                         "sleep 3\n"
+                         "printf 'tests:\\n  threads:\\n  - thread: 0\\n    id: { logical: 5 }\\n"
+                         "    state: failed\\n' >> \"$out\"\n")
+        os.chmod(script, 0o755)
+        engine = TestEngine(script, os.path.join(out_dir, "runs"), grace_seconds=20)
+        engine.launch("some_test", "5,6,7", 1000, tag="t")
+        deadline = time.time() + 15
+        result = None
+        while result is None and time.time() < deadline:
+            time.sleep(0.5)
+            result = engine.poll()
+        self.assertIsNotNone(result)
+        self.assertTrue(result.detected)
+        self.assertEqual(result.failed_cores, [5])
 
     def test_failed_cores_use_the_processor_number_not_the_thread_index(self):
         # 结果文件的真实写法（交付版 sdcshield，用 --cpuset=5,6,7,8 运行）：报错的是 thread 0，处理器编号是 5。

@@ -31,7 +31,13 @@ _YAML_ERR = re.compile(r"result: (fail|crash)|level: error|^exit: (fail|crash)",
 class TestEngine:
     """sdcshield 封装：launch 后台起跑；poll 轮询（在跑返回 None）；kill 杀进程组（降载）。"""
 
-    def __init__(self, bin_path, out_dir):
+    # 发现报错信号之后，给 sdcshield 多少秒时间自己跑完。报错发生在哪个核上，要等它收尾时才写进结果文件；
+    # 一看到信号就结束进程，结果文件里就没有这部分内容，也就无法知道该隔离哪个核（0104 实测：连续检出 9 次，
+    # 报错的核每次都是空列表）。sdcshield 在报错后会重试几次再结束，所以这段时间也是有限的
+    GRACE_SECONDS = 120
+
+    def __init__(self, bin_path, out_dir, grace_seconds=None):
+        self.grace_seconds = self.GRACE_SECONDS if grace_seconds is None else grace_seconds
         self.bin = bin_path
         self.out_dir = out_dir
         os.makedirs(out_dir, exist_ok=True)
@@ -82,12 +88,17 @@ class TestEngine:
         rc = self.proc.poll()
         if rc is None and not sig:
             return None
-        if sig:
-            self.kill()
-            try:
-                self.proc.wait(timeout=10)
-            except Exception:
-                pass
+        if sig and rc is None:
+            # 有报错信号：等它自己结束，好拿到完整的结果文件；超过给定的时间仍在运行才强制结束
+            deadline = time.time() + self.grace_seconds
+            while self.proc.poll() is None and time.time() < deadline:
+                time.sleep(0.5)
+            if self.proc.poll() is None:
+                self.kill()
+                try:
+                    self.proc.wait(timeout=10)
+                except Exception:
+                    pass
             rc = self.proc.returncode
         failed = self.parse_failed_cores(self.cur["yaml"])
         r = TestResult(self.cur["test"], self.cur["cores"], sig, rc or 0, failed,

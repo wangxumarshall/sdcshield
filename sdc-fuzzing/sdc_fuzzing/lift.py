@@ -294,16 +294,24 @@ def model_code(instr: kernel.Instr) -> str:
             statements = []
             base, imm, index, extend, amount = memory_operand
             signed = _SIGNED_ACCESS.get(instr.mnemonic)       # ldrsb、ldrsh、ldrsw：读出的值带符号扩展
-            for number, reg in enumerate(registers):
-                # ldp 的第二个寄存器读的是紧挨着下一个同样宽度的值：间隔是一次访问的字节数
-                shifted = (base, imm + _ACCESS_BYTES[access] * number, index, extend, amount)
-                value = f"*({signed or access} *)(uintptr_t)({_c_address(shifted)})"
+            # ldp 的第二个寄存器读的是紧挨着下一个同样宽度的值：间隔是一次访问的字节数
+            addresses = [_c_address((base, imm + _ACCESS_BYTES[access] * number, index, extend, amount))
+                         for number in range(len(registers))]
+            prefix = ""
+            if len(registers) > 1 and any(_norm(reg) in (base, index) for reg in registers):
+                # 目的寄存器同时是基址或索引寄存器（例如 ldp w0, w1, [x0]）：硬件用原来的寄存器值计算所有地址。
+                # 模型是逐句赋值的，必须先把地址都算出来，否则后面的地址会从已经写入的数据值那里算
+                prefix = ("uint64_t " + ", ".join(f"fe_addr{number} = ({address})"
+                                                  for number, address in enumerate(addresses)) + "; ")
+                addresses = [f"fe_addr{number}" for number in range(len(registers))]
+            for reg, address in zip(registers, addresses):
+                value = f"*({signed or access} *)(uintptr_t)({address})"
                 if signed:
                     # 符号扩展到 64 位；目的是 32 位寄存器时只扩展到 32 位，高 32 位清零
                     value = (f"(uint64_t)(uint32_t)(int32_t){value}" if reg.startswith("w")
                              else f"(uint64_t)(int64_t){value}")
                 statements.append(f"m_{_norm(reg)} = {value};")
-            return " ".join(statements)
+            return prefix + " ".join(statements)
         base, imm, index, extend, amount = memory_operand
         statements = []
         for number, reg in enumerate(registers):

@@ -147,7 +147,7 @@ mkdir -p /home/sdc/tmp && TMPDIR=/home/sdc/tmp python3 sdc-fuzzing/sdc-fuzzing
 | 机器 | 内核 | 系统 | 验证到的步骤 |
 |---|---|---|---|
 | 0102 | 6.6.0-145.3.23.154.oe2403sp3.aarch64 | openEuler 24.03 SP3 | 全部七步 |
-| 0104 | 6.6.0-159.4.13.167.oe2403sp4.aarch64 | openEuler 24.03 SP4 | 收集、分析、反汇编 |
+| 0104 | 6.6.0-159.4.13.167.oe2403sp4.aarch64 | openEuler 24.03 SP4 | 全部七步 |
 
 其他内核版本的日志格式未经确认。程序遇到认不出的记录会在报告里标为“无法识别”，然后继续处理其余记录。
 

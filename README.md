@@ -630,6 +630,7 @@ ARM64 能力：CPU 特性检测（FP/NEON/CRC32/Crypto/SVE/SVE2）、拓扑检�
 
 ## 延伸
 
+- 交付文档：[方案设计](docs/deliverable/solution-design.md) · [接口参考](docs/deliverable/interface-reference.md) · [测试报告](docs/deliverable/test-report.md) — 鲲鹏 920 系列平台的 SDC 检测方案设计（主体流程的双环迭代与 sdc-fuzzing 的两个反哺闭环）、鲲鹏 920 与鲲鹏 920B 两类处理器的配置与运行方法、三台机器上的实测结果
 - [PR 检视-修复闭环手册](docs/build-deploy-pr-ci/pr-loop.md) — 会话内 agent 自动化：push 自动开 PR → 五 bot 检视（四外部 SaaS + 本地无头 claude）→ subagent 批判性处置修复 → 循环闭环 → merge 交接（引擎 PR 由夜间 pipeline merge 门自动 squash；用户非 docs PR 人工；引擎 `scripts/pr_loop.py` + `scripts/pr_local_review.py`，双端入口 `/pr-loop` 与 `.trae/rules/pr-loop.md`）
 - [task-loop 无人值守任务闭环手册](docs/build-deploy-pr-ci/task-loop.md) — CI 红/main 审查/会话/手建 issue → agent-task 队列 → headless agent 修复/实现 → PR → 检视闭环 → merge 门（引擎 PR 六门槛自动 squash；用户非 docs PR 人工）（引擎 `scripts/task_loop.py`，nightly pipeline cron `0 23`、23:00–09:00 三泳道 + merge 门 + 软停，标签协议/泳道槽位/熔断/kill switch/部署 runbook；会话命令 `/dev-loop`；`ci_triage.py` 为过渡薄壳，历史手册见 [ci-triage.md](docs/build-deploy-pr-ci/ci-triage.md)）
 - [编写测试指南](docs/coding/writing_tests.md) — 框架处理了测试生命周期、线程模型、CPU 特性识别、RNG 等样板代码

@@ -78,7 +78,8 @@ class PoolTest(unittest.TestCase):
         for _n, cls in self.pool.active:
             classes[cls] = classes.get(cls, 0) + 1
         self.assertEqual(classes, {"sve": 38, "neon": 36, "nonsimd": 23})
-        self.assertEqual(self.pool.adapt, ["adaptive_ldp_stp", "adaptive_ldp_stp_intr",
+        self.assertEqual(self.pool.adapt, ["adaptive_ldp_stp", "adaptive_ldp_stp_0203",
+                                           "adaptive_ldp_stp_intr",
                                            "adaptive_ldp_stp_intr_l2", "adaptive_l3_sdc", "adaptive_mem_sdc"])
         self.assertEqual(len(self.pool.basic), 20)
         self.assertIn("mrn_reloaded_sve", self.pool.basic)              # 勘误后归基础级
@@ -100,7 +101,7 @@ class PoolTest(unittest.TestCase):
         for lvl, _core, _test in plan:
             counts[lvl] = counts.get(lvl, 0) + 1
         self.assertEqual(counts, {"活跃级(sve)": 38, "活跃级(neon)": 36, "活跃级(nonsimd)": 23,
-                                  "adapt 系列": 5, "基础级": 20})
+                                  "adapt 系列": 6, "基础级": 20})
         self.assertTrue(all(core == "*" for _lvl, core, _test in plan))   # 都在可靠池的全部核上运行
 
     def test_generated_tests_run_last(self):

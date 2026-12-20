@@ -396,9 +396,13 @@ ARM64 的 `vmcore_repro` 五项用例覆盖混合位宽 qspinlock、模拟调度
   分析出嫌疑指令，反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
   运行方法：`python3 sdc-fuzzing/sdc-fuzzing`。需要的权限和辅助工具见 `sdc-fuzzing/sdc_fuzzing/README.md`；
   给支持 SVE 的后续芯片做适配要做的事，见 `sdc-fuzzing/sdc_fuzzing/ADAPT_920B.md`。
-- **`sdc-fuzzing/adaptive/`**：自适应的模块化测试用例（adapt 系列）的源码，共 10 个文件（`adaptive_mem_sdc` 一组 6 个、
-  `adaptive_l3_sdc` 1 个、`adaptive_ldp_stp` 3 个），对应 5 个测试用例：
-  `adaptive_mem_sdc`、`adaptive_l3_sdc`、`adaptive_ldp_stp`、`adaptive_ldp_stp` 的 intrinsics 版本和 L2 版本。
+- **`sdc-fuzzing/adaptive/`**：自适应的模块化测试用例（adapt 系列）的源码，共 11 个文件（`adaptive_mem_sdc` 一组 6 个、
+  `adaptive_l3_sdc` 1 个、`adaptive_ldp_stp` 3 个、`adaptive_ldp_stp_0203` 1 个），对应 6 个测试用例：
+  `adaptive_mem_sdc`、`adaptive_l3_sdc`、`adaptive_ldp_stp`、`adaptive_ldp_stp` 的 intrinsics 版本和 L2 版本，
+  以及 `adaptive_ldp_stp_0203`。
+  2026-12-20 起，adapt 系列加入了 0203 的 CPU31 上检出过 SDC 的六个用例的中间负载和输入输出指令：
+  `adaptive_ldp_stp_0203` 是新增的用例（135 个组合，含只用通用寄存器的装载和存储），
+  `adaptive_mem_sdc` 追加了 `xor2`、`chase`、`gpr` 三种访存方法（组合由 36 个增加到 54 个）。
   它们由 `tests/cpu/meson.build` 和 `tests/cpu/fmov/meson.build` 引用，和其他测试用例一起编译进 SDCShield。
 
 用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1107，含 SKIP 级 1111，与引入 sdc-fuzzing 之前相同。

@@ -403,6 +403,8 @@ ARM64 的 `vmcore_repro` 五项用例覆盖混合位宽 qspinlock、模拟调度
   2026-12-20 起，adapt 系列加入了 0203 的 CPU31 上检出过 SDC 的六个用例的中间负载和输入输出指令：
   `adaptive_ldp_stp_0203` 是新增的用例（135 个组合，含只用通用寄存器的装载和存储），
   `adaptive_mem_sdc` 追加了 `xor2`、`chase`、`gpr` 三种访存方法（组合由 36 个增加到 54 个）。
+  在 0104 上验证（2026-12-20）：`adaptive_ldp_stp_0203` 的 135 个组合和 `adaptive_mem_sdc` 的 54 个组合逐个运行，全部通过；
+  八个注入开关（`ADAPTIVE_LDP_STP_0203_INJ=1..5`、`ADAPTIVE_MEM_SDC_0203_INJ=1..3`）打开后都报错，关闭时通过。
   它们由 `tests/cpu/meson.build` 和 `tests/cpu/fmov/meson.build` 引用，和其他测试用例一起编译进 SDCShield。
 
 用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1107，含 SKIP 级 1111，与引入 sdc-fuzzing 之前相同。

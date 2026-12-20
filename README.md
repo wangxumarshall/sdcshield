@@ -407,7 +407,10 @@ ARM64 的 `vmcore_repro` 五项用例覆盖混合位宽 qspinlock、模拟调度
   八个注入开关（`ADAPTIVE_LDP_STP_0203_INJ=1..5`、`ADAPTIVE_MEM_SDC_0203_INJ=1..3`）打开后都报错，关闭时通过。
   它们由 `tests/cpu/meson.build` 和 `tests/cpu/fmov/meson.build` 引用，和其他测试用例一起编译进 SDCShield。
 
-用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1107，含 SKIP 级 1111，与引入 sdc-fuzzing 之前相同。
+用例计数（0102 实测，2026-12-20，main 分支提交 `12cf39fb` 的干净构建）：默认名单 655，含 BETA 1023，含 SKIP 级 1027。
+2026-12-19 测得的数字是默认名单 641，含 BETA 1107，含 SKIP 级 1111；它测于 feat 分支的测试并入 main 之前，
+当时仓库里还有 100 个 sdc-fuzzing 生成的用例（`tests/cpu/arm64/sdc_fuzzing/`），这些用例现在不在 main 里，
+所以那组数字在 main 的干净构建上复现不出来。
 sdc-fuzzing 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部通过七项验证；随后按“15 分钟内检出 SDC 才提交”
 的规则做了检出测试（5 个用例各在全部 192 个核上运行 15 分钟，CPU179 在线），全部没有检出 SDC，
 因此这 5 个用例没有入库，已从工作区删除。生成用例的程序保留在 `sdc-fuzzing/` 文件夹里。

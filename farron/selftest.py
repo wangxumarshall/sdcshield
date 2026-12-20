@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from tempctl import TempController, TempDecision
-from pool import Pool
+from pool import Pool, class_order
 from corestate import Health, Verdict, CoreStateManager
 from scheduler import Scheduler, TestEngine
 from farron import Guardian, FakeEngine, resolve_binary, check_pool, build_guardian, REPO_ROOT
@@ -70,24 +70,59 @@ class PoolTest(unittest.TestCase):
         self.pool = Pool(MD_PATH, os.path.join(self.tmp, "state.json"))
 
     def test_seed_from_md(self):
-        self.assertEqual(len(self.pool.active), 39)
+        # 活跃级 = 0104 的 39 项 + 0102 登记册里仓库中现有的 50 项 + 0203 的 8 项（去重后 97 项）
+        names = [n for n, _cls in self.pool.active]
+        self.assertEqual(len(names), 97)
+        self.assertEqual(len(set(names)), 97)                             # 没有重复
+        classes = {}
+        for _n, cls in self.pool.active:
+            classes[cls] = classes.get(cls, 0) + 1
+        self.assertEqual(classes, {"sve": 38, "neon": 36, "nonsimd": 23})
+        self.assertEqual(self.pool.adapt, ["adaptive_ldp_stp", "adaptive_ldp_stp_intr",
+                                           "adaptive_ldp_stp_intr_l2", "adaptive_l3_sdc", "adaptive_mem_sdc"])
         self.assertEqual(len(self.pool.basic), 20)
-        self.assertIn("neon_rot_ldr_at_top_str3_checkall_sve", self.pool.active)
-        self.assertIn("mrn_reloaded_sve", self.pool.basic)   # 勘误后归基础级
+        self.assertIn("mrn_reloaded_sve", self.pool.basic)              # 勘误后归基础级
+
+    def test_class_order_follows_the_machine_instruction_sets(self):
+        # 有 SVE2 先 SVE2 类，然后 SVE 类；没有 SVE2 有 SVE 先 SVE 类；都没有先用 NEON 类；非 SIMD 类总是最后
+        order = class_order
+        self.assertEqual(order({"sve2": True, "sve": True, "neon": True}), ["sve2", "sve", "neon", "nonsimd"])
+        self.assertEqual(order({"sve2": False, "sve": True, "neon": True}), ["sve", "neon", "nonsimd"])
+        self.assertEqual(order({"sve2": False, "sve": False, "neon": True}), ["neon", "nonsimd"])
+        self.assertEqual(order({}), ["nonsimd"])
+
+    def test_round_plan_order(self):
+        # 一轮巡逻：活跃级（按机器的顺序）→ adapt 系列 → 基础级 → 生成级
+        plan = self.pool.round_plan({"sve": True, "neon": True})
+        levels = list(dict.fromkeys(lvl for lvl, _core, _test in plan))
+        self.assertEqual(levels, ["活跃级(sve)", "活跃级(neon)", "活跃级(nonsimd)", "adapt 系列", "基础级"])
+        counts = {}
+        for lvl, _core, _test in plan:
+            counts[lvl] = counts.get(lvl, 0) + 1
+        self.assertEqual(counts, {"活跃级(sve)": 38, "活跃级(neon)": 36, "活跃级(nonsimd)": 23,
+                                  "adapt 系列": 5, "基础级": 20})
+        self.assertTrue(all(core == "*" for _lvl, core, _test in plan))   # 都在可靠池的全部核上运行
+
+    def test_generated_tests_run_last(self):
+        self.pool.refresh_generated({"sdc_fuzzing_b", "sdc_fuzzing_a", "movbe_sve"})
+        self.assertEqual(self.pool.generated, ["sdc_fuzzing_a", "sdc_fuzzing_b"])
+        plan = self.pool.round_plan({"neon": True})
+        self.assertEqual([test for lvl, _c, test in plan if lvl == "生成级"], ["sdc_fuzzing_a", "sdc_fuzzing_b"])
+        self.assertEqual(plan[-1][0], "生成级")
 
     def test_mark_suspicious_and_priority(self):
         self.assertTrue(self.pool.mark_suspicious(7, "movbe_sve"))
-        self.assertFalse(self.pool.mark_suspicious(7, "movbe_sve"))   # 幂等
-        q = self.pool.priority_tests()
-        self.assertEqual(q[0], ("可疑级", "7", "movbe_sve"))           # 可疑级最优先
-        self.assertEqual(q[1][0], "活跃级")
-        self.assertEqual(q[-1][0], "基础级")
+        self.assertFalse(self.pool.mark_suspicious(7, "movbe_sve"))       # 幂等
+        self.assertEqual(self.pool.suspicious_items(), [("可疑级", 7, "movbe_sve")])
 
     def test_deep_tests_for_core(self):
         self.pool.mark_suspicious(7, "movbe_sve")
-        d = self.pool.deep_tests_for_core(7)
-        self.assertEqual(d[0], ("可疑级", "movbe_sve"))
-        self.assertEqual(len(d), 1 + 39)                              # 可疑 1 + 活跃 39
+        d = self.pool.deep_tests_for_core(7, {"sve": True, "neon": True})
+        self.assertEqual(d[0], ("可疑级", "movbe_sve"))                    # 该核的可疑级用例最优先
+        self.assertEqual(len(d), 1 + 97)                                  # 可疑 1 + 活跃级 97
+        self.assertEqual(d[1], ("活跃级(sve)", "movbe_sve"))               # 然后是活跃级，按机器的顺序
+        self.assertEqual(d[38][0], "活跃级(sve)")
+        self.assertEqual(d[39][0], "活跃级(neon)")
 
     def test_state_roundtrip(self):
         self.pool.mark_suspicious(7, "movbe_sve")
@@ -164,12 +199,14 @@ class GuardianTest(unittest.TestCase):
         cs = CoreStateManager(128, known_faulty={122}, state_path=os.path.join(tmp, "cs.json"))
         tc = TempController(window_size=36, boundary=70.0)
         sch = Scheduler(base_ms=300000, deep_ms=600000)
-        g = Guardian(eng, pool, cs, tc, sch, log_fn=lambda m: None, state_dir=tmp)
+        # 指令集固定为“只有 NEON”，测试结果不随运行自检的机器变化
+        g = Guardian(eng, pool, cs, tc, sch, log_fn=lambda m: None, state_dir=tmp,
+                     isa={"sve2": False, "sve": False, "neon": True})
         return g, eng
 
     def test_full_chain_retire(self):
         """定期测试核 7 检出 → 可疑级标记 → 深度测试再检出 → 确诊 → 122+7=2 → 退役。"""
-        g, eng = self.make(script=[(True, [7], 0), (True, [7], 0)] + [(False, [], 0)] * 39)
+        g, eng = self.make(script=[(True, [7], 0), (True, [7], 0)])
         for t in [60.0] * 250:
             g.step(t)
         self.assertEqual(g.corestate.status[7], Health.DEFECTIVE)
@@ -186,12 +223,50 @@ class GuardianTest(unittest.TestCase):
 
     def test_full_chain_clean_returns(self):
         """深度测试全净 → 核返回可靠池，继续在线定期测试。"""
-        g, eng = self.make(script=[(True, [7], 0)] + [(False, [], 0)] * 40)
-        for t in [60.0] * 250:
+        g, eng = self.make(script=[(True, [7], 0)], auto=2)      # 之后的每次运行都在第 2 次轮询时干净结束
+        for t in [60.0] * 2000:
             g.step(t)
         self.assertEqual(g.corestate.status[7], Health.RELIABLE)
         self.assertIn(7, g.corestate.reliable_pool())
         self.assertEqual(g.state, "online")
+
+    def test_patrol_goes_through_the_whole_plan_then_calls_sdc_fuzzing(self):
+        # 一轮巡逻里所有用例都没有检出 → 调用 sdc-fuzzing 生成新用例 → 生成的用例排在下一轮的最后
+        import unittest.mock as mock
+        tmp = tempfile.mkdtemp(prefix="farron_gen_")
+        script = os.path.join(tmp, "fake_sdc_fuzzing")
+        with open(script, "w") as handle:
+            handle.write("#!/bin/sh\necho '生成 1 个用例，保留 1 个'\n")
+        os.chmod(script, 0o755)
+        g, eng = self.make(auto=1)
+        g.generator = {"enabled": True, "cooldown_s": 0, "timeout_s": 60, "binary": "/nonexistent",
+                       "script": script}
+        with mock.patch("farron.available_tests", return_value={"sdc_fuzzing_new"}):
+            for _t in range(3):
+                g.step(60.0)
+            # 每一步运行完一项就启动下一项：先是 NEON 类（本机没有 SVE），按名单顺序
+            self.assertEqual([c[0] for c in eng.calls], ["movbe_dump_probe_x", "movbe_dump"])
+            g.next_item()                                                      # 先建立本轮的计划
+            g.plan_pos = len(g.plan)                                          # 假装这一轮的计划已经走完
+            eng.calls.clear()
+            self.assertIsNone(g.next_item())
+            self.assertIsNotNone(g.generation)                                  # 开始生成
+            g.generation["proc"].wait(timeout=10)                                # 等这个模拟的生成程序结束
+            g.step(60.0)
+        self.assertIsNone(g.generation)
+        self.assertEqual(g.pool.generated, ["sdc_fuzzing_new"])
+        self.assertEqual(g.pool.round_plan(g.isa)[-1], ("生成级", "*", "sdc_fuzzing_new"))
+
+    def test_generation_is_skipped_when_disabled_or_too_soon(self):
+        g, _eng = self.make(auto=1)
+        self.assertIsNone(g.start_generation())                                 # 没有配置：不生成
+        g.generator = {"enabled": False, "cooldown_s": 0, "timeout_s": 60, "binary": "x"}
+        g.start_generation()
+        self.assertIsNone(g.generation)                                         # 关闭：不生成
+        g.generator = {"enabled": True, "cooldown_s": 3600, "timeout_s": 60, "binary": "x"}
+        g.last_generation_time = time.time() - 10
+        g.start_generation()
+        self.assertIsNone(g.generation)                                         # 距上次生成不到一小时：不生成
 
     def test_derating_pauses_and_resumes(self):
         g, eng = self.make(auto=999)      # 测试永不完成
@@ -259,18 +334,19 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(resolve_binary(conf), "/opt/sdc/bin/sdcshield")
 
     def test_pool_entries_missing_from_sdcshield_are_skipped(self):
-        # 名单里有 sdcshield 不认识的用例时：报告出来并跳过，其余照常使用
-        g = Guardian(FakeEngine(), FakeEngine, __import__("corestate").CoreStateManager(4),
-                     __import__("tempctl").TempController(), __import__("scheduler").Scheduler(),
-                     log_fn=lambda _m: None, state_dir=tempfile.mkdtemp())
-        g.pool.active, g.pool.basic = ["movbe_sve", "no_such_test"], ["mrn_nuke_sve"]
+        # 名单里有本机不能运行的用例时：报告出来并跳过，其余照常使用
+        tmp = tempfile.mkdtemp()
+        g = Guardian(FakeEngine(), Pool(MD_PATH, os.path.join(tmp, "state.json")), CoreStateManager(4),
+                     TempController(), Scheduler(), log_fn=lambda _m: None, state_dir=tmp)
+        g.pool.active, g.pool.adapt, g.pool.basic = [("movbe_sve", "sve"), ("no_such_test", "neon")], ["no_such_adapt"], ["mrn_nuke_sve"]
         messages = []
         g.log = messages.append
         import unittest.mock as mock
         with mock.patch("farron.available_tests", return_value={"movbe_sve", "mrn_nuke_sve"}):
             check_pool(g, "/nonexistent/sdcshield")
-        self.assertEqual((g.pool.active, g.pool.basic), (["movbe_sve"], ["mrn_nuke_sve"]))
-        self.assertTrue(any("no_such_test" in m for m in messages), messages)
+        self.assertEqual(g.pool.active, [("movbe_sve", "sve")])
+        self.assertEqual((g.pool.adapt, g.pool.basic), ([], ["mrn_nuke_sve"]))
+        self.assertTrue(any("no_such_test" in m and "no_such_adapt" in m for m in messages), messages)
 
     def test_pool_path_is_resolved_against_the_farron_directory(self):
         # 配置里的用例名单写的是相对 farron/ 的路径，从仓库根目录启动时也要找得到

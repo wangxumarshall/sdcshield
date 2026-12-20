@@ -9,7 +9,13 @@
 ## 它做什么
 
 1. **可靠资源池**：把核分成可靠、可疑、缺陷、已屏蔽四种状态。可靠核的名单写到状态文件里，供应用和编排脚本使用。
-2. **定期测试**：按优先级（可疑级优先，其次活跃级，最后基础级）轮流运行 SDCShield 的用例。一次定期测试让可靠池里的全部核同时运行同一个用例。
+2. **定期测试**：每一轮巡逻按下面的顺序轮流运行 SDCShield 的用例，可疑级（曾经在某个核上报错的用例）始终排在最前面。
+   一次定期测试让可靠池里的全部核同时运行同一个用例。顺序是：
+   1. 先探测机器支持哪种指令集。有 SVE2 先用 SVE2 类的用例；没有 SVE2、有 SVE 先用 SVE 类的用例；
+      连 SVE 也没有，先用 NEON 类的用例。NEON 类都没有检出，再用非 SIMD 类的用例。这四种类别合起来是活跃级。
+   2. 活跃级都没有检出，用 adapt 系列的全部用例。
+   3. 还没有检出，用基础级的用例。
+   4. 以上都没有检出，调用 sdc-fuzzing 根据这台机器的 panic 记录生成新的用例，在下一轮巡逻里使用它们。
 3. **温度控制**：定期采样温度并维护一条自适应的温度边界。最新温度超过边界时降低测试负载（停止当前测试、暂不发起新测试），温度回落后自动恢复。
 4. **可疑状态**：定期测试发现某个核报错，就把「这个用例、这个核」标记为可疑级并保存下来，然后对这个核做深度测试。
 5. **健康分析**：深度测试再次报错就判定为缺陷核。缺陷核少于 2 个时只屏蔽缺陷核，其余的核回到可靠池；2 个或更多时判定整颗处理器退役。
@@ -23,9 +29,11 @@
   - `ipmi`：通过 `ipmitool` 读取 CPU 温度，需要能以 root 身份运行 `sudo ipmitool sensor list`；
   - `tz`：读取一个 thermal_zone 温度文件。
 - 可选：崩溃转储目录，供日志预筛使用。
+- 可选：仓库里的 sdc-fuzzing（已经在仓库里，不需要另外安装），供所有现成的用例都没有检出时生成新用例。
 
-随附的用例名单（`Testcase_Pool.md`）由 SVE 版本的用例组成，只能用于支持 SVE 的处理器。在其他机器上使用时，
-需要按 `Testcase_Pool.md` 里的说明，换成那台机器上能检出缺陷的用例。
+随附的用例名单（`Testcase_Pool.md`）收录了三台机器上真实检出过 SDC 的用例，共 97 个，按使用的指令分成四类：
+SVE2 类 0 个，SVE 类 38 个，NEON 类 36 个，非 SIMD 类 23 个。每台机器只运行自己支持的类别；
+换到别的机器时，可以按 `Testcase_Pool.md` 里的格式加入那台机器上能检出缺陷的用例。
 
 ## 准备配置
 
@@ -51,7 +59,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 | 命令 | 作用 | 写入位置 |
 |---|---|---|
-| `python3 farron/selftest.py` | 自检：31 项单元与集成测试 | 无（只用临时目录） |
+| `python3 farron/selftest.py` | 自检：36 项单元与集成测试 | 无（只用临时目录） |
 | `python3 farron/farron.py demo` | 用合成的场景演示全过程：检出、可疑、深度测试、确诊、退役 | 无（只用临时目录） |
 | `python3 farron/farron.py run --dry-run` | 干跑：读取真实温度、做真实的日志预筛，测试部分用模拟的引擎代替 | `farron/state/` |
 | `python3 farron/farron.py run` | 真跑：调用 sdcshield 做定期测试，按 Ctrl-C 退出 | `farron/state/` |
@@ -67,7 +75,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 ```console
 $ python3 farron/selftest.py
-Ran 31 tests in 1.5s
+Ran 36 tests in 4.1s
 
 OK
 ```
@@ -82,13 +90,18 @@ $ python3 farron/farron.py run              # 再真跑
 真跑时，一次定期测试是这样执行的：
 
 ```console
-<sdcshield> --cpuset=<可靠池里的全部核> -e <用例> -t <时长毫秒> -o <结果文件>
+<sdcshield> --quality=-1 --cpuset=<可靠池里的全部核> -e <用例> -t <时长毫秒> -o <结果文件>
 ```
 
 也就是可靠池里的全部核同时运行同一个用例。深度测试则只在可疑的那一个核上运行。每次运行的
 结果文件和控制台输出成对保存在 `farron/state/runs/` 里，可以事后复查。
+运行时带上 `--quality=-1`：名单里有不少用例属于 BETA 级别，不带这个参数时 sdcshield 会把它们当作通过而不运行。
 一次运行没有报错信号时，最多运行「测试时长加 15 秒」；有报错信号时，farron 会等这次运行自己结束（最多 120 秒），
 因为报错发生在哪个核上要等运行收尾时才写进结果文件。
+
+一轮巡逻里所有用例都没有检出时，farron 调用 sdc-fuzzing 为这台机器生成新的用例。sdc-fuzzing 读取这台机器的 panic 记录，
+需要能读到内核日志（通常要有 root 权限）；读不到记录时它生成不出用例，farron 会在下一轮巡逻结束时再试，
+两次调用之间至少间隔 `generate_cooldown_s` 秒。生成过程包含编译，期间 farron 不发起别的测试。
 
 干跑时可以在 `farron/state/synthetic_temp.txt` 里逐行写上温度，farron 会循环使用这些温度，不读取真实温度。
 
@@ -152,6 +165,9 @@ farron 不直接修改应用的运行状态，它通过状态目录里的文件�
 | `logscan_threshold` | 3 | 同一个核的报错达到这个次数，就移出可靠池 |
 | `logscan_interval_s` | 600 | 日志预筛的间隔（秒） |
 | `vmcore_dir` | 空 | 崩溃转储目录 |
+| `generate_enabled` | true | 所有现成的用例都没有检出时，是否调用 sdc-fuzzing 生成新用例 |
+| `generate_cooldown_s` | 21600 | 两次调用 sdc-fuzzing 之间至少间隔的秒数 |
+| `generate_timeout_s` | 7200 | 一次调用 sdc-fuzzing 最多运行多少秒 |
 | `perf_watch_core` | 空 | 只用于 `perf`：这个核不在线时停止实测 |
 
 `farron.conf.example` 里给出了每一项的示例和说明。
@@ -160,7 +176,7 @@ farron 不直接修改应用的运行状态，它通过状态目录里的文件�
 
 | 目录 | 属于 | 内容 |
 |---|---|---|
-| `farron/state/` | `run` | `state.json`（可疑级标记）、`corestate.json`（每个核的状态）、`reliable_pool.txt`、`derating.flag`、`pending_events.json`、`runs/`（每次测试的结果文件和控制台输出） |
+| `farron/state/` | `run` | `state.json`（可疑级标记）、`corestate.json`（每个核的状态）、`reliable_pool.txt`、`derating.flag`、`pending_events.json`、`runs/`（每次测试的结果文件和控制台输出）、`sdc-fuzzing.log` 与 `sdc-fuzzing-<时间>/`（调用 sdc-fuzzing 的日志和它的输出） |
 | `farron/state_perf/` | `perf` | 同上，另有 `farron.log` 和 `PERF_RESULT.txt` |
 
 ## 判定规则

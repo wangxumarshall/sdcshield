@@ -60,7 +60,9 @@ class TestEngine:
         cons_p = os.path.join(self.out_dir, f"{tag}_{self.seq:04d}.console")
         # 不再套一层 timeout 命令：它按“测试时长加 15 秒”限时，而报错后的重试需要更久，
         # 进程被它结束时报错发生在哪个核上还没有写进结果文件（0104 实测）。时限由 poll 掌握
-        argv = [self.bin, "--cpuset=" + cpuset, "-e", test, "-t", str(duration_ms), "-o", yaml_p]
+        # --quality=-1：名单里有 BETA 级别的用例（0203 系列、sdc-fuzzing 生成的用例都是），
+        # 不加这个参数时 sdcshield 会把它们当作通过而不运行
+        argv = [self.bin, "--quality=-1", "--cpuset=" + cpuset, "-e", test, "-t", str(duration_ms), "-o", yaml_p]
         self._console_f = open(cons_p, "w")
         self.proc = subprocess.Popen(argv, stdout=self._console_f,
                                      stderr=subprocess.STDOUT, start_new_session=True)

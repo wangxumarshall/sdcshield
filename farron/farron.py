@@ -19,13 +19,14 @@ import argparse
 import configparser
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tempctl import TempController
-from pool import Pool
+from pool import Pool, class_order, detect_isa
 from corestate import Health, Verdict, CoreStateManager
 from scheduler import Scheduler, TestEngine, TestResult
 import logscan
@@ -95,7 +96,7 @@ class FakeEngine:
 
 class Guardian:
     def __init__(self, engine, pool, corestate, tempctl, scheduler,
-                 log_fn=print, state_dir=os.path.join(HERE, "state")):
+                 log_fn=print, state_dir=os.path.join(HERE, "state"), isa=None, generator=None):
         self.engine = engine
         self.pool = pool
         self.corestate = corestate
@@ -104,7 +105,13 @@ class Guardian:
         self.log_fn = log_fn
         self.state_dir = state_dir
         self.state = "online"          # online | deep_testing | retired
-        self.pq_index = 0
+        self.isa = isa if isa is not None else detect_isa()
+        self.generator = generator      # None 表示不调用 sdc-fuzzing；否则是 start_generation 所需的配置
+        self.generation = None          # 正在运行的 sdc-fuzzing 进程及其起始时间、日志文件
+        self.susp_index = 0
+        self.plan = None                # 本轮巡逻的计划：[(级别, 核, 用例)]
+        self.plan_pos = 0
+        self.last_generation_time = 0.0
         self.deep_core = None
         self.deep_queue = []
         self.deep_hit = False
@@ -126,10 +133,15 @@ class Guardian:
             if self.engine.busy:
                 self.engine.kill()
                 self.log(f"降载：终止测试负载（{d.tail:.1f}°C > 边界 {d.boundary:.1f}°C），等待回落")
+            if self.generation is not None:
+                self._stop_generation("降载")
             return
         if d.adapted:
             self.log(f"边界自适应：窗口过半高于边界 → 边界抬至 {d.boundary:.1f}°C（避免频繁降载）")
         if self.state == "retired":
+            return
+        if self.generation is not None:
+            self._poll_generation()
             return
         if self.state == "online":
             self._online(d)
@@ -143,23 +155,98 @@ class Guardian:
             if r:
                 self._periodic_result(r)
             return
-        q = self.pool.priority_tests()
-        if not q:
+        item = self.next_item()
+        if item is None:
             return
-        for _ in range(len(q)):
-            lvl, core, test = q[self.pq_index % len(q)]
-            self.pq_index += 1
-            if core == "*":
-                cs = ",".join(str(c) for c in self.corestate.reliable_pool())
-                break
-            if self.corestate.status.get(int(core)) == Health.RELIABLE:
-                cs = str(core)
-                break
+        lvl, core, test = item
+        if core == "*":
+            cs = ",".join(str(c) for c in self.corestate.reliable_pool())
         else:
-            return
+            cs = str(core)
         dur = self.scheduler.duration_ms(d)
         self.engine.launch(test, cs, dur, tag="p")
         self.log(f"定期测试[{lvl}] {test} @cpuset={cs if len(cs) < 24 else cs[:21] + '...'} dur={dur}ms")
+
+    def next_item(self):
+        """下一个要运行的用例。可疑级始终最优先；其余按本轮巡逻计划依次进行。
+        一轮巡逻的计划走完（这一轮没有任何检出）时，先调用 sdc-fuzzing 为这台机器生成用例。"""
+        suspicious = self.pool.suspicious_items()
+        if suspicious:
+            item = suspicious[self.susp_index % len(suspicious)]
+            self.susp_index += 1
+            if item[1] == "*" or self.corestate.status.get(int(item[1])) == Health.RELIABLE:
+                return item
+        if self.plan is None:
+            self.plan = self.pool.round_plan(self.isa)
+            self.plan_pos = 0
+            counts = {}
+            for lvl, _core, _test in self.plan:
+                counts[lvl] = counts.get(lvl, 0) + 1
+            self.log("开始一轮巡逻：" + "，".join(f"{lvl} {n} 项" for lvl, n in counts.items()))
+        if self.plan_pos < len(self.plan):
+            item = self.plan[self.plan_pos]
+            self.plan_pos += 1
+            return item
+        # 一轮走完也没有检出
+        self.plan = None
+        self.log("这一轮的所有用例都没有检出")
+        self.start_generation()
+        return None
+
+    def start_generation(self):
+        """所有现成的用例都没有检出时，让 sdc-fuzzing 根据这台机器的 panic 记录生成新的用例。
+        它在后台运行，期间不发起别的测试；两台调用之间至少间隔配置的时间。"""
+        cfg = self.generator
+        if not cfg or not cfg.get("enabled"):
+            return
+        if time.time() - self.last_generation_time < cfg.get("cooldown_s", 21600):
+            return
+        script = cfg.get("script") or os.path.join(REPO_ROOT, "sdc-fuzzing", "sdc-fuzzing")
+        if not os.path.exists(script):
+            self.log(f"没有找到 sdc-fuzzing 程序（{script}），不能生成新用例")
+            return
+        out_dir = os.path.join(self.state_dir, "sdc-fuzzing-" + time.strftime("%Y%m%d-%H%M%S"))
+        log_path = os.path.join(self.state_dir, "sdc-fuzzing.log")
+        log = open(log_path, "a", buffering=1)
+        log.write(f"\n===== {time.strftime('%F %T')} 开始生成 =====\n")
+        self.last_generation_time = time.time()
+        self.generation = {"proc": subprocess.Popen(
+            [sys.executable, script, "--stage", "all", "--out", out_dir], cwd=REPO_ROOT,
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True),
+            "started": time.time(), "log": log, "log_path": log_path}
+        self.log(f"调用 sdc-fuzzing 为这台机器生成新的测试用例（输出目录 {out_dir}，日志 {log_path}）")
+
+    def _poll_generation(self):
+        proc, started, log = (self.generation[k] for k in ("proc", "started", "log"))
+        if proc.poll() is None:
+            if time.time() - started > self.generator.get("timeout_s", 7200):
+                self._stop_generation("超过限定的时间")
+            return
+        log.close()
+        self.generation = None
+        available = available_tests(self.generator["binary"])
+        before = set(self.pool.generated)
+        self.pool.refresh_generated(available)
+        self.log(f"sdc-fuzzing 结束（退出码 {proc.returncode}，用时 {int(time.time() - started)} 秒）。"
+                 f"sdcshield 现在登记的生成用例 {len(self.pool.generated)} 个"
+                 + ("" if before == set(self.pool.generated) else "（名单有变化，下一轮巡逻会用上）"))
+
+    def _stop_generation(self, reason):
+        proc, log = self.generation["proc"], self.generation["log"]
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=30)
+        except Exception:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except OSError:
+                pass
+        log.close()
+        self.generation = None
+        self.log(f"已停止 sdc-fuzzing（{reason}）")
 
     def _periodic_result(self, r):
         if not r.detected:
@@ -175,10 +262,10 @@ class Guardian:
         if entered:
             self.events.append({"type": "periodic_catch", "ts": time.time(),
                                 "test": r.test, "cores": list(r.failed_cores)})
-            self.deep_queue = self.pool.deep_tests_for_core(self.deep_core)
+            self.deep_queue = self.pool.deep_tests_for_core(self.deep_core, self.isa)
             self.deep_hit = False
             self.state = "deep_testing"
-            self.log(f"进入可疑状态：核 {self.deep_core} 深度测试 {len(self.deep_queue)} 项（可疑级+活跃级）")
+            self.log(f"进入可疑状态：核 {self.deep_core} 深度测试 {len(self.deep_queue)} 项（可疑级，然后是活跃级）")
 
     # ---- 可疑状态：深度测试 + 健康分析（3）----
     def _deep(self, d):
@@ -241,7 +328,7 @@ class Guardian:
             self.corestate.flag_suspicious(int(c))
             if self.corestate.status.get(int(c)) == Health.SUSPICIOUS and self.state == "online":
                 self.deep_core = int(c)
-                self.deep_queue = self.pool.deep_tests_for_core(int(c))
+                self.deep_queue = self.pool.deep_tests_for_core(int(c), self.isa)
                 self.deep_hit = False
                 self.state = "deep_testing"
                 self.log(f"应用报错钩子：核 {c} 进入可疑状态，深度测试 {len(self.deep_queue)} 项")
@@ -297,13 +384,16 @@ def check_pool(g, binary):
     if available is None:
         g.log("无法运行 sdcshield 取得用例名单，跳过用例核对")
         return
-    missing = [t for t in g.pool.active + g.pool.basic if t not in available]
+    names = [t for t, _cls in g.pool.active] + g.pool.adapt + g.pool.basic
+    missing = [t for t in names if t not in available]
     if missing:
         g.log(f"用例名单里有 {len(missing)} 项不在 sdcshield 当前可运行的用例名单里"
               f"（没有登记，或者本机的芯片不能运行），已跳过：" + " ".join(missing))
-    g.pool.active = [t for t in g.pool.active if t in available]
+    g.pool.active = [(t, cls) for t, cls in g.pool.active if t in available]
+    g.pool.adapt = [t for t in g.pool.adapt if t in available]
     g.pool.basic = [t for t in g.pool.basic if t in available]
-    g.log(f"用例核对：活跃级 {len(g.pool.active)} 项，基础级 {len(g.pool.basic)} 项，均已在 sdcshield 中登记")
+    g.log(f"用例核对：活跃级 {len(g.pool.active)} 项，adapt 系列 {len(g.pool.adapt)} 项，"
+          f"基础级 {len(g.pool.basic)} 项，均可在本机运行")
 
 
 def load_conf(path):
@@ -313,7 +403,7 @@ def load_conf(path):
     return conf
 
 
-def build_guardian(conf, engine, state_dir):
+def build_guardian(conf, engine, state_dir, isa=None, generator=None):
     # 用例名单写相对路径时相对 farron/ 目录（配置示例就是这样写的），与启动时所在的目录无关
     md = conf.get("farron", "pool_md", fallback="Testcase_Pool.md")
     md = md if os.path.isabs(md) else os.path.join(HERE, md)
@@ -327,7 +417,7 @@ def build_guardian(conf, engine, state_dir):
                        boundary=conf.getfloat("farron", "boundary_init", fallback=70.0)),
         Scheduler(base_ms=conf.getint("farron", "base_ms", fallback=300000),
                   deep_ms=conf.getint("farron", "deep_ms", fallback=600000)),
-        log_fn=print, state_dir=state_dir)
+        log_fn=print, state_dir=state_dir, isa=isa, generator=generator)
 
 
 def log_prescreen(g, conf, state_dir, log_flagged):
@@ -371,8 +461,23 @@ def cmd_run(args):
                   "或在配置里用 sdcshield 指定程序的位置")
             return
         engine = TestEngine(binary, os.path.join(state_dir, "runs"))
-    g = build_guardian(conf, engine, state_dir)
+    generator = None
+    if not args.dry_run:
+        generator = {"enabled": conf.getboolean("farron", "generate_enabled", fallback=True),
+                     "cooldown_s": conf.getint("farron", "generate_cooldown_s", fallback=21600),
+                     "timeout_s": conf.getint("farron", "generate_timeout_s", fallback=7200),
+                     "binary": binary}
+    g = build_guardian(conf, engine, state_dir, generator=generator)
     check_pool(g, binary)
+    available = available_tests(binary)
+    g.pool.refresh_generated(available)
+    if g.pool.generated:
+        g.log(f"sdcshield 里已有 {len(g.pool.generated)} 个 sdc-fuzzing 生成的用例，它们排在每轮巡逻的最后")
+    classes = {}
+    for _t, cls in g.pool.active:
+        classes[cls] = classes.get(cls, 0) + 1
+    g.log("本机的指令集：" + "、".join(k.upper() for k in ("sve2", "sve", "neon") if g.isa.get(k))
+          + "；活跃级按这个顺序使用：" + " → ".join(f"{cls} 类 {classes.get(cls, 0)} 项" for cls in class_order(g.isa)))
     g.corestate.export_pool(os.path.join(state_dir, "reliable_pool.txt"))
     g.log(f"farron 启动 mode={'dry-run' if args.dry_run else 'real'} "
           f"pool={len(g.corestate.reliable_pool())} 核 boundary={g.tempctl.boundary}°C "

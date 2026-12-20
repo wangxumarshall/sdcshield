@@ -107,46 +107,133 @@
 
 ---
 
-## 附：Testcase Pool 机器可读名单（39 项）
+## 附一：活跃级（机器可读名单，每行是“用例名 指令类”）
+
+指令类共四种：`sve2`（需要 SVE2）、`sve`（第一代 SVE 即可）、`neon`（使用 NEON）、`nonsimd`（不使用 SIMD 指令）；
+`sve2` 与 `sve` 同属 SVE 指令类。分级依据是每个用例在 sdcshield 仓库里的源码实际使用的指令。
+
+来源有三处：0104 的 39 项（122 号核实测检出的用例，全部仍在册）；0102 登记册 `tests/cpu/0102_pattern/README.md`
+里仓库中现有的 49 项；0203 的 CPU31 上检出过的 9 项。同一个用例在名单里只出现一次。
 
 ```
-movbe_sve
-movbe_dump_sve
-movbe_dump_probe_a_sve
-movbe_dump_probe_b_sve
-movbe_dump_probe_c_sve
-movbe_dump_probe_d_sve
-movbe_dump_probe_e_sve
-movbe_dump_probe_f_sve
-movbe_dump_probe_g1_sve
-movbe_dump_probe_g2_sve
-movbe_dump_probe_h_sve
-movbe_dump_probe_x_sve
-movbe_dump_probe_xn_sve
-movbe_l1d_sve
-movbe_dump_golden_sve
-mrn_pairs_sve
-mrn_rmw_sve
-mrn_rmw_dump_sve
-mrn_rmw_fwd_sve
-mrn_rmw_diff_64k_sve
-mrn_rmw_nop_sve
-mrn_nuke_dense_sve
-neon_rot_ldr_at_top_sub_sve
-neon_rot_ldr_at_top_mla_sve
-neon_rot_ldr_at_top_offdiag_sve
-neon_rot_ldr_at_top_str3_sve
-neon_rot_ldr_at_top_ldr4_sve
-neon_rot_ldr_at_top_rowmajor_dump_sve
-neon_rot_ldr_at_top_rowmajor_gps_sve
-neon_rot_ldr_at_top_rowmajor_dualcmp_sve
-neon_rot_ldr_at_top_str3_checkall_sve
-neon_rot_ldr_at_top_rowmajor_k5far_sve
-neon_rot_ldr_at_top_rowmajor_k5inter_rand_sve
-neon_rot_ldr_at_top_rowmajor_k3res_sve
-neon_rot_ldr_at_top_rowmajor_k7p_one_sve
-neon_rot_ldr_at_top_rowmajor_k7p_rand_sve
-neon_rot_ldr_at_top_rowmajor_k7p_hiham_sve
-neon_rot_ldr_at_top_rowmajor_sve
-movbe_dump_probe_x
+movbe_sve sve
+movbe_dump_sve sve
+movbe_dump_probe_a_sve sve
+movbe_dump_probe_b_sve sve
+movbe_dump_probe_c_sve sve
+movbe_dump_probe_d_sve sve
+movbe_dump_probe_e_sve sve
+movbe_dump_probe_f_sve sve
+movbe_dump_probe_g1_sve sve
+movbe_dump_probe_g2_sve sve
+movbe_dump_probe_h_sve sve
+movbe_dump_probe_x_sve sve
+movbe_dump_probe_xn_sve sve
+movbe_l1d_sve sve
+movbe_dump_golden_sve sve
+mrn_pairs_sve sve
+mrn_rmw_sve sve
+mrn_rmw_dump_sve sve
+mrn_rmw_fwd_sve sve
+mrn_rmw_diff_64k_sve sve
+mrn_rmw_nop_sve sve
+mrn_nuke_dense_sve sve
+neon_rot_ldr_at_top_sub_sve sve
+neon_rot_ldr_at_top_mla_sve sve
+neon_rot_ldr_at_top_offdiag_sve sve
+neon_rot_ldr_at_top_str3_sve sve
+neon_rot_ldr_at_top_ldr4_sve sve
+neon_rot_ldr_at_top_rowmajor_dump_sve sve
+neon_rot_ldr_at_top_rowmajor_gps_sve sve
+neon_rot_ldr_at_top_rowmajor_dualcmp_sve sve
+neon_rot_ldr_at_top_str3_checkall_sve sve
+neon_rot_ldr_at_top_rowmajor_k5far_sve sve
+neon_rot_ldr_at_top_rowmajor_k5inter_rand_sve sve
+neon_rot_ldr_at_top_rowmajor_k3res_sve sve
+neon_rot_ldr_at_top_rowmajor_k7p_one_sve sve
+neon_rot_ldr_at_top_rowmajor_k7p_rand_sve sve
+neon_rot_ldr_at_top_rowmajor_k7p_hiham_sve sve
+neon_rot_ldr_at_top_rowmajor_sve sve
+movbe_dump_probe_x neon
+movbe_dump neon
+movbe_l1d neon
+movbe_dump_golden neon
+movbe_dump_probe_xn neon
+movbe_dump_probe_h neon
+mrn_rmw_dump neon
+mrn_rmw_fwd neon
+eigen_gemm_float_dynamic_square neon
+eigen_gemm_double_dynamic_square neon
+eigen_gemm_cdouble_dynamic_square neon
+eigen_gemm_double14 neon
+eigen_svd neon
+eigen_svd_double2 neon
+eigen_svd_cdouble_noavx512 neon
+memcpy1 neon
+neon_rot_2src neon
+neon_rot_store_only neon
+neon_rot_u8x16 neon
+neon_rot_ldr_at_top_rowmajor neon
+neon_rot_ldr_at_top_rowmajor_dump neon
+neon_rot_ldr_at_top_rowmajor_gps neon
+neon_rot_ldr_at_top_rowmajor_dualcmp neon
+neon_rot_ldr_at_top_rowmajor_k5far neon
+neon_rot_ldr_at_top_rowmajor_k5inter_rand neon
+neon_rot_ldr_at_top_rowmajor_k7p_rand neon
+neon_rot_ldr_at_top_rowmajor_k7p_one neon
+neon_rot_ldr_at_top_rowmajor_k7p_hiham neon
+neon_rot_ldr_at_top_rowmajor_k3res neon
+neon_rot_ldr_at_top_rowmajor_fp64_dump neon
+core179_kernel_sdc_repro neon
+neon_rot_ldr_at_top_str3_checkall neon
+movbe nonsimd
+mrn_rmw nonsimd
+mrn_rmw_diff nonsimd
+mrn_rmw_diff_64k nonsimd
+mrn_rmw_nop nonsimd
+mrn_rmw_nop1 nonsimd
+mrn_rmw_nop4 nonsimd
+mrn_reloaded_2src_alu nonsimd
+mrn_pairs_2src_alu nonsimd
+mrn_nuke_2src_alu nonsimd
+mrn_nuke_3src_alu nonsimd
+mrn_nuke_4src_alu nonsimd
+mrn_nuke_dense nonsimd
+mem_disambig_alu nonsimd
+agu_stress_2src nonsimd
+agu_stress_store_only nonsimd
+locv_b2_mrn_pair_interleave nonsimd
+locv_b0_mrn_pair_base nonsimd
+addr_shadow_chase neon
+chase_neon_mlp_k2 neon
+rw_double_read neon
+memcpy1_neon neon
+gpr_load_mlp_storm_reread3 nonsimd
+rw_l2_slide nonsimd
+rw_l2_slide_rnd nonsimd
+sync_gpr_burst nonsimd
+gpr_load_mlp_storm_reread2 nonsimd
 ```
+
+按指令类统计：SVE2 类 0 项，SVE 类 38 项，NEON 类 36 项，非 SIMD 类 23 项。
+
+## 附二：adapt 系列（机器可读名单）
+
+自适应的模块化用例。活跃级都没有检出时，使用这里的全部用例。
+
+```
+adaptive_ldp_stp
+adaptive_ldp_stp_intr
+adaptive_ldp_stp_intr_l2
+adaptive_l3_sdc
+adaptive_mem_sdc
+```
+
+## 附三：没有列入的用例
+
+0102 登记册里的下列用例没有列入，因为 sdcshield 仓库里没有它们，或者只有 SVE 版本（SVE 版本已经在名单里）：
+
+`eigen_gemm_float_dump`, `eigen_gemm_double_dump`, `eigen_gemm_cdouble_dump`, `neon_rot_ldr_at_top_rowmajor_str3_checkall`, `neon_rot_ldr_at_top_rowmajor_str3`, `neon_rot_ldr_at_top_rowmajor_sub`, `neon_rot_ldr_at_top_rowmajor_mla`, `neon_rot_ldr_at_top_rowmajor_offdiag`, `neon_rot_ldr_at_top_rowmajor_ldr4`, `arm0102_kreg_select`, `arm0102_kreg_not`, `arm0102_fma_f32`, `arm0102_kreg_logic`, `locv_b0`
+
+0203 目录（`tests/cpu/0203_pattern/`、`tests/cpu/0203_pattern_str/`）里其余的用例，是按照 panic 现场形状设计的假设性激发用例，
+没有真实检出的记录，所以没有列入活跃级；需要时可以把它们加进上面的名单。

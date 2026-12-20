@@ -64,6 +64,10 @@ class TempControllerTest(unittest.TestCase):
         self.assertEqual(c.boundary, 75.0)
 
 
+def names_of(pool):
+    return [t for t, _cls in pool.active] + pool.adapt + pool.basic
+
+
 class PoolTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -103,6 +107,20 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(counts, {"活跃级(sve)": 38, "活跃级(neon)": 36, "活跃级(nonsimd)": 23,
                                   "adapt 系列": 6, "基础级": 20})
         self.assertTrue(all(core == "*" for _lvl, core, _test in plan))   # 都在可靠池的全部核上运行
+
+    def test_adapt_level_can_be_turned_off(self):
+        # 整体运行方法：adapt 系列在第一步单独运行过之后，巡逻里不再重复
+        import configparser
+        conf = configparser.ConfigParser()
+        conf["farron"] = {"adapt_enabled": "false"}
+        tmp = tempfile.mkdtemp()
+        g = Guardian(FakeEngine(), Pool(MD_PATH, os.path.join(tmp, "state.json")), CoreStateManager(4),
+                     TempController(), Scheduler(), log_fn=lambda _m: None, state_dir=tmp)
+        import unittest.mock as mock
+        with mock.patch("farron.available_tests", return_value=set(names_of(g.pool))):
+            check_pool(g, "/nonexistent/sdcshield", conf)
+        self.assertEqual(g.pool.adapt, [])
+        self.assertEqual([lvl for lvl, _c, _t in g.pool.round_plan(g.isa)][-2], "基础级")
 
     def test_generated_tests_run_last(self):
         self.pool.refresh_generated({"sdc_fuzzing_b", "sdc_fuzzing_a", "movbe_sve"})

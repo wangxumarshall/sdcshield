@@ -13,7 +13,7 @@
    一次定期测试让可靠池里的全部核同时运行同一个用例。顺序是：
    1. 先探测机器支持哪种指令集。有 SVE2 先用 SVE2 类的用例；没有 SVE2、有 SVE 先用 SVE 类的用例；
       连 SVE 也没有，先用 NEON 类的用例。NEON 类都没有检出，再用非 SIMD 类的用例。这四种类别合起来是活跃级。
-   2. 活跃级都没有检出，用 adapt 系列的全部用例。
+   2. 活跃级都没有检出，用 adapt 系列的全部用例（配置 `adapt_enabled = false` 时跳过这一步）。
    3. 还没有检出，用基础级的用例。
    4. 以上都没有检出，调用 sdc-fuzzing 根据这台机器的 panic 记录生成新的用例，在下一轮巡逻里使用它们。
 3. **温度控制**：定期采样温度并维护一条自适应的温度边界。最新温度超过边界时降低测试负载（停止当前测试、暂不发起新测试），温度回落后自动恢复。
@@ -34,6 +34,8 @@
 随附的用例名单（`Testcase_Pool.md`）收录了三台机器上真实检出过 SDC 的用例，共 97 个，按使用的指令分成四类：
 SVE2 类 0 个，SVE 类 38 个，NEON 类 36 个，非 SIMD 类 23 个。每台机器只运行自己支持的类别；
 换到别的机器时，可以按 `Testcase_Pool.md` 里的格式加入那台机器上能检出缺陷的用例。
+
+压测时的整体顺序（先单独运行 adapt 系列的全部组合，再用 FARRON）见仓库根目录 README 的「压测的整体运行方法」。
 
 ## 准备配置
 
@@ -59,7 +61,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 | 命令 | 作用 | 写入位置 |
 |---|---|---|
-| `python3 farron/selftest.py` | 自检：36 项单元与集成测试 | 无（只用临时目录） |
+| `python3 farron/selftest.py` | 自检：37 项单元与集成测试 | 无（只用临时目录） |
 | `python3 farron/farron.py demo` | 用合成的场景演示全过程：检出、可疑、深度测试、确诊、退役 | 无（只用临时目录） |
 | `python3 farron/farron.py run --dry-run` | 干跑：读取真实温度、做真实的日志预筛，测试部分用模拟的引擎代替 | `farron/state/` |
 | `python3 farron/farron.py run` | 真跑：调用 sdcshield 做定期测试，按 Ctrl-C 退出 | `farron/state/` |
@@ -75,7 +77,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 ```console
 $ python3 farron/selftest.py
-Ran 36 tests in 4.1s
+Ran 37 tests in 4.2s
 
 OK
 ```
@@ -169,6 +171,7 @@ farron 不直接修改应用的运行状态，它通过状态目录里的文件�
 | `generate_cooldown_s` | 21600 | 两次调用 sdc-fuzzing 之间至少间隔的秒数 |
 | `generate_timeout_s` | 7200 | 一次调用 sdc-fuzzing 最多运行多少秒 |
 | `perf_watch_core` | 空 | 只用于 `perf`：这个核不在线时停止实测 |
+| `adapt_enabled` | true | 巡逻中是否运行 adapt 系列。按仓库 README「压测的整体运行方法」的第一步单独运行过 adapt 系列后，设为 `false` |
 
 `farron.conf.example` 里给出了每一项的示例和说明。
 

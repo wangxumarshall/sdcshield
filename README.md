@@ -517,6 +517,64 @@ ARM64 专属（`tests/cpu/neon_memcpy_cache/`），怀疑面 LSU + MMU：大窗�
 | `SDCSHIELD_MEMCPY2_PROT_EVERY` | 整数 ≥1（默认 64） | 每 N 迭代一次 mprotect 热页翻转 + 同址重拷 |
 | `SDCSHIELD_MEMCPY2_STATS` | 文件路径 | 每 worker 追加一行覆盖率（迭代/字节/跨页/锚定/regen/protect/mmu_sweeps/mmu_pages） |
 
+## 压测的整体运行方法
+
+压测按下面的顺序进行。任何一步检出 SDC 就停下来分析，不再往下走。
+
+### 第一步：运行 adapt 系列的全部组合，每个组合 5 分钟
+
+adapt 系列的每个用例都支持测试模式：按组合编号的顺序，每个组合在全部核上运行一段时间，到时换下一个组合，所有组合运行完后空转。
+把每个组合的时间设为 300 秒，并加上 `-F`（检出即停）：
+
+```console
+ADAPTIVE_MEM_SDC_MODE=test ADAPTIVE_MEM_SDC_TEST_SLICE=300 \
+    ./builddir/sdcshield --quality=-1 -e adaptive_mem_sdc -t 16200000 -F -Y -o adaptive_mem_sdc.yaml
+```
+
+6 个用例依次运行，共 318 个组合，合计约 26.5 小时：
+
+| 用例 | 组合数 | 环境变量前缀 | 运行时长 `-t`（毫秒） |
+|---|---|---|---|
+| `adaptive_mem_sdc` | 54 | `ADAPTIVE_MEM_SDC` | 16200000 |
+| `adaptive_ldp_stp` | 54 | `ADAPTIVE_LDP_STP` | 16200000 |
+| `adaptive_l3_sdc` | 21 | `ADAPTIVE_L3_SDC` | 6300000 |
+| `adaptive_ldp_stp_intr` | 27 | `ADAPTIVE_LDP_STP_INTR` | 8100000 |
+| `adaptive_ldp_stp_intr_l2` | 27 | `ADAPTIVE_LDP_STP_INTR_L2` | 8100000 |
+| `adaptive_ldp_stp_0203` | 135 | `ADAPTIVE_LDP_STP_0203` | 40500000 |
+
+运行其他用例时，把命令里的用例名、环境变量前缀和 `-t` 换成表里对应的值。
+
+- **`-t` 的单位是毫秒**，必须大于“组合数 × 300 秒”，否则运行不完所有组合。
+- **要带 `--quality=-1`**：`adaptive_ldp_stp_0203` 是 BETA 级别，不带这个参数时 sdcshield 会跳过它并当作通过。
+- **检出即停**：加上 `-F` 后，任何一个核报错，sdcshield 就停止运行。结果文件里 `result: fail` 或 `result: crash`
+  的那条记录带有出错的组合标签（例如 `combo#36`），把它记下来。
+- 每个组合在全部核上同时运行；想减少占用的核，用 `--cpuset` 指定。
+
+### 第二步：按指令集运行 FARRON 的活跃级用例
+
+第一步没有检出时，由 FARRON 运行活跃级用例。FARRON 先探测这台机器支持哪种指令集，然后按
+SVE2、SVE、NEON、非 SIMD 的顺序使用活跃级里对应的用例，检出后进入深度诊断并给出判定。使用方法见 `farron/README.md`。
+因为第一步已经运行过 adapt 系列的全部组合，在 `farron/farron.conf` 里设置 `adapt_enabled = false`，
+FARRON 每一轮的顺序就是：活跃级 → 基础级 → 调用 sdc-fuzzing 生成新用例。
+
+```console
+cp farron/farron.conf.example farron/farron.conf     # 第一次使用时；按机器修改后设置 adapt_enabled = false
+python3 farron/farron.py run
+```
+
+### 第三步：基础级用例
+
+活跃级都没有检出时，FARRON 接着运行基础级的用例，检出即进入深度诊断并给出判定。
+
+### 第四步：用 sdc-fuzzing 生成新的用例
+
+以上都没有检出时，FARRON 在一轮结束时调用 sdc-fuzzing，根据这台机器的 panic 记录生成新的用例，
+下一轮巡逻的最后运行它们。也可以自己单独运行，方法见 `sdc-fuzzing/sdc_fuzzing/README.md`：
+
+```console
+python3 sdc-fuzzing/sdc-fuzzing
+```
+
 ## 运行测试
 
 ```console

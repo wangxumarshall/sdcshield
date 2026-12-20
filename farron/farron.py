@@ -377,7 +377,7 @@ def core_online(core: int) -> bool:
         return False
 
 
-def check_pool(g, binary):
+def check_pool(g, binary, conf=None):
     """用例名单里的每个用例都应当是 sdcshield 在本机能运行的：名单里没有的用例运行时只会被跳过，白白占用检测时间。
     程序还不能运行时跳过核对。"""
     available = available_tests(binary)
@@ -392,6 +392,10 @@ def check_pool(g, binary):
     g.pool.active = [(t, cls) for t, cls in g.pool.active if t in available]
     g.pool.adapt = [t for t in g.pool.adapt if t in available]
     g.pool.basic = [t for t in g.pool.basic if t in available]
+    if conf is not None and not conf.getboolean("farron", "adapt_enabled", fallback=True):
+        # 整体运行方法里 adapt 系列在第一步单独运行过：按配置不再在巡逻中重复
+        g.pool.adapt = []
+        g.log("按配置（adapt_enabled = false）巡逻中不运行 adapt 系列")
     g.log(f"用例核对：活跃级 {len(g.pool.active)} 项，adapt 系列 {len(g.pool.adapt)} 项，"
           f"基础级 {len(g.pool.basic)} 项，均可在本机运行")
 
@@ -468,7 +472,7 @@ def cmd_run(args):
                      "timeout_s": conf.getint("farron", "generate_timeout_s", fallback=7200),
                      "binary": binary}
     g = build_guardian(conf, engine, state_dir, generator=generator)
-    check_pool(g, binary)
+    check_pool(g, binary, conf)
     available = available_tests(binary)
     g.pool.refresh_generated(available)
     if g.pool.generated:

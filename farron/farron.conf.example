@@ -50,6 +50,12 @@ generate_cooldown_s = 21600
 # 一次调用最多运行多少秒，超过就停止它（生成过程包含编译，通常需要几十分钟）
 generate_timeout_s = 7200
 
+# ---- 巡逻中是否运行 adapt 系列 ----
+# true（默认）时，每轮巡逻在活跃级之后运行 adapt 系列的全部用例。
+# 如果已经按 README「压测的整体运行方法」的第一步单独运行过 adapt 系列的全部组合，
+# 设为 false，巡逻的顺序变为：活跃级 → 基础级 → sdc-fuzzing 生成新用例
+adapt_enabled = true
+
 # ---- 仅性能实测（perf）模式使用 ----
 # 这个核不在线时停止实测。留空则不检查
 perf_watch_core =

@@ -481,8 +481,11 @@ static inline uint64_t *R64(void *p) { return static_cast<uint64_t *>(p); }
 static inline uint64x2_t gpr_ldvec(const uint64_t *p)
 {
     uint64_t lo, hi;
+    /* early clobber (&): the first ldr writes %0 before the second one has
+     * read %2 — without it the compiler may assign %0 and %2 the same register
+     * and the second load then dereferences a data word (0104: SIGSEGV) */
     __asm__ volatile("ldr %0, [%2]\n\tldr %1, [%2, #8]"
-                     : "=r"(lo), "=r"(hi) : "r"(p) : "memory");
+                     : "=&r"(lo), "=&r"(hi) : "r"(p) : "memory");
     return vcombine_u64(vcreate_u64(lo), vcreate_u64(hi));
 }
 static inline void gpr_stvec(uint64_t *p, uint64x2_t v)

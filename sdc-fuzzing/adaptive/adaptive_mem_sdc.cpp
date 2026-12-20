@@ -510,10 +510,20 @@ static inline uint64x2_t gpr_introt(int slot, uint64x2_t a, uint64x2_t b)
     return vcombine_u64(vcreate_u64(gpr_rot64(slot, vgetq_lane_u64(a, 0), vgetq_lane_u64(b, 0))),
                        vcreate_u64(gpr_rot64(slot, vgetq_lane_u64(a, 1), vgetq_lane_u64(b, 1))));
 }
+/* same pinned 3-source formulas as int_rot3, evaluated on scalars */
+static inline uint64_t gpr_rot3_64(int slot, uint64_t a, uint64_t b, uint64_t c)
+{
+    switch (slot) {
+        case 0:  return (a ^ b) ^ c;
+        case 1:  return (a + b) ^ c;
+        case 2:  return a ^ (b + c);
+        default: return (a ^ b) + c;
+    }
+}
 static inline uint64x2_t gpr_introt3(int slot, uint64x2_t a, uint64x2_t b, uint64x2_t c)
 {
-    const uint64x2_t ab = gpr_introt(slot, a, b);
-    return gpr_introt(slot, ab, c);
+    return vcombine_u64(vcreate_u64(gpr_rot3_64(slot, vgetq_lane_u64(a, 0), vgetq_lane_u64(b, 0), vgetq_lane_u64(c, 0))),
+                       vcreate_u64(gpr_rot3_64(slot, vgetq_lane_u64(a, 1), vgetq_lane_u64(b, 1), vgetq_lane_u64(c, 1))));
 }
 /* chase: two dependent steps through the scratch buffer (used as the
  * table); inj == 2 walks one step only */

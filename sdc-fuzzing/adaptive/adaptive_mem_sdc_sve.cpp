@@ -479,6 +479,13 @@ static void __attribute__((noinline)) sve_fill_golden(struct SveCtx *ctx, const 
                 case LOAD_EMPTY:
                     e = a;
                     break;
+                case LOAD_XOR2:
+                case LOAD_CHASE:
+                case LOAD_GPR:
+                    /* unreachable in the SVE engine: the 0203 extension combos (#36-53)
+                     * are routed to the NEON engine unconditionally (12-20) */
+                    e = a;
+                    break;
                 case LOAD_XFMOV:
                     /* unreachable in the SVE engine: XFMOV combos are
                      * routed to the NEON engine unconditionally (the

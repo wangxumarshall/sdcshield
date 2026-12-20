@@ -28,10 +28,13 @@ extern "C" {
 
 enum AdaptDtype { DT_FP64, DT_INT };
 enum AdaptLoad  { LOAD_FP64ROT, LOAD_INTROT, LOAD_EMPTY, LOAD_MLA, LOAD_SUB,
-                  LOAD_XFMOV };   /* 2026-11-18: cross-file FMOV consumer chain */
+                  LOAD_XFMOV,   /* 2026-11-18: cross-file FMOV consumer chain */
+                  LOAD_XOR2,    /* 2026-12-20: rw_double_read — two loads merged by XOR */
+                  LOAD_CHASE,   /* 2026-12-20: chase_neon_mlp_k2 — two dependent-chain loads */
+                  LOAD_GPR };   /* 2026-12-20: plain ldr x / str x I/O, no SIMD datapath */
 enum AdaptSweep { SWEEP_ALT, SWEEP_MONO };
 
-#define ADAPT_COMBO_COUNT 36
+#define ADAPT_COMBO_COUNT 54
 #define ADAPT_SLICE_SECONDS 1800
 /* Fallback element count for the engine defensive path only (test->data
  * missing); the REAL footprint is drawn at test_init (2026-11-25):

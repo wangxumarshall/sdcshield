@@ -158,6 +158,26 @@ extern "C" const struct ComboDef kComboTable[ADAPT_COMBO_COUNT] = {
     { DT_INT, 3, 2, LOAD_XFMOV, "xfmov" },
     { DT_INT, 3, 3, LOAD_XFMOV, "xfmov" },
     { DT_INT, 3, 4, LOAD_XFMOV, "xfmov" },
+    /* #36-53 0203 extension (2026-12-20, user directive): the memory-access
+     * methods of the six 0203 CPU31 hit tests, same int-segment grid. */
+    { DT_INT, 2, 2, LOAD_XOR2, "xor2" },
+    { DT_INT, 2, 3, LOAD_XOR2, "xor2" },
+    { DT_INT, 2, 4, LOAD_XOR2, "xor2" },
+    { DT_INT, 3, 2, LOAD_XOR2, "xor2" },
+    { DT_INT, 3, 3, LOAD_XOR2, "xor2" },
+    { DT_INT, 3, 4, LOAD_XOR2, "xor2" },
+    { DT_INT, 2, 2, LOAD_CHASE, "chase" },
+    { DT_INT, 2, 3, LOAD_CHASE, "chase" },
+    { DT_INT, 2, 4, LOAD_CHASE, "chase" },
+    { DT_INT, 3, 2, LOAD_CHASE, "chase" },
+    { DT_INT, 3, 3, LOAD_CHASE, "chase" },
+    { DT_INT, 3, 4, LOAD_CHASE, "chase" },
+    { DT_INT, 2, 2, LOAD_GPR, "gpr" },
+    { DT_INT, 2, 3, LOAD_GPR, "gpr" },
+    { DT_INT, 2, 4, LOAD_GPR, "gpr" },
+    { DT_INT, 3, 2, LOAD_GPR, "gpr" },
+    { DT_INT, 3, 3, LOAD_GPR, "gpr" },
+    { DT_INT, 3, 4, LOAD_GPR, "gpr" },
 };
 
 /* ------------------------------------------------------------------ */
@@ -177,6 +197,8 @@ extern "C" const int kPriorityOrder[ADAPT_COMBO_COUNT] = {
     12, 0, 7, 13, 21, 9, 25, 8, 14, 1, 3, 6, 10, 18, 26,     /* active: TTF 6.45s .. 58.4s */
     2, 4, 5, 11, 15, 16, 17, 19, 20, 22, 23, 24, 27, 28, 29, /* reserve: 10min zero arms */
     30, 31, 32, 33, 34, 35,                                  /* XFMOV: uncalibrated (11-18, negative on this host) */
+    36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,          /* 0203 extension: uncalibrated (12-20) */
+    48, 49, 50, 51, 52, 53,
 };
 
 /* ------------------------------------------------------------------ */
@@ -211,6 +233,7 @@ struct NeonCtx {
     int count;                           /* elements per buffer (runtime tier, 2026-11-25) */
     int cpu;
     uint64_t sweep;
+    int inj;                           /* ADAPTIVE_MEM_SDC_0203_INJ, 0 = off */
 };
 
 static int neon_check_buffer(struct NeonCtx *ctx, const char *site, const char *name,
@@ -451,6 +474,59 @@ static inline __attribute__((always_inline)) uint64x2_t xfmov_rot3(int slot, uin
 static inline uint64x2_t *S64(void *p) { return static_cast<uint64x2_t *>(p); }
 static inline uint32x4_t *S32(void *p) { return static_cast<uint32x4_t *>(p); }
 
+/* ---- 0203 extension (2026-12-20): access helpers and modules ---- */
+/* plain 64-bit loads/stores: the two words of an element travel through
+ * general-purpose registers only (sync_gpr_burst lineage) */
+static inline uint64_t *R64(void *p) { return static_cast<uint64_t *>(p); }
+static inline uint64x2_t gpr_ldvec(const uint64_t *p)
+{
+    uint64_t lo, hi;
+    __asm__ volatile("ldr %0, [%2]\n\tldr %1, [%2, #8]"
+                     : "=r"(lo), "=r"(hi) : "r"(p) : "memory");
+    return vcombine_u64(vcreate_u64(lo), vcreate_u64(hi));
+}
+static inline void gpr_stvec(uint64_t *p, uint64x2_t v)
+{
+    const uint64_t lo = vgetq_lane_u64(v, 0);
+    const uint64_t hi = vgetq_lane_u64(v, 1);
+    __asm__ volatile("str %0, [%2]\n\tstr %1, [%2, #8]"
+                     : : "r"(lo), "r"(hi), "r"(p) : "memory");
+}
+static inline uint64_t gpr_rot64(int slot, uint64_t a, uint64_t b)
+{
+    switch (slot) {
+        case 0:  return a + b;
+        case 1:  return a ^ b;
+        case 2:  return a & b;
+        default: return a | b;
+    }
+}
+/* scalar ALU on the two words of an element; no vector arithmetic */
+static inline uint64x2_t gpr_introt(int slot, uint64x2_t a, uint64x2_t b)
+{
+    return vcombine_u64(vcreate_u64(gpr_rot64(slot, vgetq_lane_u64(a, 0), vgetq_lane_u64(b, 0))),
+                       vcreate_u64(gpr_rot64(slot, vgetq_lane_u64(a, 1), vgetq_lane_u64(b, 1))));
+}
+static inline uint64x2_t gpr_introt3(int slot, uint64x2_t a, uint64x2_t b, uint64x2_t c)
+{
+    const uint64x2_t ab = gpr_introt(slot, a, b);
+    return gpr_introt(slot, ab, c);
+}
+/* chase: two dependent steps through the scratch buffer (used as the
+ * table); inj == 2 walks one step only */
+static inline uint64x2_t neon_chase2(uint64x2_t start, struct NeonCtx *ctx)
+{
+    const uint64_t mask = (uint64_t)ctx->count - 1;
+    uint64x2_t cur = start;
+    for (int step = 0; step < 2; ++step) {
+        if (step == 1 && ctx->inj == 2)
+            break;
+        const uint64_t slot = vgetq_lane_u64(cur, 0) & mask;
+        cur = load_vec(&S64(ctx->scratch)[slot]);
+    }
+    return cur;
+}
+
 /* ---- LDR 模块 (u64; 文本 = rowmajor 父版源装载段) ---- */
 #define M_LDR2_U64()                                                      \
     uint64x2_t a = load_vec(&S64(ctx->srcA)[i]);                          \
@@ -478,6 +554,22 @@ static inline uint32x4_t *S32(void *p) { return static_cast<uint32x4_t *>(p); }
 #define M_XFMOV3()    uint64x2_t res = xfmov_rot3(i % 3, a, b, c);
 #define M_MLA2()      uint32x4_t res = mla_rot(i % 4, a, b);
 #define M_MLA3()      uint32x4_t res = mla_rot3(i % 4, a, b, c);
+/* 0203 extension modules */
+#define M_GLDR2_U64()  uint64x2_t a = gpr_ldvec(R64(&S64(ctx->srcA)[i])); \
+                     uint64x2_t b = gpr_ldvec(R64(&S64(ctx->srcB)[i]));
+#define M_GLDR3_U64()  M_GLDR2_U64() \
+                     uint64x2_t c = gpr_ldvec(R64(&S64(ctx->srcC)[i]));
+#define M_XOR2()      uint64x2_t res = veorq_u64(a, b);                      \
+                     if (ctx->inj == 1) res = veorq_u64(res, vdupq_n_u64(1));
+#define M_XOR3()      uint64x2_t res = veorq_u64(veorq_u64(a, b), c);     \
+                     if (ctx->inj == 1) res = veorq_u64(res, vdupq_n_u64(1));
+#define M_CHASE2()    uint64x2_t res = neon_chase2(a, ctx); (void)b;
+#define M_CHASE3()    uint64x2_t res = neon_chase2(a, ctx); (void)b; (void)c;
+#define M_GPR2()      uint64x2_t res = gpr_introt(i % 4, a, b);               \
+                     if (ctx->inj == 3) res = a;
+#define M_GPR3()      uint64x2_t res = gpr_introt3(i % 4, a, b, c);          \
+                     if (ctx->inj == 3) res = a;
+
 
 /* ---- STR 模块 (2026-11-25 拷贝链重构: str 轴 = 链长; 用户指令) ----
  * str2 = 2 拷贝 1 转发: temp ← seed, ld temp → dst
@@ -514,6 +606,31 @@ static inline uint32x4_t *S32(void *p) { return static_cast<uint32x4_t *>(p); }
     store_vec(&junk1[i], chain_t);                                         \
     chain_t = load_vec(&junk1[i]);                                         \
     store_vec(&dst[i], chain_t);
+/* GPR copy chains (0203 extension): same chain shape as M_STR*_U64, every
+ * link is two plain str x / ldr x */
+#define M_GSTR2_U64() \
+    gpr_stvec(R64(&S64(ctx->temp)[i]), res); \
+    uint64x2_t chain_t = gpr_ldvec(R64(&S64(ctx->temp)[i])); \
+    gpr_stvec(R64(&S64(ctx->dst)[i]), chain_t);
+#define M_GSTR3_U64() \
+    gpr_stvec(R64(&S64(ctx->temp)[i]), res); \
+    uint64x2_t chain_t = gpr_ldvec(R64(&S64(ctx->temp)[i])); \
+    gpr_stvec(R64(&S64(ctx->junk1)[i]), chain_t); \
+    chain_t = gpr_ldvec(R64(&S64(ctx->junk1)[i])); \
+    gpr_stvec(R64(&S64(ctx->dst)[i]), chain_t);
+#define M_GSTR4_U64() \
+    gpr_stvec(R64(&S64(ctx->temp)[i]), res); \
+    uint64x2_t chain_t = gpr_ldvec(R64(&S64(ctx->temp)[i])); \
+    gpr_stvec(R64(&S64(ctx->junk1)[i]), chain_t); \
+    chain_t = gpr_ldvec(R64(&S64(ctx->junk1)[i])); \
+    gpr_stvec(R64(&S64(ctx->junk2)[i]), chain_t); \
+    chain_t = gpr_ldvec(R64(&S64(ctx->junk2)[i])); \
+    gpr_stvec(R64(&S64(ctx->temp)[i]), chain_t); \
+    chain_t = gpr_ldvec(R64(&S64(ctx->temp)[i])); \
+    gpr_stvec(R64(&S64(ctx->junk1)[i]), chain_t); \
+    chain_t = gpr_ldvec(R64(&S64(ctx->junk1)[i])); \
+    gpr_stvec(R64(&S64(ctx->dst)[i]), chain_t);
+
 #define M_STR2_U32()                                                       \
     store_vec_u32(&temp[i], res);                                          \
     uint32x4_t chain_t = load_vec_u32(&temp[i]);                            \
@@ -693,6 +810,25 @@ ADAPT_CHASSIS_ALT_U64 (nc_32, M_D2_U64, M_LDR2_U64, M_XFMOV2,   M_STR4_U64, M_CH
 ADAPT_CHASSIS_ALT_U64 (nc_33, M_D0_U64, M_LDR3_U64, M_XFMOV3,   M_STR2_U64, M_CHK2)  /* #33 xfmov/ldr3/str2 */
 ADAPT_CHASSIS_ALT_U64 (nc_34, M_D1_U64, M_LDR3_U64, M_XFMOV3,   M_STR3_U64, M_CHK3)  /* #34 xfmov/ldr3/str3 */
 ADAPT_CHASSIS_ALT_U64 (nc_35, M_D2_U64, M_LDR3_U64, M_XFMOV3,   M_STR4_U64, M_CHK4)  /* #35 xfmov/ldr3/str4 */
+/* ---- 0203 extension 18 combos (2026-12-20): xor2 / chase / gpr ---- */
+ADAPT_CHASSIS_ALT_U64 (nc_36, M_D0_U64, M_LDR2_U64,  M_XOR2,    M_STR2_U64,  M_CHK2)  /* #36 xor2/ldr2/str2 */
+ADAPT_CHASSIS_ALT_U64 (nc_37, M_D1_U64, M_LDR2_U64,  M_XOR2,    M_STR3_U64,  M_CHK3)  /* #37 xor2/ldr2/str3 */
+ADAPT_CHASSIS_ALT_U64 (nc_38, M_D2_U64, M_LDR2_U64,  M_XOR2,    M_STR4_U64,  M_CHK4)  /* #38 xor2/ldr2/str4 */
+ADAPT_CHASSIS_ALT_U64 (nc_39, M_D0_U64, M_LDR3_U64,  M_XOR3,    M_STR2_U64,  M_CHK2)  /* #39 xor2/ldr3/str2 */
+ADAPT_CHASSIS_ALT_U64 (nc_40, M_D1_U64, M_LDR3_U64,  M_XOR3,    M_STR3_U64,  M_CHK3)  /* #40 xor2/ldr3/str3 */
+ADAPT_CHASSIS_ALT_U64 (nc_41, M_D2_U64, M_LDR3_U64,  M_XOR3,    M_STR4_U64,  M_CHK4)  /* #41 xor2/ldr3/str4 */
+ADAPT_CHASSIS_ALT_U64 (nc_42, M_D0_U64, M_LDR2_U64,  M_CHASE2,  M_STR2_U64,  M_CHK2)  /* #42 chase/ldr2/str2 */
+ADAPT_CHASSIS_ALT_U64 (nc_43, M_D1_U64, M_LDR2_U64,  M_CHASE2,  M_STR3_U64,  M_CHK3)  /* #43 chase/ldr2/str3 */
+ADAPT_CHASSIS_ALT_U64 (nc_44, M_D2_U64, M_LDR2_U64,  M_CHASE2,  M_STR4_U64,  M_CHK4)  /* #44 chase/ldr2/str4 */
+ADAPT_CHASSIS_ALT_U64 (nc_45, M_D0_U64, M_LDR3_U64,  M_CHASE3,  M_STR2_U64,  M_CHK2)  /* #45 chase/ldr3/str2 */
+ADAPT_CHASSIS_ALT_U64 (nc_46, M_D1_U64, M_LDR3_U64,  M_CHASE3,  M_STR3_U64,  M_CHK3)  /* #46 chase/ldr3/str3 */
+ADAPT_CHASSIS_ALT_U64 (nc_47, M_D2_U64, M_LDR3_U64,  M_CHASE3,  M_STR4_U64,  M_CHK4)  /* #47 chase/ldr3/str4 */
+ADAPT_CHASSIS_MONO_U64(nc_48, M_D0_U64, M_GLDR2_U64, M_GPR2,    M_GSTR2_U64, M_CHK2)  /* #48 gpr/ldr2/str2 */
+ADAPT_CHASSIS_MONO_U64(nc_49, M_D1_U64, M_GLDR2_U64, M_GPR2,    M_GSTR3_U64, M_CHK3)  /* #49 gpr/ldr2/str3 */
+ADAPT_CHASSIS_MONO_U64(nc_50, M_D2_U64, M_GLDR2_U64, M_GPR2,    M_GSTR4_U64, M_CHK4)  /* #50 gpr/ldr2/str4 */
+ADAPT_CHASSIS_MONO_U64(nc_51, M_D0_U64, M_GLDR3_U64, M_GPR3,    M_GSTR2_U64, M_CHK2)  /* #51 gpr/ldr3/str2 */
+ADAPT_CHASSIS_MONO_U64(nc_52, M_D1_U64, M_GLDR3_U64, M_GPR3,    M_GSTR3_U64, M_CHK3)  /* #52 gpr/ldr3/str3 */
+ADAPT_CHASSIS_MONO_U64(nc_53, M_D2_U64, M_GLDR3_U64, M_GPR3,    M_GSTR4_U64, M_CHK4)  /* #53 gpr/ldr3/str4 */
 
 /* 分发表: 优先级序直排 (combo# = 下标), 与 kComboTable 逐行对应 */
 using SweepFn = void (*)(struct test *, struct NeonCtx *);
@@ -703,6 +839,9 @@ static const SweepFn neon_combo_fns[ADAPT_COMBO_COUNT] = {
     &nc_18, &nc_19, &nc_20, &nc_21, &nc_22, &nc_23,
     &nc_24, &nc_25, &nc_26, &nc_27, &nc_28, &nc_29,
     &nc_30, &nc_31, &nc_32, &nc_33, &nc_34, &nc_35,
+    &nc_36, &nc_37, &nc_38, &nc_39, &nc_40, &nc_41,
+    &nc_42, &nc_43, &nc_44, &nc_45, &nc_46, &nc_47,
+    &nc_48, &nc_49, &nc_50, &nc_51, &nc_52, &nc_53,
 };
 
 /* ---- cold path: fill + golden (same intrinsics as the hot loop) ---- */
@@ -754,7 +893,36 @@ static void __attribute__((noinline)) neon_fill_golden(struct NeonCtx *ctx)
         }
     }
 
-    if (cd.load == LOAD_XFMOV) {
+    if (cd.load == LOAD_XOR2) {
+        /* rw_double_read: two loads merged by a byte-wise XOR */
+        auto *A = static_cast<uint64x2_t *>(ctx->srcA);
+        auto *B = static_cast<uint64x2_t *>(ctx->srcB);
+        auto *C = static_cast<uint64x2_t *>(ctx->srcC);
+        auto *E = static_cast<uint64x2_t *>(ctx->expected);
+        for (int i = 0; i < ctx->count; i++)
+            E[i] = (cd.ldr == 3) ? veorq_u64(veorq_u64(A[i], B[i]), C[i]) : veorq_u64(A[i], B[i]);
+    } else if (cd.load == LOAD_CHASE) {
+        /* chase_neon_mlp_k2: two dependent steps through the scratch buffer;
+         * each step's slot is word 0 of the value the previous step loaded */
+        auto *aw = static_cast<const uint64_t *>(ctx->srcA);
+        auto *sw = static_cast<const uint64_t *>(ctx->scratch);
+        auto *ew = static_cast<uint64_t *>(ctx->expected);
+        const uint64_t mask = (uint64_t)ctx->count - 1;
+        for (int i = 0; i < ctx->count; ++i) {
+            const uint64_t slot = aw[2 * i] & mask;
+            const uint64_t next = sw[slot * 2] & mask;
+            ew[2 * i] = sw[next * 2];
+            ew[2 * i + 1] = sw[next * 2 + 1];
+        }
+    } else if (cd.load == LOAD_GPR) {
+        /* same arithmetic as introt: the words just travel through x registers */
+        auto *A = static_cast<uint64x2_t *>(ctx->srcA);
+        auto *B = static_cast<uint64x2_t *>(ctx->srcB);
+        auto *C = static_cast<uint64x2_t *>(ctx->srcC);
+        auto *E = static_cast<uint64x2_t *>(ctx->expected);
+        for (int i = 0; i < ctx->count; i++)
+            E[i] = (cd.ldr == 3) ? int_rot3(i % 4, A[i], B[i], C[i]) : int_rot(i % 4, A[i], B[i]);
+    } else if (cd.load == LOAD_XFMOV) {
         /* scalar bit-exact golden mirroring the asm chain:
          * r = op(b, a + XFMOV_ROT); ldr3: r = op(c, r);
          * op rotates add/eor/sub by element index (i % 3) */
@@ -826,6 +994,17 @@ extern "C" int adaptive_neon_run_combo(struct test *test, int cpu, int combo)
     ctx.count = mdata ? mdata->count : ADAPT_COUNT;
     ctx.cpu = cpu;
     ctx.sweep = 0;
+    ctx.inj = 0;
+    {
+        const char *inj = getenv("ADAPTIVE_MEM_SDC_0203_INJ");
+        if (inj != nullptr) {
+            const int v = atoi(inj);
+            if (v >= 1 && v <= 3)
+                ctx.inj = v;
+            else
+                fprintf(stderr, "adaptive_mem_sdc: ADAPTIVE_MEM_SDC_0203_INJ must be 1..3, ignoring '%s'\n", inj);
+        }
+    }
 
     const size_t bytes = (size_t)ctx.count * 16;
     ctx.srcA     = aligned_alloc(64, bytes);
@@ -1328,6 +1507,12 @@ static int adaptive_mem_sdc_run(struct test *test, int cpu)
 
     if (combo < 0)
         return EXIT_SUCCESS;             /* post-SDC or shm unusable: idle */
+
+    /* The 0203 extension methods (#36-53) always take the NEON engine:
+     * their instruction shapes are NEON-encoded or plain GPR by design
+     * and the stress engine has no module for them. */
+    if (combo >= 0 && kComboTable[combo].load >= LOAD_XOR2)
+        return adaptive_neon_run_combo(test, cpu, combo);
 
     if (data->profile != 0)
         return adaptive_stress_run_combo(test, cpu, combo);

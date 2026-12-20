@@ -13,6 +13,7 @@ if host_machine.cpu_family() == 'aarch64'
         'ldp_stp_cpy_p05.cpp',
         'ldp_stp_cpy_p06.cpp',
         '../../../sdc-fuzzing/adaptive/adaptive_ldp_stp.cpp',
+        '../../../sdc-fuzzing/adaptive/adaptive_ldp_stp_0203.cpp',
     )
 
     fmov_tests_lib = static_library(

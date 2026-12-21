@@ -15,7 +15,7 @@ from tempctl import TempController, TempDecision
 from pool import Pool, class_order
 from corestate import Health, Verdict, CoreStateManager
 from scheduler import Scheduler, TestEngine
-from farron import Guardian, FakeEngine, resolve_binary, check_pool, build_guardian, REPO_ROOT, sample_temp
+from farron import Guardian, FakeEngine, resolve_binary, check_pool, build_guardian, REPO_ROOT, sample_temp, pick_cpu_sensors
 import logscan
 from logscan import extract_cpu_counts, scan_lines
 
@@ -92,6 +92,40 @@ class SampleTempTest(unittest.TestCase):
 
     def test_no_matching_sensor_gives_none(self):
         self.assertIsNone(self.read("CPU1_TEMP", "Inlet | 30.000\n"))
+
+    KUNPENG_920 = ("INPUT_TEMP | 26.000 | degrees C | ok\nCPU1_TEMP | 80.000 | degrees C | ok\n"
+                   "CPU2_TEMP | 70.000 | degrees C | ok\nCPU3_TEMP | 61.000 | degrees C | ok\n"
+                   "CPU4_TEMP | 50.000 | degrees C | ok\nCPU5_TEMP | na | degrees C | na\n"
+                   "CPU1 MEM Temp | 54.000 | degrees C | ok\nCPU1 VDDQ Temp | 44.000 | degrees C | ok\n"
+                   "CPU1 VRD Temp | 95.000 | degrees C | ok\n1711 Core Temp | 55.000 | degrees C | ok\n")
+    KUNPENG_920B = ("CPU1 TACORE Temp | 55.000 | degrees C | ok\nCPU2 TACORE Temp | 57.000 | degrees C | ok\n"
+                    "CPU2 0V9_TACORE | 0.810 | Volts | ok\n")
+
+    def test_auto_detect_on_kunpeng_920(self):
+        self.assertEqual(pick_cpu_sensors(self.KUNPENG_920),
+                         ["CPU1_TEMP", "CPU2_TEMP", "CPU3_TEMP", "CPU4_TEMP"])
+
+    def test_auto_detect_on_kunpeng_920b(self):
+        self.assertEqual(pick_cpu_sensors(self.KUNPENG_920B), ["CPU1 TACORE Temp", "CPU2 TACORE Temp"])
+
+    def test_auto_detect_is_used_when_not_configured(self):
+        self.assertEqual(self.read(None, self.KUNPENG_920), 80.0)
+        self.assertEqual(self.read(None, self.KUNPENG_920B), 57.0)
+
+    def test_no_cpu_sensor_gives_none(self):
+        self.assertIsNone(self.read(None, "Inlet Temp | 30.000 | degrees C | ok\n"))
+
+    def test_password_goes_through_stdin_only(self):
+        import subprocess
+        import unittest.mock as mock
+        conf = configparser.ConfigParser()
+        conf["farron"] = {"temp_source": "ipmi"}
+        with mock.patch("farron.subprocess.run",
+                        return_value=subprocess.CompletedProcess([], 0, stdout="")) as run, \
+                mock.patch.dict(os.environ, {"FARRON_SUDO_PASSWORD": "secret"}):
+            self.assertIsNone(sample_temp(conf))
+        self.assertEqual(run.call_args.kwargs["input"], "secret\n")
+        self.assertNotIn("secret", " ".join(run.call_args.args[0]))
 
 
 class PoolTest(unittest.TestCase):

@@ -19,9 +19,10 @@ pool_md = Testcase_Pool.md
 #           FARRON_SUDO_PASSWORD 里，不要写进本文件；tz：读取下面的 thermal_zone 文件
 temp_source = tz
 tz_path = /sys/class/thermal/thermal_zone0/temp
-# 用 ipmi 时要读取的传感器名字，用逗号分开。不同机器的名字不一样（例如 CPU1 TACORE Temp 或 CPU1_TEMP），
-# 用 sudo ipmitool sensor list 查看；FARRON 取这些传感器里最高的一个读数
-ipmi_sensors = CPU1 TACORE Temp, CPU2 TACORE Temp
+# 用 ipmi 时要读取的传感器名字，用逗号分开。一般不用填：FARRON 启动时会自动识别 CPU 的温度传感器，
+# 并把识别到的名字打印出来。识别不到时，用 sudo ipmitool sensor list 查看传感器的名字，写在这里。
+# FARRON 取这些传感器里最高的一个读数
+ipmi_sensors =
 # 采样周期（秒）
 cadence_s = 5
 # 滑动窗口的样本数（5 秒 × 36 个 = 3 分钟）

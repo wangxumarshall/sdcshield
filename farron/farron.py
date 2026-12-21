@@ -336,29 +336,68 @@ class Guardian:
 
 
 # ---- 温度采样 ----
+def _run_ipmi_sensor_list():
+    """运行 sudo ipmitool sensor list，返回它的输出；运行不了时返回 None。
+    sudo 口令只从环境变量 FARRON_SUDO_PASSWORD 读取，不写进配置文件（配置文件会随仓库分发）。
+    口令通过标准输入交给 sudo，不拼进命令行，也不经过 shell。"""
+    pw = os.environ.get("FARRON_SUDO_PASSWORD", "")
+    try:
+        return subprocess.run(["sudo", "-S", "-p", "", "ipmitool", "sensor", "list"],
+                              input=pw + "\n", capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _temp_sensors(text):
+    """从 ipmitool sensor list 的输出里取出单位是摄氏度、读数是数字的传感器：[(名字, 读数)]"""
+    found = []
+    for line in text.splitlines():
+        f = line.split("|")
+        if len(f) < 3:
+            continue
+        name, reading, unit = f[0].strip(), f[1].strip(), f[2].strip()
+        try:
+            value = float(reading)
+        except ValueError:
+            continue
+        if "deg" in unit.lower():
+            found.append((name, value))
+    return found
+
+
+def pick_cpu_sensors(text):
+    """在传感器列表里自动识别 CPU 的温度传感器，返回它们的名字。
+    规则：名字里有 CPU（或者以 PROC 开头），名字表示温度（含 TEMP 或 TACORE），
+    并且不是内存、供电电路的温度（名字里不含 MEM、DIMM、VDDQ、VRD、VRM）。"""
+    names = []
+    for name, _value in _temp_sensors(text):
+        low = name.lower()
+        is_cpu = "cpu" in low or low.startswith("proc")
+        is_temp = "temp" in low or "tacore" in low
+        is_other = any(part in low for part in ("mem", "dimm", "vddq", "vrd", "vrm"))
+        if is_cpu and is_temp and not is_other:
+            names.append(name)
+    return names
+
+
+def configured_sensors(conf):
+    """配置项 ipmi_sensors 里写的传感器名字（用逗号分开）；没有填写时返回空元组"""
+    return tuple(s.strip() for s in conf.get("farron", "ipmi_sensors", fallback="").split(",") if s.strip())
+
+
+def ipmi_cpu_sensors(conf, text):
+    """决定读哪些传感器：配置里写了就用配置的，没有写就自动识别"""
+    return configured_sensors(conf) or pick_cpu_sensors(text)
+
+
 def sample_temp(conf) -> float:
     src = conf.get("farron", "temp_source", fallback="tz")
     if src == "ipmi":
-        # sudo 口令只从环境变量 FARRON_SUDO_PASSWORD 读取，不写进配置文件（配置文件会随仓库分发）。
-        # 口令通过标准输入交给 sudo，不拼进命令行，也不经过 shell
-        pw = os.environ.get("FARRON_SUDO_PASSWORD", "")
-        try:
-            out = subprocess.run(["sudo", "-S", "-p", "", "ipmitool", "sensor", "list"],
-                                 input=pw + "\n", capture_output=True, text=True, timeout=30).stdout
-        except (OSError, subprocess.SubprocessError):
+        text = _run_ipmi_sensor_list()
+        if text is None:
             return None
-        vals = []
-        # 读哪些传感器由配置项 ipmi_sensors 决定（用逗号分开）；不同机器的传感器名字不同
-        names = tuple(s.strip() for s in conf.get("farron", "ipmi_sensors",
-                      fallback="CPU1 TACORE Temp, CPU2 TACORE Temp").split(",") if s.strip())
-        for line in out.splitlines():
-            if line.startswith(names):
-                f = line.split("|")
-                if len(f) > 1:
-                    try:
-                        vals.append(float(f[1].strip()))
-                    except ValueError:
-                        pass
+        names = ipmi_cpu_sensors(conf, text)
+        vals = [value for name, value in _temp_sensors(text) if name in names]
         return max(vals) if vals else None
     p = conf.get("farron", "tz_path", fallback="/sys/class/thermal/thermal_zone0/temp")
     try:
@@ -489,6 +528,21 @@ def cmd_run(args):
     g.log(f"farron 启动 mode={'dry-run' if args.dry_run else 'real'} "
           f"pool={len(g.corestate.reliable_pool())} 核 boundary={g.tempctl.boundary}°C "
           f"sdcshield={binary} 温度源={conf.get('farron', 'temp_source', fallback='tz')}")
+    if conf.get("farron", "temp_source", fallback="tz") == "ipmi":
+        # 启动时先识别这台机器上的温度传感器，并把结果打印出来
+        text = _run_ipmi_sensor_list()
+        if text is None:
+            g.log("温度传感器识别：无法运行 sudo ipmitool sensor list，读不到温度。"
+                  "请确认已经安装 ipmitool，并且把 sudo 口令放在环境变量 FARRON_SUDO_PASSWORD 里")
+        else:
+            names = ipmi_cpu_sensors(conf, text)
+            if names:
+                how = "按配置项 ipmi_sensors" if configured_sensors(conf) else "自动识别"
+                g.log(f"温度传感器识别（{how}）：" + "、".join(names) + "（取其中最高的读数）")
+            else:
+                g.log("温度传感器识别：没有找到 CPU 的温度传感器，读不到温度。这台机器上单位是摄氏度的传感器有："
+                      + ("、".join(name for name, _v in _temp_sensors(text)) or "无")
+                      + "。可以在配置文件里用 ipmi_sensors 写出要读取的传感器名字")
     log_flagged = set()
     scan_every = conf.getint("farron", "logscan_interval_s", fallback=600)
     last_scan_t = 0.0

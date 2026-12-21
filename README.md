@@ -407,7 +407,10 @@ ARM64 的 `vmcore_repro` 五项用例覆盖混合位宽 qspinlock、模拟调度
   八个注入开关（`ADAPTIVE_LDP_STP_0203_INJ=1..5`、`ADAPTIVE_MEM_SDC_0203_INJ=1..3`）打开后都报错，关闭时通过。
   它们由 `tests/cpu/meson.build` 和 `tests/cpu/fmov/meson.build` 引用，和其他测试用例一起编译进 SDCShield。
 
-用例计数（0102 实测，2026-12-19）：默认名单 641，含 BETA 1107，含 SKIP 级 1111，与引入 sdc-fuzzing 之前相同。
+用例计数（0102 实测，2026-12-20，main 分支提交 `12cf39fb` 的干净构建）：默认名单 655，含 BETA 1023，含 SKIP 级 1027。
+2026-12-19 测得的数字是默认名单 641，含 BETA 1107，含 SKIP 级 1111；它测于 feat 分支的测试并入 main 之前，
+当时仓库里还有 100 个 sdc-fuzzing 生成的用例（`tests/cpu/arm64/sdc_fuzzing/`），这些用例现在不在 main 里，
+所以那组数字在 main 的干净构建上复现不出来。
 sdc-fuzzing 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部通过七项验证；随后按“15 分钟内检出 SDC 才提交”
 的规则做了检出测试（5 个用例各在全部 192 个核上运行 15 分钟，CPU179 在线），全部没有检出 SDC，
 因此这 5 个用例没有入库，已从工作区删除。生成用例的程序保留在 `sdc-fuzzing/` 文件夹里。
@@ -630,6 +633,7 @@ ARM64 能力：CPU 特性检测（FP/NEON/CRC32/Crypto/SVE/SVE2）、拓扑检�
 
 ## 延伸
 
+- 交付文档：[方案设计](docs/deliverable/solution-design.md) · [接口参考](docs/deliverable/interface-reference.md) · [测试报告](docs/deliverable/test-report.md) — 鲲鹏 920 系列平台的 SDC 检测方案设计（主体流程的双环迭代与 sdc-fuzzing 的两个反哺闭环）、鲲鹏 920 与鲲鹏 920B 两类处理器的配置与运行方法、三台机器上的实测结果
 - [PR 检视-修复闭环手册](docs/build-deploy-pr-ci/pr-loop.md) — 会话内 agent 自动化：push 自动开 PR → 五 bot 检视（四外部 SaaS + 本地无头 claude）→ subagent 批判性处置修复 → 循环闭环 → merge 交接（引擎 PR 由夜间 pipeline merge 门自动 squash；用户非 docs PR 人工；引擎 `scripts/pr_loop.py` + `scripts/pr_local_review.py`，双端入口 `/pr-loop` 与 `.trae/rules/pr-loop.md`）
 - [task-loop 无人值守任务闭环手册](docs/build-deploy-pr-ci/task-loop.md) — CI 红/main 审查/会话/手建 issue → agent-task 队列 → headless agent 修复/实现 → PR → 检视闭环 → merge 门（引擎 PR 六门槛自动 squash；用户非 docs PR 人工）（引擎 `scripts/task_loop.py`，nightly pipeline cron `0 23`、23:00–09:00 三泳道 + merge 门 + 软停，标签协议/泳道槽位/熔断/kill switch/部署 runbook；会话命令 `/dev-loop`；`ci_triage.py` 为过渡薄壳，历史手册见 [ci-triage.md](docs/build-deploy-pr-ci/ci-triage.md)）
 - [编写测试指南](docs/coding/writing_tests.md) — 框架处理了测试生命周期、线程模型、CPU 特性识别、RNG 等样板代码

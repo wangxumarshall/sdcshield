@@ -68,6 +68,13 @@
 
 注意：BETA 级别的用例不带 `--quality=0` 或 `--quality=-1` 时不会运行，sdcshield 会直接当作通过。
 
+### 离线检测
+
+运行 `bash scripts/run/sdc_detect.sh`。它按“活跃级用例、adaptive 系列用例、基础级用例、sdc-fuzzing”的顺序运行，
+每个用例最多运行 5 分钟，找到 5 个在 5 分钟内报错 10 次以上的用例就停止。
+先运行 `bash scripts/run/sdc_detect.sh --dry-run` 可以只查看将要运行的用例和顺序。
+规则和可以调整的参数见 `README.md` 的「压测的整体运行方法」。
+
 ## 3. 在鲲鹏 920（一号）上运行
 
 ### 3.1 可以运行的用例
@@ -89,7 +96,7 @@
 ### 3.3 FARRON
 
 - FARRON 会探测到这台机器支持 NEON，按 NEON、非 SIMD 的顺序使用活跃级用例。
-- 活跃级用例共 97 个，按使用的指令分为 SVE 38 个、NEON 36 个、非 SIMD 23 个。这台机器不支持 SVE，38 个 SVE 用例会被跳过，实际运行 59 个。
+- 活跃级用例共 110 个，按使用的指令分为 SVE2 类 3 个、SVE 类 40 个、NEON 类 43 个、非 SIMD 类 24 个。这台机器不支持 SVE，SVE2 类和 SVE 类的 43 个用例会被跳过，实际运行 67 个。
 - 读温度要用 `ipmi` 方式，需要能以 root 身份运行 `sudo ipmitool sensor list`，并把 sudo 口令放在环境变量 `FARRON_SUDO_PASSWORD` 里。
 
 ### 3.4 sdc-fuzzing
@@ -115,7 +122,7 @@
 
 ### 4.3 FARRON
 
-- FARRON 会探测到这台机器支持 SVE 和 NEON，按 SVE、NEON、非 SIMD 的顺序使用活跃级用例；97 个活跃级用例都可以运行。
+- FARRON 会探测到这台机器支持 SVE 和 NEON，按 SVE、NEON、非 SIMD 的顺序使用活跃级用例。活跃级用例共 110 个，这台机器不支持 SVE2，SVE2 类的 3 个用例会被跳过。原来名单里的 97 个在这台机器上全部可用（2026-12-20 的验证记录）；后来加入的 13 个没有在这台机器上逐个验证过。
 - 读温度可以用 `ipmi` 方式，也可以用 `tz` 方式。`ipmi` 方式读取的是名为 `CPU1 TACORE Temp` 和 `CPU2 TACORE Temp` 的传感器，取其中较高的一个（实测这台机器上有这两个传感器）；`tz` 方式默认读取 `/sys/class/thermal/thermal_zone0/temp`，路径可以在配置里修改（实测能读到，读数与 BMC 的读数接近）。
 
 ### 4.4 sdc-fuzzing

@@ -1,145 +1,349 @@
 #!/bin/bash
-# sdc_detect.sh — SDC 一键检测（SDC 敏感用例优先执行）
+# sdc_detect.sh — SDC 离线检测
 #
-# 生成"SDC 敏感度优先序"的测试列表（框架 --test-list-file：顺序即执行序），
-# 全核轮转直到检出一个 FAIL（-F 即停）或 Ctrl-C 干净停止。完整多样性保留
-# （全部用例都跑，只是顺序优先）——多样性=检出率（CPU179 实证单测试单跑零复现）。
+# 运行顺序：活跃级用例 → adaptive 系列用例（每个组合算一个用例）→ 基础级用例 → sdc-fuzzing。
 #
-# 优先级分桶（首个匹配的桶获胜，未匹配 → P7 字母序兜底）：
-#   P1 向量FMA/矩阵        SEVI(ASPLOS'26)：>92% SDC 事故由 FMA 指令贡献，vector≫scalar
-#   P2 ARM64 SDC 专项      本仓库为已知鲲鹏故障签名（CPU179/cn23154）定向编写
-#   P3 memcpy/store→reload CPU179 实证 store→reload 是触发判别条件
-#   P4 位扩散(压缩/哈希/CRC) From Gates to SDCs(DATE'25)：sha 类负载位掩蔽最少
-#   P5 标量浮点/大整数      高汉明距离操作数压满加法器
-#   P6 一致性/原子/SIMD     文献共识：控制流/一致性故障多 crash 化，SDC 倾向低
-#   P7 其余                 x86 遗留探针/IST 占位/虚拟化类
+# 每个用例最多运行 SDC_DETECT_WINDOW 秒（默认 300 秒）。用例一报错，这次运行就结束，
+# 记 1 次报错，然后立刻重新运行它；累计到 SDC_DETECT_FAILS 次（默认 10 次）算达标。
+# 找到 SDC_DETECT_QUALIFY 个（默认 5 个）达标的用例，整个流程停止。
+# 三级都跑完仍不足时，最后运行 sdc-fuzzing，并对它生成的用例使用同样的规则。
 #
-# 用法:
-#   bash scripts/run/sdc_detect.sh                 # 一键检测（默认，长驻留）
-#   bash scripts/run/sdc_detect.sh --smoke         # 冒烟（约 35s：每桶前 2 用例各 2s 的单遍）
-#   SDC_BIN=<路径> bash scripts/run/sdc_detect.sh  # 显式指定二进制
-#   其余参数原样透传给 sdcshield（如 -t 30s、--cpuset 0-47）
-set -euo pipefail
+# 名单来自 farron/Testcase_Pool.md：活跃级取「附一」，按 SVE2、SVE、NEON、非 SIMD 的顺序，
+# 只用本机支持的类别；基础级取「二、基础级」；adaptive 取「附二」。
+# 本机不能运行的用例（不在 sdcshield --list-tests 输出里的）不运行。
+#
+# 用法：
+#   bash scripts/run/sdc_detect.sh              # 离线检测（默认）
+#   bash scripts/run/sdc_detect.sh --dry-run    # 只列出将要运行的用例和顺序，不运行
+#   bash scripts/run/sdc_detect.sh --smoke      # 用真的 sdcshield 快速自检（每级最多 2 个用例，每个 3 秒）
+#   SDC_BIN=<路径> bash scripts/run/sdc_detect.sh   # 指定 sdcshield 程序
+#   其余参数原样透传给 sdcshield（如 --cpuset 0-47）
+#
+# 可以用环境变量调整的参数：
+#   SDC_DETECT_WINDOW        每个用例最长运行的秒数（默认 300）
+#   SDC_DETECT_FAILS         达标需要的报错次数（默认 10）
+#   SDC_DETECT_QUALIFY       停止整个流程需要的达标用例数（默认 5）
+#   SDC_DETECT_LIMIT         每级最多运行几个用例，0 表示不限（默认 0）
+#   SDC_DETECT_OUT           结果目录（默认 当前目录下的 sdc-detect-<日期时间>）
+#   SDC_DETECT_LIST_FILE     自己指定名单文件，每行一个用例，可以写成 用例名#组合号；
+#                            指定后不读三份名单，也不按本机的名单过滤
+#   SDC_DETECT_EXTRA_ARGS    额外传给 sdcshield 的参数
+#   SDC_DETECT_SKIP_FUZZING  设为 1 时不运行 sdc-fuzzing
+#   SDC_DETECT_FUZZ_CMD      运行 sdc-fuzzing 的命令（默认 python3 sdc-fuzzing/sdc-fuzzing）
+#
+# 结果：结果目录里的 summary.txt。第一行是列名，之后每个用例一行：
+#       级别|用例名|组合号|报错次数|用时秒数|结论
+#       结论是 达标、有报错未达标、无报错、跳过、未完成 之一。最后一行是 结果|<说明>。
+#       每次运行的结果文件和控制台输出也在结果目录里。
+# 退出码：0 正常结束（达到停止条件，或全部跑完）；1 准备失败；2 被 Ctrl-C 中断。
+
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
+POOL="$ROOT/farron/Testcase_Pool.md"
 
 usage() {
-    sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+die() {
+    echo "FATAL: $*" >&2
+    exit 1
 }
 
 SMOKE=0
+DRY=0
 PASSTHROUGH=()
 for a in "$@"; do
     case "$a" in
         --smoke) SMOKE=1 ;;
+        --dry-run) DRY=1 ;;
         -h|--help) usage; exit 0 ;;
         *) PASSTHROUGH+=("$a") ;;
     esac
 done
 
-# ---------------- 二进制发现（fail-loud）----------------
+if [ "$SMOKE" = 1 ]; then
+    : "${SDC_DETECT_WINDOW:=3}" "${SDC_DETECT_FAILS:=2}" "${SDC_DETECT_QUALIFY:=2}"
+    : "${SDC_DETECT_LIMIT:=2}" "${SDC_DETECT_SKIP_FUZZING:=1}"
+fi
+WINDOW=${SDC_DETECT_WINDOW:-300}
+FAILS=${SDC_DETECT_FAILS:-10}
+QUALIFY=${SDC_DETECT_QUALIFY:-5}
+LIMIT=${SDC_DETECT_LIMIT:-0}
+SKIP_FUZZING=${SDC_DETECT_SKIP_FUZZING:-}
+FUZZ_CMD=${SDC_DETECT_FUZZ_CMD:-python3 sdc-fuzzing/sdc-fuzzing}
+for v in WINDOW FAILS QUALIFY LIMIT; do
+    [[ "${!v}" =~ ^[0-9]+$ ]] || die "WINDOW、FAILS、QUALIFY、LIMIT 必须是非负整数"
+done
+[ "$WINDOW" -ge 1 ] && [ "$FAILS" -ge 1 ] && [ "$QUALIFY" -ge 1 ] || die "WINDOW、FAILS、QUALIFY 都必须至少是 1"
+read -r -a EXTRA_ARGS <<< "${SDC_DETECT_EXTRA_ARGS:-}"
+
+# ---------------- 找 sdcshield 程序 ----------------
 if [ -n "${SDC_BIN:-}" ]; then
     BIN="$SDC_BIN"
 else
     BIN=""
-    for c in ./builddir/sdcshield ./builddir-gcc/sdcshield; do
-        [ -x "$c" ] && BIN="$c" && break
+    for c in "$ROOT/builddir/sdcshield" "$ROOT/builddir-gcc/sdcshield"; do
+        if [ -x "$c" ]; then BIN="$c"; break; fi
     done
 fi
-if [ -z "${BIN:-}" ] || [ ! -x "$BIN" ]; then
-    echo "FATAL: 未找到可执行的 sdcshield 二进制（SDC_BIN=${SDC_BIN:-未设置}；" \
-         "已尝试 ./builddir/sdcshield 与 ./builddir-gcc/sdcshield）。" >&2
-    echo "       请先构建（README「从源码构建」）或 export SDC_BIN=<路径>。" >&2
-    exit 1
-fi
+[ -n "${BIN:-}" ] && [ -x "$BIN" ] \
+    || die "找不到可以运行的 sdcshield 程序。请先构建（见 README「从源码构建」），或者用 SDC_BIN=<路径> 指定。"
 
-QUALITY=0          # PROD+BETA：不加则 arm64_sdc 等 6 个 BETA 用例被跳过（实测）
-if [ "$SMOKE" = 1 ]; then
-    T_PER_TEST=2s    # 单遍：每桶前 2 用例 × 2s ≈ 35s 自然结束（不传 -T）
-else
-    T_PER_TEST=60s  # SEVI：>80% 首错 <10s，60s 有 6 倍余量
-    TOTAL_ARGS=(-T forever)   # 故障窗口稀疏（CPU179 占空比 ~0.06%）→ 长驻留
-fi
-STAMP=$(date +%m%d-%H%M%S)
-OUT="sdc-detect-${STAMP}.yaml"
-LISTFILE="sdc-detect-testlist-${STAMP}.txt"
-SMOKEFILE="sdc-detect-testlist-${STAMP}-smoke.txt"   # --smoke 短名单（每桶前 2 + P7 前 2）
+# ---------------- 结果目录 ----------------
+OUT=${SDC_DETECT_OUT:-"$PWD/sdc-detect-$(date +%Y%m%d-%H%M%S)"}
+mkdir -p "$OUT" || die "无法创建结果目录 $OUT"
+SUMMARY="$OUT/summary.txt"
+LIST="$OUT/list.txt"
+cd "$ROOT" || die "无法进入仓库根目录 $ROOT"
 
-# ---------------- 生成优先序测试列表 ----------------
-"$BIN" --quality="$QUALITY" --list-tests > "${LISTFILE}.all" 2>/dev/null \
-    || { echo "FATAL: --list-tests 执行失败（二进制异常）" >&2; exit 1; }
-TOTAL_N=$(wc -l < "${LISTFILE}.all")
-[ "$TOTAL_N" -gt 0 ] || { echo "FATAL: --list-tests 输出为空" >&2; exit 1; }
+# adaptive 系列每个用例的组合数，与 README「压测的整体运行方法」的表格一致
+declare -A COMBOS=(
+    [adaptive_mem_sdc]=54
+    [adaptive_ldp_stp]=54
+    [adaptive_l3_sdc]=21
+    [adaptive_ldp_stp_intr]=27
+    [adaptive_ldp_stp_intr_l2]=27
+    [adaptive_ldp_stp_0203]=135
+)
 
-P1='^(openblas_(d|s|z|c)gemm|openblas_lu|eigen_gemm|eigen_svd|eigen_sparse|sleef_neon|sleef_sve|pocketfft_fft|acl_gemm|fma|fmatail|sve512_f|arm64_sdc|neon_add)'
-P2='^(sve512_|power_virus_dit|ooo_dep_chain|lsu_store_forward|l2c_cross_cache_line|mmu_split_tlb|fsu_byteexact|iex_operand_combo|operand_space|ifu_branch_target|fisttp|libomp_ctx|sme_za)'
-P3='^(memcpy|mem_|random_access_sweep|mmu_stress_arm|movbe|agu_|neon_rot|mrn|sve_rot|partial_store_forwarding|part_store_fwd|vmovnt)'
-P4='^(zstd|zlib|zfuzz|isal_|crc32|openssl_|ipsec_|arm_crypto|zpclmul)'
-P5='^(fpu_special_values|adcx|adox|bigint_mulx|gmp_big)'
-P6='^(cachebounce|cache_stress|mesh_upi|lock|lockless|atomic_|spinlock|swizzle|insert_extract|kreg|gather|arm0102_kreg)'
-BUCKETS=("$P1" "$P2" "$P3" "$P4" "$P5" "$P6")
-NAMES=("P1 向量FMA/矩阵        " "P2 ARM64 SDC 专项     " "P3 memcpy/store→reload"
-       "P4 位扩散(压缩/哈希/CRC)" "P5 标量浮点/大整数    " "P6 一致性/原子/SIMD   ")
+# ---------------- 生成名单 ----------------
+# 打印 md 文件里某个标题之后的第一个代码块
+md_block() {
+    awk -v h="$1" 'index($0, h) == 1 { f = 1; next }
+        f && /^```/ { c++; next }
+        f && c == 1 { print }
+        f && c == 2 { exit }' "$POOL"
+}
 
-# 分桶：顺序过滤（首个匹配获胜）；原始名单与每轮中间结果用独立文件，
-# 严禁原地覆写（grep 输入与输出同文件会在读取前被截断——redirect-to-input 竞态）
-: > "$LISTFILE"
-if [ "$SMOKE" = 1 ]; then : > "$SMOKEFILE"; fi
-REST="${LISTFILE}.all"
-SUM=0
-for i in "${!BUCKETS[@]}"; do
-    CNT=$(grep -cE "${BUCKETS[$i]}" "$REST" || true)
-    grep -E "${BUCKETS[$i]}" "$REST" >> "$LISTFILE" || true
-    if [ "$SMOKE" = 1 ]; then
-        # 冒烟短名单：本桶前 2 个（顺序即 .all 中的注册序）
-        grep -E "${BUCKETS[$i]}" "$REST" | head -2 >> "$SMOKEFILE" || true
+runnable() {
+    grep -qx "$1" "$OUT/runnable.txt"
+}
+
+declare -A EMITTED
+emit() {   # 级别 用例名 组合号
+    local lvl=$1
+    if [ "$LIMIT" -gt 0 ] && [ "${EMITTED[$lvl]:-0}" -ge "$LIMIT" ]; then
+        return
     fi
-    grep -vE "${BUCKETS[$i]}" "$REST" > "${LISTFILE}.rest.new" || true
-    mv "${LISTFILE}.rest.new" "${LISTFILE}.rest"
-    REST="${LISTFILE}.rest"
-    echo "  ${NAMES[$i]}: ${CNT} 个用例"
-    SUM=$((SUM + CNT))
-done
-if [ "$SMOKE" = 1 ]; then
-    LC_ALL=C sort "$REST" | head -2 >> "$SMOKEFILE" || true
-fi
-LC_ALL=C sort "$REST" >> "$LISTFILE"
-echo "  P7 其余（字母序）      : $((TOTAL_N - SUM)) 个用例"
+    EMITTED[$lvl]=$(( ${EMITTED[$lvl]:-0} + 1 ))
+    echo "$1|$2|$3" >> "$LIST"
+}
 
-# 硬件能力预过滤(2026-10-18 战役修复): 无 SVE/SME 的机器剔除编译期
-# CpuNotSupported 用例——否则 PR#244 fail-loud 下 --fatal-skips 把这类
-# skip 记失败 + -F 首错即停(night2 实捕: eigen_gemm_double_max_arm
-# 'test compiled with sve' 停机, P2-P7 全未跑)。保留 --fatal-skips 对
-# 剩余 skip 的严格性(D-007)。
-if ! grep -qw sve /proc/cpuinfo 2>/dev/null; then
-    BEFORE=$(wc -l < "$LISTFILE")
-    grep -vE '^(sve|sleef_sve|sme)' "$LISTFILE" > "${LISTFILE}.hw" && mv "${LISTFILE}.hw" "$LISTFILE"
-    [ "$SMOKE" = 1 ] && grep -vE '^(sve|sleef_sve|sme)' "$SMOKEFILE" > "${SMOKEFILE}.hw" && mv "${SMOKEFILE}.hw" "$SMOKEFILE"
-    AFTER=$(wc -l < "$LISTFILE")
-    echo "  硬件预过滤(无SVE/SME)  : 剔除 $((BEFORE - AFTER)) 个编译期skip用例(sve*/sleef_sve*/sme*)"
-    TOTAL_N=$AFTER   # 一致性基准同步为过滤后数量
-fi
-rm -f "${LISTFILE}.all" "${LISTFILE}.rest"
+: > "$LIST"
+if [ -n "${SDC_DETECT_LIST_FILE:-}" ]; then
+    [ -r "$SDC_DETECT_LIST_FILE" ] || die "读不到名单文件 $SDC_DETECT_LIST_FILE"
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        [ -z "$line" ] && continue
+        case "$line" in \#*) continue ;; esac
+        name=${line%%#*}
+        combo="-"
+        if [[ "$line" == *"#"* ]]; then combo=${line#*#}; fi
+        [[ "$name" =~ ^[a-z0-9_]+$ ]] || die "名单文件里有认不出的一行：$line"
+        [[ "$combo" == "-" || "$combo" =~ ^[0-9]+$ ]] || die "名单文件里的组合号不是数字：$line"
+        emit "自定义" "$name" "$combo"
+    done < "$SDC_DETECT_LIST_FILE"
+else
+    "$BIN" --quality=-1 --list-tests > "$OUT/runnable.txt" 2>/dev/null \
+        || die "sdcshield --list-tests 执行失败"
+    [ -s "$OUT/runnable.txt" ] || die "sdcshield --list-tests 的输出为空"
 
-LISTED=$(wc -l < "$LISTFILE")
-[ "$LISTED" -eq "$TOTAL_N" ] \
-    || { echo "FATAL: 分桶后数量不一致（$LISTED != $TOTAL_N）——分桶正则有重叠或遗漏" >&2; exit 1; }
+    # 本机支持的指令类别，顺序就是运行的先后
+    FEATURES=$(grep -m1 '^Features' /proc/cpuinfo 2>/dev/null | cut -f2)
+    has_feat() { case " $FEATURES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+    CLASS_ORDER=()
+    has_feat sve2 && CLASS_ORDER+=(sve2)
+    has_feat sve && CLASS_ORDER+=(sve)
+    has_feat asimd && CLASS_ORDER+=(neon)
+    CLASS_ORDER+=(nonsimd)
+
+    ACTIVE=$(md_block "## 附一")
+    for cls in "${CLASS_ORDER[@]}"; do
+        while read -r n; do
+            [ -n "$n" ] || continue
+            runnable "$n" && emit "活跃级" "$n" "-"
+        done < <(echo "$ACTIVE" | awk -v c="$cls" '$2 == c { print $1 }')
+    done
+
+    while read -r n; do
+        [ -n "$n" ] || continue
+        n=${n%% *}
+        count=${COMBOS[$n]:-0}
+        [ "$count" -gt 0 ] || die "名单里的 $n 不在脚本的组合数表里，请更新 sdc_detect.sh"
+        runnable "$n" || continue
+        for (( c = 0; c < count; c++ )); do
+            emit "adaptive" "$n" "$c"
+        done
+    done < <(md_block "## 附二" | awk 'NF { print $1 }')
+
+    while read -r n; do
+        [ -n "$n" ] || continue
+        runnable "$n" && emit "基础级" "$n" "-"
+    done < <(sed -n '/^## 二、基础级/,/^## 三、/p' "$POOL" \
+             | grep -oE '`[a-z0-9_]+`' | tr -d '`' | awk '!seen[$0]++')
+fi
+
+if [ "$DRY" = 1 ]; then
+    echo "sdcshield : $BIN"
+    echo "将要运行 : $(wc -l < "$LIST") 个用例（每个最多 $WINDOW 秒；报错 $FAILS 次算达标；找到 $QUALIFY 个达标的用例就停止）"
+    awk -F'|' '{ printf "%s\t%s\t%s\n", $1, $2, $3 }' "$LIST"
+    exit 0
+fi
 
 # ---------------- 运行 ----------------
+# 判断一次运行的结果：fail（报错）、pass（没有报错）、skip（被跳过）、incomplete（没有留下完整结果）
+classify_run() {   # 结果文件 退出码
+    local yaml=$1 rc=$2
+    if [ -n "$yaml" ] && grep -qE '^[^#]*result: (fail|crash)' "$yaml" 2>/dev/null; then echo fail; return; fi
+    if [ -n "$yaml" ] && grep -qE '^exit: (fail|crash)' "$yaml" 2>/dev/null; then echo fail; return; fi
+    if [ -n "$yaml" ] && grep -qE '^[^#]*result: skip' "$yaml" 2>/dev/null; then echo skip; return; fi
+    if [ "$rc" -eq 0 ] && [ -s "$yaml" ]; then echo pass; return; fi
+    echo incomplete
+}
+
+CHILD=""
+INTERRUPTED=0
+on_signal() {
+    INTERRUPTED=1
+    return 0
+}
+trap 'on_signal' INT
+trap 'on_signal' TERM
+
+# 在后台启动命令并等待它结束，这样收到 Ctrl-C 时能先通知正在运行的子进程。
+# 用 & 启动的子进程默认忽略 SIGINT，这里先恢复成默认处理，Ctrl-C 才能传到 sdcshield。
+run_child() {
+    CHILD=""
+    ( trap - INT; exec "$@" ) </dev/null &
+    CHILD=$!
+    local rc=0
+    wait "$CHILD" || rc=$?
+    if [ "$INTERRUPTED" = 1 ]; then
+        kill -INT "$CHILD" 2>/dev/null
+        wait "$CHILD" 2>/dev/null
+    fi
+    CHILD=""
+    return $rc
+}
+
+IDX=0
+QUAL=0
+STOPPED=0
+
+# 运行一个用例的时间窗，向 summary.txt 写一行；达标时返回 0
+run_window() {   # 级别 用例名 组合号
+    local lvl=$1 name=$2 combo=$3
+    local start=$SECONDS deadline=$(( SECONDS + WINDOW )) fails=0 verdict="" k=0 yaml rc r left incomplete=0
+    local envv=()
+    if [ "$combo" != "-" ]; then
+        envv=("${name^^}_COMBO=$combo")
+    fi
+    while :; do
+        left=$(( deadline - SECONDS ))
+        [ "$left" -ge 1 ] || break
+        k=$(( k + 1 ))
+        suffix=""
+        [ "$combo" != "-" ] && suffix="_c$combo"
+        yaml="$OUT/$(printf '%03d' "$IDX")_${name}${suffix}.$k.yaml"
+        rc=0
+        run_child env ${envv[@]+"${envv[@]}"} timeout -s INT "$(( left + 30 ))" "$BIN" \
+            --quality=-1 -e "$name" -t "$(( left * 1000 ))" -Y -o "$yaml" \
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} ${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"} \
+            > "$yaml.console" 2>&1 || rc=$?
+        r=$(classify_run "$yaml" "$rc")
+        case "$r" in
+            fail)
+                fails=$(( fails + 1 ))
+                if [ "$fails" -ge "$FAILS" ]; then
+                    verdict="达标"
+                    break
+                fi ;;
+            pass)
+                if [ "$fails" -gt 0 ]; then verdict="有报错未达标"; else verdict="无报错"; fi
+                break ;;
+            skip) verdict="跳过"; break ;;
+            *)    incomplete=1; break ;;
+        esac
+        [ "$INTERRUPTED" = 1 ] && break
+    done
+    if [ -z "$verdict" ]; then
+        if [ "$INTERRUPTED" = 1 ] || [ "$incomplete" = 1 ]; then
+            verdict="未完成"
+        elif [ "$fails" -gt 0 ]; then
+            verdict="有报错未达标"
+        else
+            verdict="无报错"
+        fi
+    fi
+    local line="$lvl|$name|$combo|$fails|$(( SECONDS - start ))|$verdict"
+    echo "$line" >> "$SUMMARY"
+    echo "  $line"
+    [ "$verdict" = "达标" ]
+}
+
+process() {   # 级别 用例名 组合号
+    IDX=$(( IDX + 1 ))
+    if run_window "$@"; then
+        QUAL=$(( QUAL + 1 ))
+    fi
+    if [ "$QUAL" -ge "$QUALIFY" ]; then
+        STOPPED=1
+    fi
+}
+
+run_fuzzing() {
+    echo "== 运行 sdc-fuzzing：$FUZZ_CMD"
+    local rc=0 gen n
+    run_child bash -c "$FUZZ_CMD" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        FUZZ_NOTE="；sdc-fuzzing 运行失败（退出码 $rc）"
+        echo "  sdc-fuzzing 运行失败，退出码 $rc"
+        return 0
+    fi
+    FUZZ_NOTE="；sdc-fuzzing 已运行"
+    gen=$(grep -hoE 'DECLARE_TEST\(sdc_fuzzing_[a-z0-9_]+' "$ROOT"/tests/cpu/sdc_fuzzing/*.cpp 2>/dev/null \
+          | sed 's/DECLARE_TEST(//' | awk '!seen[$0]++')
+    for n in $gen; do
+        runnable "$n" || continue
+        process "sdc-fuzzing" "$n" "-"
+        [ "$STOPPED" = 1 ] && return 0
+        [ "$INTERRUPTED" = 1 ] && return 0
+    done
+    return 0
+}
+
 echo "sdcshield : $BIN"
-if [ "$SMOKE" = 1 ]; then
-    echo "冒烟名单  : $SMOKEFILE（$(wc -l < "$SMOKEFILE") 个：每桶前 2 + P7 前 2，单遍）"
-    sed 's/^/    /' "$SMOKEFILE"
-    echo "日志      : $OUT"
-    echo "停止方式  : 单遍自然结束（约 35s）；Ctrl-C 干净停止；300s 兜底；检出 FAIL 即自动停（-F）；skip 记为失败（--fatal-skips）"
-    # 兜底：300s 绝对上限防意外挂死（SIGINT 干净停止已实测验证）
-    # --fatal-skips：冒烟名单含恒 skip/R1/R2b/R3 用例，skip 必须显式暴露而非静默通过（D-007）
-    exec timeout -s INT 300 "$BIN" --quality="$QUALITY" --test-list-file "$SMOKEFILE" \
-        -t "$T_PER_TEST" -Y -F --fatal-skips -o "$OUT" \
-        ${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}
-else
-    echo "测试列表  : $LISTFILE（$TOTAL_N 个，优先序）"
-    echo "日志      : $OUT"
-    echo "停止方式  : Ctrl-C（干净停止，日志完整落盘）；检出 FAIL 即自动停（-F）；skip 记为失败（--fatal-skips）"
-    exec "$BIN" --quality="$QUALITY" --test-list-file "$LISTFILE" \
-        "${TOTAL_ARGS[@]}" -t "$T_PER_TEST" -Y -F --fatal-skips -o "$OUT" \
-        ${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}
+echo "名单      : $(wc -l < "$LIST") 个用例（$LIST）"
+echo "规则      : 每个用例最多 $WINDOW 秒；报错 $FAILS 次算达标；找到 $QUALIFY 个达标的用例就停止"
+echo "结果目录  : $OUT"
+echo "# 级别|用例名|组合号|报错次数|用时秒数|结论" > "$SUMMARY"
+
+while IFS='|' read -r lvl name combo; do
+    process "$lvl" "$name" "$combo"
+    [ "$STOPPED" = 1 ] && break
+    [ "$INTERRUPTED" = 1 ] && break
+done < "$LIST"
+
+FUZZ_NOTE=""
+if [ "$INTERRUPTED" != 1 ] && [ "$STOPPED" != 1 ] && [ "$SKIP_FUZZING" != 1 ]; then
+    run_fuzzing
 fi
+
+if [ "$INTERRUPTED" = 1 ]; then
+    FINAL="被中断"
+    RC=2
+elif [ "$STOPPED" = 1 ]; then
+    FINAL="已找到 $QUAL 个达标的用例，停止"
+    RC=0
+else
+    FINAL="未找到 $QUALIFY 个达标的用例（找到 $QUAL 个）$FUZZ_NOTE"
+    RC=0
+fi
+echo "结果|$FINAL" >> "$SUMMARY"
+echo "结果: $FINAL"
+echo "结果文件: $SUMMARY"
+exit "$RC"

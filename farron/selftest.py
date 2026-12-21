@@ -74,18 +74,19 @@ class PoolTest(unittest.TestCase):
         self.pool = Pool(MD_PATH, os.path.join(self.tmp, "state.json"))
 
     def test_seed_from_md(self):
-        # 活跃级 = 0104 的 39 项 + 0102 登记册里仓库中现有的 50 项 + 0203 的 8 项（去重后 97 项）
+        # 活跃级 = 原有 97 项（0104 的 39 项 + 0102 登记册里仓库中现有的 50 项 + 0203 的 8 项，去重后）
+        # + 用户 2026-12-21 指定加入的 13 项 = 110 项
         names = [n for n, _cls in self.pool.active]
-        self.assertEqual(len(names), 97)
-        self.assertEqual(len(set(names)), 97)                             # 没有重复
+        self.assertEqual(len(names), 110)
+        self.assertEqual(len(set(names)), 110)                           # 没有重复
         classes = {}
         for _n, cls in self.pool.active:
             classes[cls] = classes.get(cls, 0) + 1
-        self.assertEqual(classes, {"sve": 38, "neon": 36, "nonsimd": 23})
+        self.assertEqual(classes, {"sve2": 3, "sve": 40, "neon": 43, "nonsimd": 24})
         self.assertEqual(self.pool.adapt, ["adaptive_ldp_stp", "adaptive_ldp_stp_0203",
                                            "adaptive_ldp_stp_intr",
                                            "adaptive_ldp_stp_intr_l2", "adaptive_l3_sdc", "adaptive_mem_sdc"])
-        self.assertEqual(len(self.pool.basic), 20)
+        self.assertEqual(len(self.pool.basic), 19)
         self.assertIn("mrn_reloaded_sve", self.pool.basic)              # 勘误后归基础级
 
     def test_class_order_follows_the_machine_instruction_sets(self):
@@ -104,8 +105,8 @@ class PoolTest(unittest.TestCase):
         counts = {}
         for lvl, _core, _test in plan:
             counts[lvl] = counts.get(lvl, 0) + 1
-        self.assertEqual(counts, {"活跃级(sve)": 38, "活跃级(neon)": 36, "活跃级(nonsimd)": 23,
-                                  "adapt 系列": 6, "基础级": 20})
+        self.assertEqual(counts, {"活跃级(sve)": 40, "活跃级(neon)": 43, "活跃级(nonsimd)": 24,
+                                  "adapt 系列": 6, "基础级": 19})
         self.assertTrue(all(core == "*" for _lvl, core, _test in plan))   # 都在可靠池的全部核上运行
 
     def test_adapt_level_can_be_turned_off(self):
@@ -138,10 +139,10 @@ class PoolTest(unittest.TestCase):
         self.pool.mark_suspicious(7, "movbe_sve")
         d = self.pool.deep_tests_for_core(7, {"sve": True, "neon": True})
         self.assertEqual(d[0], ("可疑级", "movbe_sve"))                    # 该核的可疑级用例最优先
-        self.assertEqual(len(d), 1 + 97)                                  # 可疑 1 + 活跃级 97
+        self.assertEqual(len(d), 1 + 40 + 43 + 24)                        # 可疑 1 + 活跃级 107（这台机器没有 SVE2）
         self.assertEqual(d[1], ("活跃级(sve)", "movbe_sve"))               # 然后是活跃级，按机器的顺序
-        self.assertEqual(d[38][0], "活跃级(sve)")
-        self.assertEqual(d[39][0], "活跃级(neon)")
+        self.assertEqual(d[40][0], "活跃级(sve)")
+        self.assertEqual(d[41][0], "活跃级(neon)")
 
     def test_state_roundtrip(self):
         self.pool.mark_suspicious(7, "movbe_sve")

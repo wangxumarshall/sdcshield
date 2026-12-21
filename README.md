@@ -108,7 +108,7 @@ SDC 激励/复现战役（M0–M5）的机侧运维细分脚本同在 `scripts/s
 
 | 场景 | 命令 |
 |---|---|
-| 快速检测（检出即停） | `bash scripts/run/sdc_detect.sh` |
+| 离线检测（活跃级 → adaptive → 基础级 → sdc-fuzzing；找到 5 个在 5 分钟内报错 10 次以上的用例即停） | `bash scripts/run/sdc_detect.sh` |
 | 逐核定位扫描（core×test 矩阵 + 失败确认复测） | `bash scripts/run/sdc-run.sh scan [--cores all\|0-31\|…] [--tests …] [--t 10s] [--par 32]` |
 | 24h 自包含定位（自动失败分类 + 逐核二分） | `bash scripts/run/run_sdc_campaign.sh` |
 | 7×24 最大激发（工程化战役 + 事件闭环） | `sudo bash scripts/sdc-excite-reproduce/excite.sh` |
@@ -522,16 +522,59 @@ ARM64 专属（`tests/cpu/neon_memcpy_cache/`），怀疑面 LSU + MMU：大窗�
 
 ## 压测的整体运行方法
 
-压测按下面的顺序进行。任何一步检出 SDC 就停下来分析，不再往下走。
+离线检测用 `scripts/run/sdc_detect.sh` 运行，运行顺序和停止规则都写在脚本里：
 
-### 第一步：运行 adapt 系列的全部组合，每个组合 5 分钟
+```console
+bash scripts/run/sdc_detect.sh --dry-run    # 先看将要运行的用例和顺序，不运行
+bash scripts/run/sdc_detect.sh              # 开始检测
+bash scripts/run/sdc_detect.sh --smoke      # 快速自检：每级最多 2 个用例，每个 3 秒
+```
 
-adapt 系列的每个用例都支持测试模式：按组合编号的顺序，每个组合在全部核上运行一段时间，到时换下一个组合，所有组合运行完后空转。
-把每个组合的时间设为 300 秒，并加上 `-F`（检出即停）：
+### 运行顺序
+
+1. **活跃级用例**：`farron/Testcase_Pool.md`「附一」里的用例，按 SVE2、SVE、NEON、非 SIMD 的先后，只用本机支持的类别。
+2. **adaptive 系列用例**：每个组合算一个用例，6 个用例共 318 个组合。
+3. **基础级用例**：`farron/Testcase_Pool.md`「二、基础级」里的用例。
+4. **sdc-fuzzing**：前三步没有找到足够的达标用例时，运行 `python3 sdc-fuzzing/sdc-fuzzing`，它生成的用例按同样的规则运行。
+
+本机不能运行的用例（不在 `sdcshield --list-tests` 输出里的）不会运行。例如不支持 SVE 的鲲鹏 920 上，
+能运行的是 67 个活跃级用例和 318 个 adaptive 组合。
+
+### 停止规则
+
+每个用例最多运行 300 秒。用例一报错，这次运行就结束，记 1 次报错，然后立刻重新运行它。
+300 秒内累计报错 10 次，这个用例算达标。有报错但不到 10 次的用例跳过，继续下一个。
+找到 5 个达标的用例，整个流程停止；全部跑完仍不足 5 个时，流程自然结束。
+
+全部用例都不达标时，每个用例都要跑满 300 秒。以不支持 SVE 的鲲鹏 920 为例，385 个用例约需 32 小时。
+
+### 结果
+
+结果目录默认是当前目录下的 `sdc-detect-<日期时间>`。其中的 `summary.txt` 每个用例一行：
+级别、用例名、组合号、报错次数、用时秒数、结论。结论是 `达标`、`有报错未达标`、`无报错`、`跳过`、`未完成` 之一。
+每次运行的结果文件和控制台输出也在这个目录里。
+
+### 可以调整的参数
+
+| 环境变量 | 默认值 | 含义 |
+|---|---|---|
+| `SDC_DETECT_WINDOW` | `300` | 每个用例最长运行的秒数 |
+| `SDC_DETECT_FAILS` | `10` | 达标需要的报错次数 |
+| `SDC_DETECT_QUALIFY` | `5` | 停止整个流程需要的达标用例数 |
+| `SDC_DETECT_OUT` | `./sdc-detect-<日期时间>` | 结果目录 |
+| `SDC_DETECT_SKIP_FUZZING` | 空 | 设为 `1` 时不运行 sdc-fuzzing |
+
+其余参数（`SDC_DETECT_LIMIT`、`SDC_DETECT_LIST_FILE`、`SDC_DETECT_EXTRA_ARGS`、`SDC_DETECT_FUZZ_CMD`）
+见脚本开头的说明，运行 `bash scripts/run/sdc_detect.sh --help` 可以查看。
+
+### 单独运行 adaptive 系列的全部组合
+
+adapt 系列的每个用例都支持测试模式：按组合编号的顺序，每个组合在全部核上运行一段时间，到时换下一个组合，
+所有组合运行完后空转。把每个组合的时间设为 300 秒：
 
 ```console
 ADAPTIVE_MEM_SDC_MODE=test ADAPTIVE_MEM_SDC_TEST_SLICE=300 \
-    ./builddir/sdcshield --quality=-1 -e adaptive_mem_sdc -t 16200000 -F -Y -o adaptive_mem_sdc.yaml
+    ./builddir/sdcshield --quality=-1 -e adaptive_mem_sdc -t 16200000 -Y -o adaptive_mem_sdc.yaml
 ```
 
 6 个用例依次运行，共 318 个组合，合计约 26.5 小时：
@@ -553,30 +596,11 @@ ADAPTIVE_MEM_SDC_MODE=test ADAPTIVE_MEM_SDC_TEST_SLICE=300 \
   的那条记录带有出错的组合标签（例如 `combo#36`），把它记下来。
 - 每个组合在全部核上同时运行；想减少占用的核，用 `--cpuset` 指定。
 
-### 第二步：按指令集运行 FARRON 的活跃级用例
+### 再运行 FARRON
 
-第一步没有检出时，由 FARRON 运行活跃级用例。FARRON 先探测这台机器支持哪种指令集，然后按
-SVE2、SVE、NEON、非 SIMD 的顺序使用活跃级里对应的用例，检出后进入深度诊断并给出判定。使用方法见 `farron/README.md`。
-因为第一步已经运行过 adapt 系列的全部组合，在 `farron/farron.conf` 里设置 `adapt_enabled = false`，
-FARRON 每一轮的顺序就是：活跃级 → 基础级 → 调用 sdc-fuzzing 生成新用例。
-
-```console
-cp farron/farron.conf.example farron/farron.conf     # 第一次使用时；按机器修改后设置 adapt_enabled = false
-python3 farron/farron.py run
-```
-
-### 第三步：基础级用例
-
-活跃级都没有检出时，FARRON 接着运行基础级的用例，检出即进入深度诊断并给出判定。
-
-### 第四步：用 sdc-fuzzing 生成新的用例
-
-以上都没有检出时，FARRON 在一轮结束时调用 sdc-fuzzing，根据这台机器的 panic 记录生成新的用例，
-下一轮巡逻的最后运行它们。也可以自己单独运行，方法见 `sdc-fuzzing/sdc_fuzzing/README.md`：
-
-```console
-python3 sdc-fuzzing/sdc-fuzzing
-```
+FARRON 巡逻时的顺序与这里相同：活跃级 → adapt 系列 → 基础级 → 调用 sdc-fuzzing 生成新用例。
+用本脚本做过离线检测之后如果要再运行 FARRON，在 `farron/farron.conf` 里设置 `adapt_enabled = false`，
+免得重复运行 adapt 系列。FARRON 的用法见 `farron/README.md`。
 
 ## 运行测试
 

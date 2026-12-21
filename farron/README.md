@@ -26,7 +26,7 @@
 - Python 3。只用标准库，不需要安装第三方包。
 - sdcshield 程序。默认使用仓库里构建出来的 `builddir/sdcshield`，构建方法见仓库根目录的 README。
 - 温度来源，二选一：
-  - `ipmi`：通过 `ipmitool` 读取 CPU 温度，需要能以 root 身份运行 `sudo ipmitool sensor list`；
+  - `ipmi`：通过 `ipmitool` 读取 CPU 温度，需要能以 root 身份运行 `sudo ipmitool sensor list`；读哪些传感器由 `ipmi_sensors` 指定；
   - `tz`：读取一个 thermal_zone 温度文件。
 - 可选：崩溃转储目录，供日志预筛使用。
 - 可选：仓库里的 sdc-fuzzing（已经在仓库里，不需要另外安装），供所有现成的用例都没有检出时生成新用例。
@@ -62,7 +62,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 | 命令 | 作用 | 写入位置 |
 |---|---|---|
-| `python3 farron/selftest.py` | 自检：37 项单元与集成测试 | 无（只用临时目录） |
+| `python3 farron/selftest.py` | 自检：40 项单元与集成测试 | 无（只用临时目录） |
 | `python3 farron/farron.py demo` | 用合成的场景演示全过程：检出、可疑、深度测试、确诊、退役 | 无（只用临时目录） |
 | `python3 farron/farron.py run --dry-run` | 干跑：读取真实温度、做真实的日志预筛，测试部分用模拟的引擎代替 | `farron/state/` |
 | `python3 farron/farron.py run` | 真跑：调用 sdcshield 做定期测试，按 Ctrl-C 退出 | `farron/state/` |
@@ -158,6 +158,7 @@ farron 不直接修改应用的运行状态，它通过状态目录里的文件�
 | `state_dir` | `state` | 状态目录，相对 `farron/` |
 | `pool_md` | `Testcase_Pool.md` | 用例名单，相对 `farron/` |
 | `temp_source` | `tz` | `ipmi` 或 `tz` |
+| `ipmi_sensors` | `CPU1 TACORE Temp, CPU2 TACORE Temp` | `ipmi` 方式读取的传感器名字，用逗号分开，取其中最高的读数。不同机器的名字不一样，用 `sudo ipmitool sensor list` 查看 |
 | `tz_path` | `/sys/class/thermal/thermal_zone0/temp` | `tz` 方式读取的文件 |
 | `cadence_s` | 5 | 采样周期（秒） |
 | `window_size` | 36 | 滑动窗口的样本数 |

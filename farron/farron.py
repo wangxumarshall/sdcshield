@@ -348,8 +348,11 @@ def sample_temp(conf) -> float:
         except (OSError, subprocess.SubprocessError):
             return None
         vals = []
+        # 读哪些传感器由配置项 ipmi_sensors 决定（用逗号分开）；不同机器的传感器名字不同
+        names = tuple(s.strip() for s in conf.get("farron", "ipmi_sensors",
+                      fallback="CPU1 TACORE Temp, CPU2 TACORE Temp").split(",") if s.strip())
         for line in out.splitlines():
-            if line.startswith(("CPU1 TACORE Temp", "CPU2 TACORE Temp")):
+            if line.startswith(names):
                 f = line.split("|")
                 if len(f) > 1:
                     try:

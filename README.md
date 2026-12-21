@@ -27,61 +27,45 @@ SDCShield 的检测结论必须可信，因此仓库把「质量保障」做成�
 bash scripts/run/sdc_detect.sh
 ```
 
-**预构建二进制**（仅限 2026-10-09 后由 `scripts/offline-build/package-built-artifacts.sh` 打包、随包 `sdc_detect.sh` 的版本——`detect` 子命令自动调用；CI tarball 与旧包用下方等效命令，进入目录见下节「直接运行预构建二进制」）：
+**预构建二进制**（仅限 2026-10-09 后由 `scripts/offline-build/package-built-artifacts.sh` 打包、随包 `sdc_detect.sh` 的版本——`detect` 子命令自动调用；进入目录见下节「直接运行预构建二进制」）：
 
 ```bash
 ./run-sdcshield.sh detect
 ```
 
-`bash scripts/run/sdc_detect.sh [--smoke] [透传参数…]`（`-h` 看完整帮助）：
+`bash scripts/run/sdc_detect.sh [--dry-run | --smoke] [透传参数…]`（`-h` 看完整帮助）：
 
 | 项 | 说明 |
 |---|---|
-| `--smoke` | 冒烟自检：每桶前 2 用例各 2 秒单遍（约 35 秒），验证链路与优先序 |
-| 透传参数 | 原样交给 sdcshield（如 `-t 30s`、`--cpuset 0-47`） |
-| `SDC_BIN` | 显式指定二进制；默认依次发现 `./builddir/sdcshield`、`./builddir-gcc/sdcshield`，找不到即报错并给构建指引 |
-| 产物 | `sdc-detect-testlist-*.txt`（优先序名单，可复现）+ `sdc-detect-*.yaml`（日志） |
-| 停止 | Ctrl-C 干净停止；FAIL 或显式计失败的 SKIP 即停（`-F` + `--fatal-skips`） |
+| 不带选项 | 按下面的顺序和停止规则完成一次检测 |
+| `--dry-run` | 只列出将要运行的用例和顺序，不运行 |
+| `--smoke` | 快速自检：每级最多 2 个用例，每个最多 3 秒 |
+| 透传参数 | 原样交给 sdcshield（如 `--cpuset 0-47`） |
+| `SDC_BIN` | 显式指定二进制；默认依次发现 `./builddir/sdcshield`、`./builddir-gcc/sdcshield`，找不到即报错并给出构建提示 |
+| 产物 | 结果目录 `sdc-detect-<日期时间>/`，其中 `summary.txt` 每个用例一行；每次运行的结果文件也在这个目录里 |
+| 停止 | 找到 5 个达标的用例时自动停止；Ctrl-C 随时停止，已经得到的结果保留 |
 
-**优先序机制**：脚本从当前二进制动态生成优先序测试列表（框架 `--test-list-file`，顺序即执行序，对新用例自适应），先跑 SDC 敏感度最高的负载：
+**运行顺序**：先运行活跃级用例，再运行 adaptive 系列用例（每个组合算一个用例），然后运行基础级用例。
+本机不能运行的用例不会运行。名单在 `farron/Testcase_Pool.md`。各级的详细说明和可以调整的参数见下文「压测的整体运行方法」。
 
-| 优先级 | 负载域（分桶正则实测口径） | 依据 |
-|---|---|---|
-| P1 | 向量 FMA/矩阵（`openblas_*gemm`/`openblas_lu`/`eigen_gemm`/`eigen_svd`/`eigen_sparse`/`sleef_*`/`pocketfft_fft`/`fma*`/`sve512_f*`）+ `arm64_sdc`、`acl_gemm`、`neon_add` | SEVI(ASPLOS'26)：>92% SDC 事故由 FMA 指令贡献 |
-| P2 | ARM64 SDC 专项（`sve512_*`、`power_virus_dit`、`lsu_store_forward`、`l2c_cross_cache_line`、`mmu_split_tlb`、`fisttp`、`libomp_ctx`、`sme_za` 等） | 本仓库为已知鲲鹏故障签名定向编写 |
-| P3 | memcpy/store→reload 访存通路 | CPU179 实证触发判别条件 |
-| P4 | 位扩散（压缩/哈希/CRC/加密） | From Gates to SDCs(DATE'25)：sha 类位掩蔽最少 |
-| P5 | 标量浮点/大整数 | — |
-| P6 | 一致性/原子/SIMD | 控制流类故障多 crash 化，SDC 倾向低 |
-| P7 | 其余（字母序） | 完整多样性保留 |
+**停止规则**：每个用例最多运行 300 秒。用例一报错，这次运行就结束，记 1 次报错，然后立刻重新运行它。
+300 秒内累计报错 10 次，这个用例算达标；有报错但不到 10 次的用例跳过，继续下一个。
+找到 5 个达标的用例，整个流程停止；全部跑完仍不足 5 个时，最后运行 sdc-fuzzing 生成新的用例，并按同样的规则运行它们。
 
-**等效命令**（无脚本时；默认注册序无优先级——SDC 敏感负载不会先跑）：
+**结果判读**（`summary.txt` 的最后一列）：
 
-```bash
-# 源码构建 / 预构建二进制（后者进入对应 SP 的 built 目录；旧二进制判读警示见「直接运行预构建二进制」节）
-./builddir/sdcshield --quality=0 -T forever -t 60s -Y -F -o sdc-$(date +%m%d-%H%M).yaml
-./run-sdcshield.sh --quality=0 -T forever -t 60s -Y -F -o sdc-$(date +%m%d-%H%M).yaml
-```
-
-**为什么是这条命令**：根据我们的经验，全核并发 + 负载多样性 + 长驻留三者齐备才有检出率，这条命令一次配齐。
-
-**命令逐项解释**（脚本已内建，无需手输）：
-
-| 旗标 | 作用 |
+| 结论 | 含义 |
 |---|---|
-| `--quality=0` | 跑 PROD+BETA。**必须加**：`arm64_sdc`（di/dt 电压骤降专项）等 110 个 BETA 用例不加会被跳过（分级与 `sched_storm×4` 降级历史见「用例质量分级」） |
-| `-T forever` | 整套用例无限轮转。SDC 故障窗口极稀疏（CPU179 实测占空比 ~0.06%），长驻留是检出关键 |
-| `-t 60s` | 每用例 60 秒。SEVI 实测 >80% 的首错在 10 秒内出现，60s 有 6 倍余量 |
-| `-Y` | 结构化 YAML 日志（取证格式） |
-| `-F` | 首个 FAIL 即停——停下就是信号；同时传 `--fatal-skips`：SKIP 也计失败（占位/能力缺失不被静默吞过） |
-| `-o sdc-detect-*.yaml` | 固定文件名落盘。不带 `-o` 时框架生成时间戳文件、全过时自动删除，仅失败/中断留存 |
+| `达标` | 5 分钟内报错 10 次或更多。找到的 5 个达标用例，就是这台机器上检出 SDC 最快的一批用例 |
+| `有报错未达标` | 有报错，但 5 分钟内不到 10 次 |
+| `无报错` | 运行期间没有报错 |
+| `跳过` | 用例在这台机器上不能运行 |
+| `未完成` | 运行被中途结束，没有得出结论 |
 
-**结果判读**：
+报错说明用例的结果与对照值不一致。它是不是处理器的问题，还要进一步确认，方法见 `docs/deliverable/test-report.md`。
+检出后的定位可以用 `bash scripts/run/run_sdc_campaign.sh`（自动失败分类和逐核定位）。
 
-1. **一直跑不停** = 本轮全过；`-T forever` 自动进入下一轮，检出率随时间积累。
-2. **停下且有 FAIL** = **SDC 嫌疑**：保留 `-o` 落盘的 YAML 日志（含 seed/迭代号，可复现）。含 2026-10-24 修复的构建中满核 FAIL 与其他测试同等进入定位流程，`-e <测试名> -t 5000 -n 1` 单线程复跑可作交叉对照；旧二进制的 eigen 满核 FAIL 判读口径见「直接运行预构建二进制」节的警示块。eigen 族以同源重算比对，检出**非确定性缺陷**（同输入不同位）；对**确定性核缺陷**存在结构性盲区（已披露的覆盖空洞）。
-3. **停止方式**：Ctrl-C 干净停止（当前测试跑完边界即停，日志完整落盘，`exit: interrupted`）。
-4. **检出后的定位**：`bash scripts/run/run_sdc_campaign.sh`（24h 战役，自动失败分类 + 可复现嫌疑自动逐核二分定位）。
+**不用脚本运行**：`./builddir/sdcshield` 不加参数时运行默认级别的全部用例，不区分先后，也不按上面的规则停止。
 
 ARM64 重放 AES 日志时，将完整的 `AES:…` 传给 `-s`。新日志含 66 位十六进制数，末尾的 `01` 标记 worker 派生版本。当前版本也支持旧日志的 64 位格式。
 

@@ -85,7 +85,7 @@ python3 farron/farron.py run                       # 正式运行，按 Ctrl-C �
 |---|---|
 | `known_faulty` | 已经确认有缺陷的核，用空格分开；应用不会再使用这些核 |
 | `temp_source` | 温度来源：`ipmi`（用 `ipmitool` 读 BMC）或 `tz`（读操作系统的温度文件） |
-| `ipmi_sensors` | 用 `ipmi` 时要读取的传感器名字，用逗号分开。不同机器的名字不一样，用 `sudo ipmitool sensor list` 查看 |
+| `ipmi_sensors` | 一般不用填。启动时 FARRON 会自动识别 CPU 温度传感器，并把识别到的名字打印出来。识别不到时，把 `sudo ipmitool sensor list` 里要读取的传感器名字写在这里，用逗号分开 |
 | `adapt_enabled` | 用离线检测运行过 adaptive 系列之后，设为 `false`，免得重复运行 |
 
 用 `ipmi` 时，把 sudo 口令放在环境变量 `FARRON_SUDO_PASSWORD` 里，不要写进配置文件。

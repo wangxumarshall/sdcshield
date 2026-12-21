@@ -97,7 +97,7 @@
 
 - FARRON 会探测到这台机器支持 NEON，按 NEON、非 SIMD 的顺序使用活跃级用例。
 - 活跃级用例共 110 个，按使用的指令分为 SVE2 类 3 个、SVE 类 40 个、NEON 类 43 个、非 SIMD 类 24 个。这台机器不支持 SVE，SVE2 类和 SVE 类的 43 个用例会被跳过，实际运行 67 个。
-- 读温度要用 `ipmi` 方式，需要能以 root 身份运行 `sudo ipmitool sensor list`，并把 sudo 口令放在环境变量 `FARRON_SUDO_PASSWORD` 里。
+- 读温度要用 `ipmi` 方式，需要能以 root 身份运行 `sudo ipmitool sensor list`，并把 sudo 口令放在环境变量 `FARRON_SUDO_PASSWORD` 里。这台机器的 BMC 上，CPU 温度传感器叫 `CPU1_TEMP`、`CPU2_TEMP`、`CPU3_TEMP`、`CPU4_TEMP`（实测），所以要在 `farron/farron.conf` 里写 `ipmi_sensors = CPU1_TEMP, CPU2_TEMP, CPU3_TEMP, CPU4_TEMP`，否则读不到温度。
 
 ### 3.4 sdc-fuzzing
 
@@ -210,6 +210,7 @@
 | `sdcshield` | sdcshield 程序的位置 | `builddir/sdcshield` |
 | `temp_source` | 温度来源：`ipmi` 或 `tz` | `tz` |
 | `tz_path` | `tz` 方式读取的温度文件 | `/sys/class/thermal/thermal_zone0/temp` |
+| `ipmi_sensors` | `ipmi` 方式读取的传感器名字，用逗号分开，取其中最高的读数 | `CPU1 TACORE Temp, CPU2 TACORE Temp` |
 | `boundary_init` | 初始温度边界，单位 °C | 70.0 |
 | `base_ms` | 每个用例的基础运行时间，单位毫秒；实际时长在它的 0.5 到 2 倍之间，随温度调整 | 300000 |
 | `generate_enabled` | 都没有检出时是否调用 sdc-fuzzing | true |

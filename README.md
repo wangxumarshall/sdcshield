@@ -69,6 +69,29 @@ bash scripts/run/sdc_detect.sh
 
 ARM64 重放 AES 日志时，将完整的 `AES:…` 传给 `-s`。新日志含 66 位十六进制数，末尾的 `01` 标记 worker 派生版本。当前版本也支持旧日志的 64 位格式。
 
+### 在线模式：应用运行期间用 FARRON 检测
+
+应用运行期间，由 FARRON 定期在可靠的核上运行检测用例，发现缺陷核后把它从可靠核的名单里去掉：
+
+```bash
+cp farron/farron.conf.example farron/farron.conf   # 第一次使用时执行，然后按机器修改
+python3 farron/farron.py run --dry-run             # 先试运行：读取温度和内核日志，不运行测试
+python3 farron/farron.py run                       # 正式运行，按 Ctrl-C 停止
+```
+
+`farron.conf` 里通常要改的几项：
+
+| 配置项 | 含义 |
+|---|---|
+| `known_faulty` | 已经确认有缺陷的核，用空格分开；应用不会再使用这些核 |
+| `temp_source` | 温度来源：`ipmi`（用 `ipmitool` 读 BMC）或 `tz`（读操作系统的温度文件） |
+| `ipmi_sensors` | 用 `ipmi` 时要读取的传感器名字，用逗号分开。不同机器的名字不一样，用 `sudo ipmitool sensor list` 查看 |
+| `adapt_enabled` | 用离线检测运行过 adaptive 系列之后，设为 `false`，免得重复运行 |
+
+用 `ipmi` 时，把 sudo 口令放在环境变量 `FARRON_SUDO_PASSWORD` 里，不要写进配置文件。
+读不到温度时 FARRON 不会运行任何测试。可靠的核的名单写在 `farron/state/reliable_pool.txt`，
+应用可以用它设置进程允许使用的核。完整的用法见 `farron/README.md`。
+
 ## 一键最大程度激发 SDC（7×24 战役总入口）
 
 ```bash

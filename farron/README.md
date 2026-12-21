@@ -31,11 +31,12 @@
 - 可选：崩溃转储目录，供日志预筛使用。
 - 可选：仓库里的 sdc-fuzzing（已经在仓库里，不需要另外安装），供所有现成的用例都没有检出时生成新用例。
 
-随附的用例名单（`Testcase_Pool.md`）收录了三台机器上真实检出过 SDC 的用例，共 97 个，按使用的指令分成四类：
-SVE2 类 0 个，SVE 类 38 个，NEON 类 36 个，非 SIMD 类 23 个。每台机器只运行自己支持的类别；
+随附的用例名单（`Testcase_Pool.md`）收录了 110 个用例，按使用的指令分成四类：
+SVE2 类 3 个，SVE 类 40 个，NEON 类 43 个，非 SIMD 类 24 个。其中 97 个是三台机器上真实检出过 SDC 的用例，
+另外 13 个是按用户 2026-12-21 的要求加入的，没有检出记录（名单见 `Testcase_Pool.md` 附一）。每台机器只运行自己支持的类别；
 换到别的机器时，可以按 `Testcase_Pool.md` 里的格式加入那台机器上能检出缺陷的用例。
 
-压测时的整体顺序（先单独运行 adapt 系列的全部组合，再用 FARRON）见仓库根目录 README 的「压测的整体运行方法」。
+离线检测和压测的整体运行方法见仓库根目录 README 的「压测的整体运行方法」；FARRON 巡逻的顺序与它相同。
 
 ## 准备配置
 
@@ -171,7 +172,7 @@ farron 不直接修改应用的运行状态，它通过状态目录里的文件�
 | `generate_cooldown_s` | 21600 | 两次调用 sdc-fuzzing 之间至少间隔的秒数 |
 | `generate_timeout_s` | 7200 | 一次调用 sdc-fuzzing 最多运行多少秒 |
 | `perf_watch_core` | 空 | 只用于 `perf`：这个核不在线时停止实测 |
-| `adapt_enabled` | true | 巡逻中是否运行 adapt 系列。按仓库 README「压测的整体运行方法」的第一步单独运行过 adapt 系列后，设为 `false` |
+| `adapt_enabled` | true | 巡逻中是否运行 adapt 系列。用离线检测脚本（`scripts/run/sdc_detect.sh`）运行过 adapt 系列后，设为 `false` 以免重复 |
 
 `farron.conf.example` 里给出了每一项的示例和说明。
 

@@ -74,7 +74,7 @@
 
 ---
 
-## 二、基础级 —— 20 项（从未真检出）
+## 二、基础级 —— 19 项（从未真检出）
 
 ### mrn 族 11 项
 `mrn_nuke_sve`、`mrn_reloaded_sve`*、`mrn_flags_sve`、`mrn_rmw_diff_sve`、`mrn_rmw_nop1_sve`、`mrn_rmw_nop4_sve`、`mrn_nuke_2src_alu_sve`、`mrn_nuke_3src_alu_sve`、`mrn_nuke_4src_alu_sve`、`mrn_pairs_2src_alu_sve`、`mrn_reloaded_2src_alu_sve`*
@@ -85,8 +85,6 @@
 ### arm0102 族 4 项（1.7~1.9 多档全净）
 `arm0102_kreg_select_sve`、`arm0102_kreg_not_sve`、`arm0102_kreg_logic_sve`、`arm0102_fma_f32_sve`
 
-### 其他 1 项
-`eigen_svd_cdouble_sve`*
 
 ---
 
@@ -114,8 +112,16 @@
 
 来源有三处：0104 的 39 项（122 号核实测检出的用例，全部仍在册）；0102 登记册 `tests/cpu/0102_pattern/README.md`
 里仓库中现有的 49 项；0203 的 CPU31 上检出过的 9 项。同一个用例在名单里只出现一次。
+另有 13 项是按用户 2026-12-21 的要求加入的：`eigen_svd_fvectors_sve2`、`eigen_svd_sve2`、`eigen_svd_cdouble_sve2`、
+`eigen_svd_cdouble_sve`、`arm0102_fma_f32_sve`、`eigen_svd_double`、`eigen_gemm_cdouble_dynamic_square_dump`、
+`eigen_gemm_double_dynamic_square_dump`、`bit41_dram_stream_arm`、`mesh_upi_avx2_read_only_int`、
+`fmov_train_gdroop_ldp_stp`、`fmov_train_gdroop_ldr_str`、`atomic_simd_128`。这 13 项没有真实检出的记录；
+其中 `eigen_svd_cdouble_sve` 原来列在基础级，加入活跃级后不再列在基础级。
 
 ```
+eigen_svd_fvectors_sve2 sve2
+eigen_svd_sve2 sve2
+eigen_svd_cdouble_sve2 sve2
 movbe_sve sve
 movbe_dump_sve sve
 movbe_dump_probe_a_sve sve
@@ -154,6 +160,8 @@ neon_rot_ldr_at_top_rowmajor_k7p_one_sve sve
 neon_rot_ldr_at_top_rowmajor_k7p_rand_sve sve
 neon_rot_ldr_at_top_rowmajor_k7p_hiham_sve sve
 neon_rot_ldr_at_top_rowmajor_sve sve
+eigen_svd_cdouble_sve sve
+arm0102_fma_f32_sve sve
 movbe_dump_probe_x neon
 movbe_dump neon
 movbe_l1d neon
@@ -186,6 +194,13 @@ neon_rot_ldr_at_top_rowmajor_k3res neon
 neon_rot_ldr_at_top_rowmajor_fp64_dump neon
 core179_kernel_sdc_repro neon
 neon_rot_ldr_at_top_str3_checkall neon
+eigen_svd_double neon
+eigen_gemm_cdouble_dynamic_square_dump neon
+eigen_gemm_double_dynamic_square_dump neon
+bit41_dram_stream_arm neon
+mesh_upi_avx2_read_only_int neon
+fmov_train_gdroop_ldp_stp neon
+fmov_train_gdroop_ldr_str neon
 movbe nonsimd
 mrn_rmw nonsimd
 mrn_rmw_diff nonsimd
@@ -213,9 +228,10 @@ rw_l2_slide nonsimd
 rw_l2_slide_rnd nonsimd
 sync_gpr_burst nonsimd
 gpr_load_mlp_storm_reread2 nonsimd
+atomic_simd_128 nonsimd
 ```
 
-按指令类统计：SVE2 类 0 项，SVE 类 38 项，NEON 类 36 项，非 SIMD 类 23 项。
+按指令类统计：SVE2 类 3 项，SVE 类 40 项，NEON 类 43 项，非 SIMD 类 24 项，共 110 项。
 
 ## 附二：adapt 系列（机器可读名单）
 

@@ -15,7 +15,7 @@ from tempctl import TempController, TempDecision
 from pool import Pool, class_order
 from corestate import Health, Verdict, CoreStateManager
 from scheduler import Scheduler, TestEngine
-from farron import Guardian, FakeEngine, resolve_binary, check_pool, build_guardian, REPO_ROOT
+from farron import Guardian, FakeEngine, resolve_binary, check_pool, build_guardian, REPO_ROOT, sample_temp
 import logscan
 from logscan import extract_cpu_counts, scan_lines
 
@@ -66,6 +66,32 @@ class TempControllerTest(unittest.TestCase):
 
 def names_of(pool):
     return [t for t, _cls in pool.active] + pool.adapt + pool.basic
+
+
+class SampleTempTest(unittest.TestCase):
+    """ipmi 方式读温度：按配置里的传感器名字取最高的读数"""
+
+    def read(self, sensors, text):
+        import subprocess
+        import unittest.mock as mock
+        conf = configparser.ConfigParser()
+        conf["farron"] = {"temp_source": "ipmi"}
+        if sensors is not None:
+            conf["farron"]["ipmi_sensors"] = sensors
+        with mock.patch("farron.subprocess.run",
+                        return_value=subprocess.CompletedProcess([], 0, stdout=text)):
+            return sample_temp(conf)
+
+    def test_configured_sensor_names(self):
+        text = "CPU1_TEMP | 61.000 | degrees C | ok\nCPU4_TEMP | 80.500 | degrees C | ok\nInlet | 30.000\n"
+        self.assertEqual(self.read("CPU1_TEMP, CPU4_TEMP", text), 80.5)
+
+    def test_default_sensor_names(self):
+        text = "CPU1 TACORE Temp | 55.000 | degrees C | ok\nCPU2 TACORE Temp | 57.000 | degrees C | ok\n"
+        self.assertEqual(self.read(None, text), 57.0)
+
+    def test_no_matching_sensor_gives_none(self):
+        self.assertIsNone(self.read("CPU1_TEMP", "Inlet | 30.000\n"))
 
 
 class PoolTest(unittest.TestCase):

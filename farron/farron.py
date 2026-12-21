@@ -393,7 +393,7 @@ def check_pool(g, binary, conf=None):
     g.pool.adapt = [t for t in g.pool.adapt if t in available]
     g.pool.basic = [t for t in g.pool.basic if t in available]
     if conf is not None and not conf.getboolean("farron", "adapt_enabled", fallback=True):
-        # 整体运行方法里 adapt 系列在第一步单独运行过：按配置不再在巡逻中重复
+        # 离线检测脚本已经运行过 adapt 系列时：按配置不再在巡逻中重复
         g.pool.adapt = []
         g.log("按配置（adapt_enabled = false）巡逻中不运行 adapt 系列")
     g.log(f"用例核对：活跃级 {len(g.pool.active)} 项，adapt 系列 {len(g.pool.adapt)} 项，"

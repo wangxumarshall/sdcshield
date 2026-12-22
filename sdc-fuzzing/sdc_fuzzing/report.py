@@ -199,7 +199,8 @@ def write_analysis(out_dir: pathlib.Path, recs, censuses, analyses, warnings=())
                                           encoding="utf-8")
 
 
-GENERATION_HEADER = "| 用例名 | 类型 | 来源记录序号 | 编译 V1 | 注册 V2 | 运行 V3 | 注错一 V4 | 注错二 V5 | 指令核对 V6 | 还原 V7 | 结论 |"
+GENERATION_HEADER = ("| 用例名 | 类型 | 来源记录序号 | 编译 V1 | 注册 V2 | 运行 V3 | 注错一 V4 | 注错二 V5 "
+                     "| 指令核对 V6 | 还原 V7 | 检出测试 | 结论 |")
 
 
 def write_generation(out_dir: pathlib.Path, generated: list, skipped: list, failed: list) -> None:
@@ -207,7 +208,7 @@ def write_generation(out_dir: pathlib.Path, generated: list, skipped: list, fail
     out_dir = pathlib.Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     lines = ["# 用例生成结果", "", GENERATION_HEADER,
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for item in generated:
         gates = {result.gate: result for result in item.get("gates", [])}
 
@@ -218,10 +219,25 @@ def write_generation(out_dir: pathlib.Path, generated: list, skipped: list, fail
             return "通过" if result.ok else "失败"
 
         kind = "钉住指令" if item.get("entry_kind") == "pinned" else "制造入口"
+        if getattr(item.get("spec"), "widened", False):
+            kind += "，16 字节读取"
+        found = item.get("detection")
+        if found is None:
+            detection = "未做"
+        elif found.verdict in ("有效", "未达标"):
+            detection = f"{found.verdict}：报错 {found.fails} 次，用时 {found.seconds} 秒"
+        else:
+            detection = f"未完成：{found.detail}"
+        if not item.get("kept"):
+            conclusion = "删除"
+        elif item.get("added"):
+            conclusion = "保留，已加入 adapt 名单"
+        else:
+            conclusion = "保留"
         lines.append("| " + " | ".join([
             item.get("test_id", ""), kind, "，".join(str(number) for number in item.get("records", [])) or "—",
             *(cell(name) for name in ("V1", "V2", "V3", "V4", "V5", "V6", "V7")),
-            "保留" if item.get("kept") else "删除",
+            detection, conclusion,
         ]) + " |")
         for result in item.get("gates", []):
             if not result.ok:
@@ -230,4 +246,14 @@ def write_generation(out_dir: pathlib.Path, generated: list, skipped: list, fail
               + ("：" + "；".join(f"{test_id}（{reason}）" for test_id, reason in failed) if failed else "")]
     lines += ["", f"跳过的记录 {len(skipped)} 条"]
     lines += [f"- 第 {number} 条：{reason}" for number, reason in skipped]
+    added = sorted(item["test_id"] for item in generated if item.get("added"))
+    lines += ["", "## 加入 adapt 名单的用例",
+              "只有嫌疑指令生成的用例在检出测试的时间窗内报错达到门槛，才会加入 adapt 名单。"
+              f"这次写入名单的用例 {len(added)} 个" + ("：" + "、".join(added) if added else "") + "。"]
     (out_dir / "generation.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    detected = [{"test_id": item["test_id"], "fails": item["detection"].fails, "runs": item["detection"].runs,
+                 "seconds": item["detection"].seconds, "verdict": item["detection"].verdict,
+                 "detail": item["detection"].detail, "added_to_pool": bool(item.get("added"))}
+                for item in generated if item.get("detection") is not None]
+    (out_dir / "detection.json").write_text(json.dumps(detected, ensure_ascii=False, indent=2) + "\n",
+                                            encoding="utf-8")

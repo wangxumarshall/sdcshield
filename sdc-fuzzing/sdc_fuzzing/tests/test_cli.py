@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import pathlib
 import subprocess
@@ -169,3 +170,95 @@ class AnalyzeStageTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GenerationGateTest(unittest.TestCase):
+    """嫌疑指令序列生成两个版本；只有检出测试里有效的那个才写进 adapt 名单。"""
+
+    def test_two_versions_are_generated_and_only_the_proven_one_joins_the_pool(self):
+        import unittest.mock as mock
+        from types import SimpleNamespace
+        from sdc_fuzzing import analyze, detect, kernel, pool, records, report, verify
+        fixtures = pathlib.Path(__file__).parent / "fixtures"
+        repo_root = pathlib.Path(__file__).resolve().parents[3]
+
+        def fake_run(argv, timeout=120):
+            return (fixtures / ("nm_sample.txt" if argv[0] == "nm" else "find_busiest_group.asm")).read_text()
+
+        record = records.parse((fixtures / "oops_block.txt").read_text(), pathlib.Path("d"))[0]
+        analysis = analyze.analyze_record(record, kernel.KernelImage(pathlib.Path("vmlinux"), run=fake_run))
+        fault = SimpleNamespace(total=1, concentrated=True, top_cpu=179, top_ratio=1.0, by_cpu={179: 1})
+        none = SimpleNamespace(total=0, concentrated=False, top_cpu=None, top_ratio=0.0, by_cpu={})
+        censuses = {"fault": fault, "fatal": fault, "survivable": none, "other": none}
+
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "farron").mkdir()
+        pool_file = d / "farron" / "Testcase_Pool.md"
+        pool_file.write_text((repo_root / "farron" / "Testcase_Pool.md").read_text(encoding="utf-8"), encoding="utf-8")
+        out = d / "out"
+        seen = []
+
+        def fake_window(binary, test_id, window_s, min_fails, out_dir=None):
+            text = (d / "tests" / "cpu" / "sdc_fuzzing" / f"{test_id}.cpp").read_text(encoding="utf-8")
+            widened = "fe_vec" in text
+            seen.append((test_id, widened, window_s, min_fails))
+            # 16 字节读取的版本报错 3 次，有效；按内核原样的版本只报错 1 次，没有达标
+            if widened:
+                return detect.DetectResult(test_id=test_id, fails=3, runs=3, seconds=40, verdict="有效")
+            return detect.DetectResult(test_id=test_id, fails=1, runs=9, seconds=300, verdict="未达标")
+
+        gates = [verify.GateResult(f"V{number}", True, "") for number in range(1, 8)]
+        with mock.patch("sdc_fuzzing.cli.run_collect", return_value=([record], [])), \
+                mock.patch("sdc_fuzzing.cli.run_analyze", return_value=(censuses, [analysis], [])), \
+                mock.patch("sdc_fuzzing.cli.verify.run_gates", return_value=gates), \
+                mock.patch("sdc_fuzzing.detect.run_window", side_effect=fake_window), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = sdc_fuzzing.main(["--repo", str(d), "--out", str(out), "--stage", "all"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(widened for _test_id, widened, _window, _need in seen), [False, True])
+        self.assertEqual({(window, need) for _test_id, _widened, window, need in seen}, {(300.0, 3)})
+        widened_id = next(test_id for test_id, widened, _w, _n in seen if widened)
+        plain_id = next(test_id for test_id, widened, _w, _n in seen if not widened)
+        names = pool._adapt_block(pool_file.read_text(encoding="utf-8")).group(1).split()
+        self.assertIn(widened_id, names)                  # 有效的用例写进了 adapt 名单
+        self.assertNotIn(plain_id, names)                 # 没有达标的用例不进名单
+        text = (out / "generation.md").read_text(encoding="utf-8")
+        self.assertIn("有效：报错 3 次", text)
+        self.assertIn("未达标：报错 1 次", text)
+        self.assertIn("保留，已加入 adapt 名单", text)
+        detected = json.loads((out / "detection.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(item["verdict"] for item in detected), ["有效", "未达标"])
+
+    def test_detection_can_be_skipped_and_pool_update_refused(self):
+        import unittest.mock as mock
+        from types import SimpleNamespace
+        from sdc_fuzzing import analyze, detect, kernel, records, verify
+        fixtures = pathlib.Path(__file__).parent / "fixtures"
+
+        def fake_run(argv, timeout=120):
+            return (fixtures / ("nm_sample.txt" if argv[0] == "nm" else "find_busiest_group.asm")).read_text()
+
+        record = records.parse((fixtures / "oops_block.txt").read_text(), pathlib.Path("d"))[0]
+        analysis = analyze.analyze_record(record, kernel.KernelImage(pathlib.Path("vmlinux"), run=fake_run))
+        fault = SimpleNamespace(total=1, concentrated=True, top_cpu=179, top_ratio=1.0, by_cpu={179: 1})
+        none = SimpleNamespace(total=0, concentrated=False, top_cpu=None, top_ratio=0.0, by_cpu={})
+        d = pathlib.Path(tempfile.mkdtemp())
+        out = d / "out"
+        gates = [verify.GateResult(f"V{number}", True, "") for number in range(1, 8)]
+        with mock.patch("sdc_fuzzing.cli.run_collect", return_value=([record], [])), \
+                mock.patch("sdc_fuzzing.cli.run_analyze",
+                           return_value=({"fault": fault, "fatal": fault, "survivable": none, "other": none},
+                                         [analysis], [])), \
+                mock.patch("sdc_fuzzing.cli.verify.run_gates", return_value=gates), \
+                mock.patch("sdc_fuzzing.detect.run_window",
+                           return_value=detect.DetectResult(test_id="t", verdict="未达标")) as window, \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = sdc_fuzzing.main(["--repo", str(d), "--out", str(out), "--stage", "all", "--no-detect"])
+            self.assertEqual(rc, 0)
+            window.assert_not_called()                    # --no-detect：不做检出测试
+            rc = sdc_fuzzing.main(["--repo", str(d), "--out", str(out), "--stage", "all",
+                                   "--detect-min-fails", "5", "--detect-window", "30"])
+            self.assertEqual(rc, 0)
+            self.assertEqual({(call.kwargs["window_s"], call.kwargs["min_fails"])
+                              for call in window.call_args_list}, {(30.0, 5)})
+

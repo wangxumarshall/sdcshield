@@ -11,15 +11,16 @@ import datetime
 import os
 import pathlib
 import sys
+import time
 
 if __package__ in (None, ""):
     # 被当作脚本直接运行时，把程序所在的文件夹加入搜索路径，再按包的方式导入
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from sdc_fuzzing import (analyze, census, collect, entry, generate as generate_module,
-                             kernel, lift, logfiles, pressure, records, report, verify)
+    from sdc_fuzzing import (analyze, census, collect, detect, entry, generate as generate_module,
+                             kernel, lift, logfiles, pool, pressure, records, report, verify)
 else:
-    from . import (analyze, census, collect, entry, generate as generate_module, kernel, lift,
-                   logfiles, pressure, records, report, verify)
+    from . import (analyze, census, collect, detect, entry, generate as generate_module, kernel, lift,
+                   logfiles, pool, pressure, records, report, verify)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -48,6 +49,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--compare-interval", type=float, default=20.0, metavar="SECONDS",
                         help="压力模块 P3：黄金值比较间隔秒数（默认 20）")
     parser.add_argument("--no-verify", action="store_true", help="生成后不运行验证门")
+    parser.add_argument("--no-detect", action="store_true",
+                        help="通过验证后不做检出测试（默认做：每个用例在全部核上最多运行一个时间窗，统计报错次数）")
+    parser.add_argument("--detect-min-fails", type=_bounded(1, 1000000), default=detect.DEFAULT_MIN_FAILS,
+                        metavar="N", help="检出测试里，时间窗内报错多少次才算有效（默认 3）")
+    parser.add_argument("--detect-window", type=_positive_seconds, default=detect.DEFAULT_WINDOW_S,
+                        metavar="SECONDS", help="检出测试里每个用例的时间窗，单位秒（默认 300）")
+    parser.add_argument("--no-add-to-pool", action="store_true",
+                        help="检出测试里有效的用例不写入 farron/Testcase_Pool.md 的 adapt 系列名单")
     return parser
 
 
@@ -141,6 +150,16 @@ def run_analyze(args, recs) -> tuple:
     return censuses, analyses, warnings + mismatch_warnings
 
 
+def _positive_seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("应当是大于 0 的秒数")
+    if not value > 0:
+        raise argparse.ArgumentTypeError(f"应当是大于 0 的秒数（现在是 {text}）")
+    return value
+
+
 def _bounded(low: int, high: int):
     """命令行上取值范围有限的整数参数。--stores 取得过大时，压力模块 P1 的写入会超出比较缓冲区。"""
     def convert(text: str) -> int:
@@ -178,9 +197,12 @@ def _reconfigure(repo: pathlib.Path) -> None:
     kernel.run_cmd(["meson", "setup", "--reconfigure", str(build_dir)], timeout=1800, env=env, cwd=str(repo))
 
 
-def run_generate(args, recs, analyses) -> tuple:
-    """生成用例并逐个运行验证门。返回 (生成的用例列表, 跳过的记录, 被删除的用例)。
-    没有通过全部检查的用例会从生成目录删除。"""
+def run_generate(args, recs, analyses, detect_dir=None) -> tuple:
+    """生成用例并逐个运行验证门，再做检出测试。返回 (生成的用例列表, 跳过的记录, 被删除的用例)。
+    没有通过全部检查的用例会从生成目录删除。
+    通过全部检查的用例接着做检出测试；检出测试里有效的用例写进 farron/Testcase_Pool.md 的 adapt 系列名单。
+    每个用例的信息里：gates 是验证门的结果，kept 表示是否保留，detection 是检出测试的结果（没有做时为 None），
+    added 表示这次是否新写进了名单。"""
     cfg = pressure.PressureConfig(args.stores, args.addr_checks, args.compare_interval)
     repo = pathlib.Path(args.repo)
     kinds = records.RecKind
@@ -195,24 +217,31 @@ def run_generate(args, recs, analyses) -> tuple:
                 skipped.append((number, "调用栈里没有可以重放的系统调用，无法制造入口"))
                 continue
             spec = entry.spec_from_trigger(analysis, cfg)
+            specs = [spec] if spec is not None else []
         elif rec.kind is kinds.OOPS:
             lifted = lift.lift_window(analysis)
             if lifted.status == "skip":
                 skipped.append((number, lifted.reason))
                 continue
             try:
-                spec = generate_module.spec_from_lift(analysis, lifted, cfg)
+                # 每个嫌疑指令序列生成两个版本：按内核原样的 8 字节读取，和把只作为数据读取的装载加宽为
+                # 一次读 16 个字节。两个版本都带上已验证有效的用例里起作用的触发条件
+                specs = [generate_module.spec_from_lift(analysis, lifted, cfg, recipe=True)]
+                if generate_module.has_widenable_load(lifted):
+                    specs.append(generate_module.spec_from_lift(analysis, lifted, cfg,
+                                                                recipe=True, widen=True))
             except ValueError as exc:
                 skipped.append((number, f"无法生成：{exc}"))
                 continue
         else:
             continue                # 其他告警和无法识别的记录不生成用例
-        if spec is None:
+        if not specs:
             skipped.append((number, "无法生成用例"))
-        elif spec.test_id in chosen:
-            chosen[spec.test_id]["records"].append(number)
-        else:
-            chosen[spec.test_id] = {"spec": spec, "records": [number]}
+        for spec in specs:
+            if spec.test_id in chosen:
+                chosen[spec.test_id]["records"].append(number)
+            else:
+                chosen[spec.test_id] = {"spec": spec, "records": [number]}
     generated = list(chosen.values())
     failed = []
     if not generated:
@@ -227,7 +256,7 @@ def run_generate(args, recs, analyses) -> tuple:
     for item in generated:
         spec = item["spec"]
         path = paths_by_id[spec.test_id]
-        item.update(test_id=spec.test_id, entry_kind=spec.entry_kind)
+        item.update(test_id=spec.test_id, entry_kind=spec.entry_kind, detection=None, added=False)
         if args.no_verify:
             item.update(gates=[], kept=True)
             continue
@@ -240,6 +269,28 @@ def run_generate(args, recs, analyses) -> tuple:
         if not item["kept"]:
             failed.append((spec.test_id, "；".join(f"{gate.gate}：{gate.detail}"
                                                    for gate in gates if not gate.ok)))
+            continue
+        # 通过了全部检查，再做检出测试：在全部核上运行一个时间窗，统计报错次数
+        if not args.no_detect:
+            item["detection"] = detect.run_window(repo / "builddir" / "sdcshield", spec.test_id,
+                                                  window_s=args.detect_window,
+                                                  min_fails=args.detect_min_fails, out_dir=detect_dir)
+            found = item["detection"]
+            print(f"检出测试 {spec.test_id}：{found.verdict}，时间窗内报错 {found.fails} 次，"
+                  f"运行 {found.runs} 次，用时 {found.seconds} 秒")
+    # 检出测试里有效的用例写进 adapt 系列名单
+    detected = [item["detection"] for item in generated if item.get("detection") is not None]
+    if any(found.verdict == "有效" for found in detected) and not args.no_add_to_pool:
+        try:
+            added = set(pool.add_proven(repo, detected, time.strftime("%Y-%m-%d")))
+        except (OSError, ValueError) as exc:
+            print(f"有效的用例没有写进 adapt 系列名单：{exc}")
+        else:
+            for item in generated:
+                item["added"] = item["test_id"] in added
+            if added:
+                print(f"有 {len(added)} 个用例写进了 farron/Testcase_Pool.md 的 adapt 系列名单："
+                      + "、".join(sorted(added)))
     removed = [item for item in generated if not item["kept"]]
     if removed:
         for item in removed:
@@ -297,10 +348,15 @@ def main(argv=None) -> int:
         if fault.total and not fault.concentrated and not args.force:
             print("记录分散在多个核上，默认不生成用例（加 --force 可强制继续）")
             return 0
-        generated, skipped, failed = run_generate(args, recs, analyses)
+        generated, skipped, failed = run_generate(args, recs, analyses, detect_dir=out / "detect")
         report.write_generation(out, generated, skipped, failed)
         kept = sum(1 for item in generated if item["kept"])
         print(f"生成 {len(generated)} 个用例，保留 {kept} 个；跳过的记录 {len(skipped)} 条")
+        if not args.no_verify and not args.no_detect:
+            proven = sum(1 for item in generated
+                         if item["detection"] is not None and item["detection"].verdict == "有效")
+            print(f"检出测试：有效的用例 {proven} 个（时间窗 {args.detect_window:g} 秒内报错 "
+                  f"{args.detect_min_fails} 次或更多才算有效）")
     return 0
 
 

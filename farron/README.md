@@ -15,7 +15,9 @@
       连 SVE 也没有，先用 NEON 类的用例。NEON 类都没有检出，再用非 SIMD 类的用例。这四种类别合起来是活跃级。
    2. 活跃级都没有检出，用 adapt 系列的全部用例（配置 `adapt_enabled = false` 时跳过这一步）。
    3. 还没有检出，用基础级的用例。
-   4. 以上都没有检出，调用 sdc-fuzzing 根据这台机器的 panic 记录生成新的用例，在下一轮巡逻里使用它们。
+   4. 以上都没有检出，并且这台机器的 OS 日志和内核日志里的 panic 记录达到 `generate_min_panics` 条（默认 2 条）时，
+      调用 sdc-fuzzing 根据这些记录生成新的用例，在下一轮巡逻里使用它们。panic 记录不到这个数时不生成，继续巡逻，
+      下一轮结束后再判断。
 3. **温度控制**：定期采样温度并维护一条自适应的温度边界。最新温度超过边界时降低测试负载（停止当前测试、暂不发起新测试），温度回落后自动恢复。
 4. **可疑状态**：定期测试发现某个核报错，就把「这个用例、这个核」标记为可疑级并保存下来，然后对这个核做深度测试。
 5. **健康分析**：深度测试再次报错就判定为缺陷核。缺陷核少于 2 个时只屏蔽缺陷核，其余的核回到可靠池；2 个或更多时判定整颗处理器退役。
@@ -29,7 +31,7 @@
   - `ipmi`：通过 `ipmitool` 读取 CPU 温度，需要能以 root 身份运行 `sudo ipmitool sensor list`；FARRON 启动时会自动识别 CPU 的温度传感器并把名字打印出来，识别不到时用 `ipmi_sensors` 指定；
   - `tz`：读取一个 thermal_zone 温度文件。
 - 可选：崩溃转储目录，供日志预筛使用。
-- 可选：仓库里的 sdc-fuzzing（已经在仓库里，不需要另外安装），供所有现成的用例都没有检出时生成新用例。
+- 可选：仓库里的 sdc-fuzzing（已经在仓库里，不需要另外安装），供所有现成的用例都没有检出、并且日志里的 panic 记录够数时生成新用例。
 
 随附的用例名单（`Testcase_Pool.md`）收录了 110 个用例，按使用的指令分成四类：
 SVE2 类 3 个，SVE 类 40 个，NEON 类 43 个，非 SIMD 类 24 个。其中 97 个是三台机器上真实检出过 SDC 的用例，
@@ -62,7 +64,7 @@ cp farron/farron.conf.example farron/farron.conf
 
 | 命令 | 作用 | 写入位置 |
 |---|---|---|
-| `python3 farron/selftest.py` | 自检：45 项单元与集成测试 | 无（只用临时目录） |
+| `python3 farron/selftest.py` | 自检：48 项单元与集成测试 | 无（只用临时目录） |
 | `python3 farron/farron.py demo` | 用合成的场景演示全过程：检出、可疑、深度测试、确诊、退役 | 无（只用临时目录） |
 | `python3 farron/farron.py run --dry-run` | 干跑：读取真实温度、做真实的日志预筛，测试部分用模拟的引擎代替 | `farron/state/` |
 | `python3 farron/farron.py run` | 真跑：调用 sdcshield 做定期测试，按 Ctrl-C 退出 | `farron/state/` |
@@ -102,9 +104,13 @@ $ python3 farron/farron.py run              # 再真跑
 一次运行没有报错信号时，最多运行「测试时长加 15 秒」；有报错信号时，farron 会等这次运行自己结束（最多 120 秒），
 因为报错发生在哪个核上要等运行收尾时才写进结果文件。
 
-一轮巡逻里所有用例都没有检出时，farron 调用 sdc-fuzzing 为这台机器生成新的用例。sdc-fuzzing 读取这台机器的 panic 记录，
-需要能读到内核日志（通常要有 root 权限）；读不到记录时它生成不出用例，farron 会在下一轮巡逻结束时再试，
-两次调用之间至少间隔 `generate_cooldown_s` 秒。生成过程包含编译，期间 farron 不发起别的测试。
+一轮巡逻里所有用例都没有检出时，farron 先让 sdc-fuzzing 统计这台机器的 OS 日志和内核日志里有多少条 panic 记录
+（致命记录与可幸存记录之和）。记录数达到 `generate_min_panics` 条（默认 2 条）时，才调用 sdc-fuzzing 生成新的用例；
+不到这个数时不生成，继续巡逻，下一轮结束后再统计。启动信息里会写明统计到的记录数。
+
+统计和生成都需要能读到内核日志（通常要有 root 权限）。没有 root 权限时，一部分日志读不到，统计出来的记录数会偏少；
+一条也读不到时不会生成用例。统计没有成功时，这一轮不生成，farron 在下一轮巡逻结束时再试。
+两次生成之间至少间隔 `generate_cooldown_s` 秒。统计和生成的过程里，farron 不发起别的测试。
 
 干跑时可以在 `farron/state/synthetic_temp.txt` 里逐行写上温度，farron 会循环使用这些温度，不读取真实温度。
 
@@ -169,7 +175,8 @@ farron 不直接修改应用的运行状态，它通过状态目录里的文件�
 | `logscan_threshold` | 3 | 同一个核的报错达到这个次数，就移出可靠池 |
 | `logscan_interval_s` | 600 | 日志预筛的间隔（秒） |
 | `vmcore_dir` | 空 | 崩溃转储目录 |
-| `generate_enabled` | true | 所有现成的用例都没有检出时，是否调用 sdc-fuzzing 生成新用例 |
+| `generate_enabled` | true | 所有现成的用例都没有检出、并且日志里的 panic 记录够数时，是否调用 sdc-fuzzing 生成新用例 |
+| `generate_min_panics` | 2 | 日志里的 panic 记录达到多少条才生成新用例 |
 | `generate_cooldown_s` | 21600 | 两次调用 sdc-fuzzing 之间至少间隔的秒数 |
 | `generate_timeout_s` | 7200 | 一次调用 sdc-fuzzing 最多运行多少秒 |
 | `perf_watch_core` | 空 | 只用于 `perf`：这个核不在线时停止实测 |

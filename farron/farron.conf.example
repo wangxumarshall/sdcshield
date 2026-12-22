@@ -46,13 +46,17 @@ logscan_interval_s = 600
 vmcore_dir =
 
 # ---- 都没有检出时，用 sdc-fuzzing 生成新用例 ----
-# 一轮巡逻里所有用例（活跃级、adapt 系列、基础级）都没有检出时，调用 sdc-fuzzing 根据这台机器的
-# panic 记录生成新的测试用例，然后在下一轮巡逻里使用它们。true 打开，false 关闭
+# 一轮巡逻里所有用例（活跃级、adapt 系列、基础级）都没有检出时，先统计这台机器的 OS 日志和内核日志里
+# 有多少条 panic 记录；达到下面 generate_min_panics 指定的条数，才调用 sdc-fuzzing 根据这些记录生成新的
+# 测试用例，然后在下一轮巡逻里使用它们。true 打开，false 关闭
 generate_enabled = true
 # 两次调用之间至少间隔多少秒（默认 6 小时）
 generate_cooldown_s = 21600
 # 一次调用最多运行多少秒，超过就停止它（生成过程包含编译，通常需要几十分钟）
 generate_timeout_s = 7200
+# 日志里的 panic 记录达到多少条才生成新用例（默认 2，也就是“出现多次”）。不到这个数就不生成，
+# 继续巡逻，下一轮结束后再统计
+generate_min_panics = 2
 
 # ---- 巡逻中是否运行 adapt 系列 ----
 # true（默认）时，每轮巡逻在活跃级之后运行 adapt 系列的全部用例。

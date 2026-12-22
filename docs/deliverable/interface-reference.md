@@ -213,7 +213,8 @@
 | `ipmi_sensors` | `ipmi` 方式读取的传感器名字，用逗号分开，取其中最高的读数。一般不用填，FARRON 启动时会自动识别 | 空 |
 | `boundary_init` | 初始温度边界，单位 °C | 70.0 |
 | `base_ms` | 每个用例的基础运行时间，单位毫秒；实际时长在它的 0.5 到 2 倍之间，随温度调整 | 300000 |
-| `generate_enabled` | 都没有检出时是否调用 sdc-fuzzing | true |
+| `generate_enabled` | 都没有检出、并且日志里的 panic 记录够数时，是否调用 sdc-fuzzing | true |
+| `generate_min_panics` | 日志里的 panic 记录达到多少条才调用 sdc-fuzzing | 2 |
 | `adapt_enabled` | 巡逻中是否运行 adapt 系列 | true |
 
 ## 8. 两类处理器上都要注意的事情

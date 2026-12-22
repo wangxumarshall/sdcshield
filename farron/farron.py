@@ -194,8 +194,10 @@ class Guardian:
         return None
 
     def start_generation(self):
-        """所有现成的用例都没有检出时，让 sdc-fuzzing 根据这台机器的 panic 记录生成新的用例。
-        它在后台运行，期间不发起别的测试；两台调用之间至少间隔配置的时间。"""
+        """所有现成的用例都没有检出时，先统计这台机器的 OS 日志和内核日志里有多少条 panic 记录
+        （sdc-fuzzing 的收集和分析步骤，在后台运行）。记录数达到 generate_min_panics 条，才让 sdc-fuzzing
+        根据这些记录生成新的用例；不到这个数就不生成，下一轮巡逻结束后再判断。
+        两次调用之间至少间隔配置的时间。"""
         cfg = self.generator
         if not cfg or not cfg.get("enabled"):
             return
@@ -208,19 +210,54 @@ class Guardian:
         out_dir = os.path.join(self.state_dir, "sdc-fuzzing-" + time.strftime("%Y%m%d-%H%M%S"))
         log_path = os.path.join(self.state_dir, "sdc-fuzzing.log")
         log = open(log_path, "a", buffering=1)
-        log.write(f"\n===== {time.strftime('%F %T')} 开始生成 =====\n")
-        self.last_generation_time = time.time()
-        self.generation = {"proc": subprocess.Popen(
-            [sys.executable, script, "--stage", "all", "--out", out_dir], cwd=REPO_ROOT,
+        log.write(f"\n===== {time.strftime('%F %T')} 开始统计 panic 记录 =====\n")
+        self.generation = {"phase": "count", "out_dir": out_dir,
+                           "proc": subprocess.Popen(
+            [sys.executable, script, "--stage", "analyze", "--out", out_dir], cwd=REPO_ROOT,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True),
             "started": time.time(), "log": log, "log_path": log_path}
-        self.log(f"调用 sdc-fuzzing 为这台机器生成新的测试用例（输出目录 {out_dir}，日志 {log_path}）")
+        self.log("这一轮没有检出：先统计这台机器日志里的 panic 记录（sdc-fuzzing 的收集和分析步骤）")
+
+    def _launch_generation(self, count_run):
+        """panic 记录够了，让 sdc-fuzzing 生成新的用例（在后台运行，期间不发起别的测试）。
+        count_run 是刚结束的统计步骤的信息（输出目录和日志文件沿用）"""
+        cfg = self.generator
+        gen = count_run
+        log = open(gen["log_path"], "a", buffering=1)
+        gen["log"].close()
+        log.write(f"\n===== {time.strftime('%F %T')} 开始生成 =====\n")
+        self.last_generation_time = time.time()
+        self.generation = {"phase": "generate", "out_dir": gen["out_dir"],
+                           "proc": subprocess.Popen(
+            [sys.executable, cfg.get("script") or os.path.join(REPO_ROOT, "sdc-fuzzing", "sdc-fuzzing"),
+             "--stage", "all", "--out", gen["out_dir"]], cwd=REPO_ROOT,
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True),
+            "started": time.time(), "log": log, "log_path": gen["log_path"]}
+        self.log(f"调用 sdc-fuzzing 为这台机器生成新的测试用例（输出目录 {gen['out_dir']}，日志 {gen['log_path']}）")
 
     def _poll_generation(self):
         proc, started, log = (self.generation[k] for k in ("proc", "started", "log"))
         if proc.poll() is None:
             if time.time() - started > self.generator.get("timeout_s", 7200):
                 self._stop_generation("超过限定的时间")
+            return
+        if self.generation.get("phase") == "count":
+            count_run = self.generation
+            log_path = count_run["log_path"]
+            log.close()
+            self.generation = None
+            counts = read_panic_count(os.path.join(count_run["out_dir"], "summary.json"))
+            if counts is None:
+                self.log(f"统计 panic 记录没有成功（sdc-fuzzing 退出码 {proc.returncode}），这次不生成新用例；"
+                         f"详情见日志 {log_path}")
+                return
+            need = self.generator.get("min_panics", 2)
+            self.log(f"日志里的 panic 记录：共 {counts['total']} 条（致命 {counts['fatal']} 条，"
+                     f"可幸存 {counts['survivable']} 条）")
+            if counts["total"] < need:
+                self.log(f"panic 记录少于 {need} 条，不运行 sdc-fuzzing 生成用例；继续巡逻，下一轮结束后再判断")
+                return
+            self._launch_generation(count_run)
             return
         log.close()
         self.generation = None
@@ -333,6 +370,19 @@ class Guardian:
                 self.state = "deep_testing"
                 self.log(f"应用报错钩子：核 {c} 进入可疑状态，深度测试 {len(self.deep_queue)} 项")
         os.remove(p)
+
+
+def read_panic_count(summary_path):
+    """读取 sdc-fuzzing 分析步骤写出的 summary.json，返回日志里的 panic 记录数：
+    {"total": 致命记录与可幸存记录之和, "fatal": 致命记录, "survivable": 可幸存记录}；读不到时返回 None"""
+    try:
+        with open(summary_path, encoding="utf-8") as handle:
+            census = json.load(handle)["census"]
+        fatal = int(census["fatal"]["total"])
+        survivable = int(census["survivable"]["total"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return {"total": fatal + survivable, "fatal": fatal, "survivable": survivable}
 
 
 # ---- 温度采样 ----
@@ -512,6 +562,7 @@ def cmd_run(args):
         generator = {"enabled": conf.getboolean("farron", "generate_enabled", fallback=True),
                      "cooldown_s": conf.getint("farron", "generate_cooldown_s", fallback=21600),
                      "timeout_s": conf.getint("farron", "generate_timeout_s", fallback=7200),
+                     "min_panics": conf.getint("farron", "generate_min_panics", fallback=2),
                      "binary": binary}
     g = build_guardian(conf, engine, state_dir, generator=generator)
     check_pool(g, binary, conf)

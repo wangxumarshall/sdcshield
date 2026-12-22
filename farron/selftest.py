@@ -15,7 +15,7 @@ from tempctl import TempController, TempDecision
 from pool import Pool, class_order
 from corestate import Health, Verdict, CoreStateManager
 from scheduler import Scheduler, TestEngine
-from farron import Guardian, FakeEngine, resolve_binary, check_pool, build_guardian, REPO_ROOT, sample_temp, pick_cpu_sensors
+from farron import Guardian, FakeEngine, resolve_binary, check_pool, build_guardian, REPO_ROOT, sample_temp, pick_cpu_sensors, read_panic_count
 import logscan
 from logscan import extract_cpu_counts, scan_lines
 
@@ -126,6 +126,21 @@ class SampleTempTest(unittest.TestCase):
             self.assertIsNone(sample_temp(conf))
         self.assertEqual(run.call_args.kwargs["input"], "secret\n")
         self.assertNotIn("secret", " ".join(run.call_args.args[0]))
+
+
+FAKE_SDC_FUZZING = """
+import json, os, sys
+stage = sys.argv[sys.argv.index("--stage") + 1]
+out = sys.argv[sys.argv.index("--out") + 1]
+os.makedirs(out, exist_ok=True)
+if stage == "analyze":
+    with open(os.path.join(out, "summary.json"), "w") as handle:
+        json.dump({"census": {"fatal": {"total": %d}, "survivable": {"total": %d}}}, handle)
+    sys.exit(0)
+with open(os.path.join(out, "generated.marker"), "w") as handle:
+    handle.write("x")
+print("生成 1 个用例，保留 1 个")
+"""
 
 
 class PoolTest(unittest.TestCase):
@@ -316,8 +331,7 @@ class GuardianTest(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="farron_gen_")
         script = os.path.join(tmp, "fake_sdc_fuzzing")
         with open(script, "w") as handle:
-            handle.write("#!/bin/sh\necho '生成 1 个用例，保留 1 个'\n")
-        os.chmod(script, 0o755)
+            handle.write(FAKE_SDC_FUZZING % (1, 2))                            # panic 记录共 3 条
         g, eng = self.make(auto=1)
         g.generator = {"enabled": True, "cooldown_s": 0, "timeout_s": 60, "binary": "/nonexistent",
                        "script": script}
@@ -330,12 +344,66 @@ class GuardianTest(unittest.TestCase):
             g.plan_pos = len(g.plan)                                          # 假装这一轮的计划已经走完
             eng.calls.clear()
             self.assertIsNone(g.next_item())
-            self.assertIsNotNone(g.generation)                                  # 开始生成
+            self.assertIsNotNone(g.generation)                                  # 开始统计 panic 记录
+            self.assertEqual(g.generation["phase"], "count")
+            g.generation["proc"].wait(timeout=10)
+            g.step(60.0)                                                        # 记录够数 → 开始生成
+            self.assertEqual(g.generation["phase"], "generate")
             g.generation["proc"].wait(timeout=10)                                # 等这个模拟的生成程序结束
             g.step(60.0)
         self.assertIsNone(g.generation)
         self.assertEqual(g.pool.generated, ["sdc_fuzzing_new"])
         self.assertEqual(g.pool.round_plan(g.isa)[-1], ("生成级", "*", "sdc_fuzzing_new"))
+
+    def test_generation_needs_enough_panic_records(self):
+        # panic 记录不到 generate_min_panics 条 → 统计之后不运行 sdc-fuzzing，继续巡逻
+        import unittest.mock as mock
+        tmp = tempfile.mkdtemp(prefix="farron_fewpanics_")
+        script = os.path.join(tmp, "fake_sdc_fuzzing")
+        with open(script, "w") as handle:
+            handle.write(FAKE_SDC_FUZZING % (1, 0))                            # panic 记录只有 1 条
+        messages = []
+        g, _eng = self.make(auto=1)
+        g.log_fn = messages.append
+        g.generator = {"enabled": True, "cooldown_s": 0, "timeout_s": 60, "binary": "/nonexistent",
+                       "script": script, "min_panics": 2}
+        with mock.patch("farron.available_tests", return_value={"sdc_fuzzing_new"}):
+            g.start_generation()
+            self.assertEqual(g.generation["phase"], "count")
+            g.generation["proc"].wait(timeout=10)
+            g.step(60.0)
+        self.assertIsNone(g.generation)                                         # 没有进入生成步骤
+        self.assertFalse(any("generated.marker" in fs for _r, _d, fs in os.walk(tmp)))   # 没有进入生成步骤
+        self.assertTrue(any("panic 记录少于 2 条" in m for m in messages))
+        self.assertEqual(g.last_generation_time, 0.0)                           # 不算一次生成，下一轮还会再判断
+
+    def test_generation_count_failure_skips_generation(self):
+        # 统计步骤没有写出结果 → 这次不生成，并写明原因
+        tmp = tempfile.mkdtemp(prefix="farron_countfail_")
+        script = os.path.join(tmp, "fake_sdc_fuzzing")
+        with open(script, "w") as handle:
+            handle.write("import sys\nsys.exit(3)\n")
+        messages = []
+        g, _eng = self.make(auto=1)
+        g.log_fn = messages.append
+        g.generator = {"enabled": True, "cooldown_s": 0, "timeout_s": 60, "binary": "/nonexistent",
+                       "script": script}
+        g.start_generation()
+        g.generation["proc"].wait(timeout=10)
+        g.step(60.0)
+        self.assertIsNone(g.generation)
+        self.assertTrue(any("统计 panic 记录没有成功" in m and "3" in m for m in messages))
+
+    def test_read_panic_count(self):
+        tmp = tempfile.mkdtemp(prefix="farron_summary_")
+        path = os.path.join(tmp, "summary.json")
+        with open(path, "w") as handle:
+            handle.write('{"census": {"fatal": {"total": 7}, "survivable": {"total": 31}, "other": {"total": 4}}}')
+        self.assertEqual(read_panic_count(path), {"total": 38, "fatal": 7, "survivable": 31})
+        with open(path, "w") as handle:
+            handle.write('{"records": []}')
+        self.assertIsNone(read_panic_count(path))                               # 缺少统计信息
+        self.assertIsNone(read_panic_count(os.path.join(tmp, "missing.json")))  # 文件不存在
 
     def test_generation_is_skipped_when_disabled_or_too_soon(self):
         g, _eng = self.make(auto=1)

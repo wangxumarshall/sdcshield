@@ -89,6 +89,8 @@ python3 farron/farron.py run                       # 正式运行，按 Ctrl-C �
 | `adapt_enabled` | 用离线检测运行过 adaptive 系列之后，设为 `false`，免得重复运行 |
 
 用 `ipmi` 时，把 sudo 口令放在环境变量 `FARRON_SUDO_PASSWORD` 里，不要写进配置文件。
+一轮巡逻没有检出 SDC，并且这台机器的 OS 日志和内核日志里的 panic 记录达到 2 条（`generate_min_panics`）时，
+FARRON 会调用 sdc-fuzzing 生成新的用例，并在下一轮巡逻里运行它们。
 读不到温度时 FARRON 不会运行任何测试。可靠的核的名单写在 `farron/state/reliable_pool.txt`，
 应用可以用它设置进程允许使用的核。完整的用法见 `farron/README.md`。
 
@@ -605,7 +607,8 @@ ADAPTIVE_MEM_SDC_MODE=test ADAPTIVE_MEM_SDC_TEST_SLICE=300 \
 
 ### 再运行 FARRON
 
-FARRON 巡逻时的顺序与这里相同：活跃级 → adapt 系列 → 基础级 → 调用 sdc-fuzzing 生成新用例。
+FARRON 巡逻时的顺序与这里相同：活跃级 → adapt 系列 → 基础级。三者都没有检出，并且这台机器的 OS 日志和内核日志里的
+panic 记录达到 2 条（可以用 `generate_min_panics` 修改）时，FARRON 调用 sdc-fuzzing 生成新用例。
 用本脚本做过离线检测之后如果要再运行 FARRON，在 `farron/farron.conf` 里设置 `adapt_enabled = false`，
 免得重复运行 adapt 系列。FARRON 的用法见 `farron/README.md`。
 

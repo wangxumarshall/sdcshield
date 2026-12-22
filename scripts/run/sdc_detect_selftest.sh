@@ -104,6 +104,9 @@ run_detect() {
         "SDC_DETECT_FAILS=${F:-10}" "SDC_DETECT_QUALIFY=${Q:-5}"
         "SDC_DETECT_FUZZ_CMD=${FUZZ_CMD:-true}"
     )
+    if [ -n "${POOL_FILE:-}" ]; then
+        ea+=("SDC_DETECT_POOL=$POOL_FILE")
+    fi
     if [ -n "${LIST_OVERRIDE:-}" ]; then
         ea+=("SDC_DETECT_LIST_FILE=$LIST_OVERRIDE")
     fi
@@ -130,6 +133,22 @@ check() {   # 用例名 函数名
 err() { echo "      $*"; exit 1; }
 
 dry_output() { awk -F'\t' 'NR > 2 { print $1"|"$2"|"$3 }' "$OUT.stdout"; }
+
+t_adapt_test_without_combos_runs_once() {
+    # adapt 名单里不在组合数表里的用例（sdc-fuzzing 生成并证明有效的用例）按单个用例运行，组合号一栏是 -
+    local pool="$TMP/pool.md"
+    cp "$TMP/list.txt" "$TMP/list.bak"                  # 这个用例会改写假的 sdcshield 的名单，结束后恢复
+    trap 'cp "$TMP/list.bak" "$TMP/list.txt"' EXIT
+    printf '## 附一：活跃级\n\n```\nmovbe nonsimd\n```\n\n## 附二：adapt 系列\n\n```\nadaptive_l3_sdc\nsdc_fuzzing_selftest_stub\n```\n\n## 二、基础级\n\n```\n```\n' > "$pool"
+    printf 'movbe\nadaptive_l3_sdc\nsdc_fuzzing_selftest_stub\n' > "$TMP/list.txt"
+    POOL_FILE="$pool" run_detect --dry-run
+    [ "$RC" -eq 0 ] || err "退出码是 $RC"
+    [ "$(dry_output | awk -F'|' '$1 == "adaptive" && $2 == "sdc_fuzzing_selftest_stub"')" = "adaptive|sdc_fuzzing_selftest_stub|-" ] \
+        || err "这一行是：$(dry_output | grep sdc_fuzzing_selftest_stub)"
+    [ "$(dry_output | awk -F'|' '$1 == "adaptive" && $2 == "adaptive_l3_sdc"' | wc -l)" = 21 ] || err "adaptive_l3_sdc 的组合数不对"
+    POOL_FILE="$pool" run_detect
+    [ "$(grep -c 'call .* -e sdc_fuzzing_selftest_stub' "$LOG")" = 1 ] || err "sdc_fuzzing_selftest_stub 被调用的次数不对"
+}
 
 t_dry_run_lists_order() {
     run_detect --dry-run
@@ -321,6 +340,7 @@ POOL="$ROOT/farron/Testcase_Pool.md"
 # t_generated_tests_are_run 需要 _run 结尾的用例名在假名单里
 printf 'sdc_fuzzing_selftest_stub\n' >> "$TMP/list.txt"
 
+check adapt_test_without_combos_runs_once t_adapt_test_without_combos_runs_once
 check dry_run_lists_order t_dry_run_lists_order
 check active_follows_isa_order t_active_follows_isa_order
 check unrunnable_tests_are_excluded t_unrunnable_tests_are_excluded

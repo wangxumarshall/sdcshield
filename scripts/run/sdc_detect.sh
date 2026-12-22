@@ -41,7 +41,7 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
-POOL="$ROOT/farron/Testcase_Pool.md"
+POOL=${SDC_DETECT_POOL:-$ROOT/farron/Testcase_Pool.md}   # 用 SDC_DETECT_POOL 可以换一份名单（自检时用）
 
 usage() {
     sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
@@ -173,11 +173,15 @@ else
         [ -n "$n" ] || continue
         n=${n%% *}
         count=${COMBOS[$n]:-0}
-        [ "$count" -gt 0 ] || die "名单里的 $n 不在脚本的组合数表里，请更新 sdc_detect.sh"
         runnable "$n" || continue
-        for (( c = 0; c < count; c++ )); do
-            emit "adaptive" "$n" "$c"
-        done
+        if [ "$count" -gt 0 ]; then
+            for (( c = 0; c < count; c++ )); do
+                emit "adaptive" "$n" "$c"
+            done
+        else
+            # 不在组合数表里的用例（例如 sdc-fuzzing 生成、并在检出测试里证明有效后加入名单的用例）按单个用例运行
+            emit "adaptive" "$n" "-"
+        fi
     done < <(md_block "## 附二" | awk 'NF { print $1 }')
 
     while read -r n; do
@@ -298,7 +302,9 @@ process() {   # 级别 用例名 组合号
 run_fuzzing() {
     echo "== 运行 sdc-fuzzing：$FUZZ_CMD"
     local rc=0 gen n
-    run_child bash -c "$FUZZ_CMD" || rc=$?
+    # 加 --no-detect：sdc-fuzzing 自带的检出测试每个用例最多要 5 分钟；这里生成的用例由本脚本
+    # 按同样的时间窗规则运行（见下面的 process），不重复做一遍
+    run_child bash -c "$FUZZ_CMD --no-detect" || rc=$?
     if [ "$rc" -ne 0 ]; then
         FUZZ_NOTE="；sdc-fuzzing 运行失败（退出码 $rc）"
         echo "  sdc-fuzzing 运行失败，退出码 $rc"

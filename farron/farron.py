@@ -261,12 +261,13 @@ class Guardian:
             return
         log.close()
         self.generation = None
-        available = available_tests(self.generator["binary"])
-        before = set(self.pool.generated)
-        self.pool.refresh_generated(available)
+        # sdc-fuzzing 会把检出测试里证明有效的生成用例写进 adapt 系列名单：重新读取名单，
+        # 新加入的用例从下一轮巡逻开始运行。没有证明有效的生成用例不会进入名单，也就不会运行
+        self.pool.load_static()
+        check_pool(self, self.generator["binary"], getattr(self, "conf", None))
+        proven = sum(1 for test in self.pool.adapt if test.startswith("sdc_fuzzing_"))
         self.log(f"sdc-fuzzing 结束（退出码 {proc.returncode}，用时 {int(time.time() - started)} 秒）。"
-                 f"sdcshield 现在登记的生成用例 {len(self.pool.generated)} 个"
-                 + ("" if before == set(self.pool.generated) else "（名单有变化，下一轮巡逻会用上）"))
+                 f"adapt 系列名单里有 {proven} 个 sdc-fuzzing 生成并在检出测试里证明有效的用例")
 
     def _stop_generation(self, reason):
         proc, log = self.generation["proc"], self.generation["log"]
@@ -566,10 +567,10 @@ def cmd_run(args):
                      "binary": binary}
     g = build_guardian(conf, engine, state_dir, generator=generator)
     check_pool(g, binary, conf)
-    available = available_tests(binary)
-    g.pool.refresh_generated(available)
-    if g.pool.generated:
-        g.log(f"sdcshield 里已有 {len(g.pool.generated)} 个 sdc-fuzzing 生成的用例，它们排在每轮巡逻的最后")
+    g.conf = conf
+    proven = sum(1 for test in g.pool.adapt if test.startswith("sdc_fuzzing_"))
+    if proven:
+        g.log(f"adapt 系列名单里有 {proven} 个 sdc-fuzzing 生成并在检出测试里证明有效的用例")
     classes = {}
     for _t, cls in g.pool.active:
         classes[cls] = classes.get(cls, 0) + 1

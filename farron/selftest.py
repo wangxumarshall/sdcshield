@@ -3,6 +3,7 @@
 运行：python3 farron/selftest.py"""
 import configparser
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -137,6 +138,12 @@ if stage == "analyze":
     with open(os.path.join(out, "summary.json"), "w") as handle:
         json.dump({"census": {"fatal": {"total": %d}, "survivable": {"total": %d}}}, handle)
     sys.exit(0)
+md = os.environ.get("FAKE_POOL_MD")               # 模拟“有效的用例写进了 adapt 名单”
+if md:
+    import re
+    text = open(md).read()
+    block = re.search(r"(## 附二：adapt 系列.*?```[a-z]*\\n)(.*?)(```)", text, re.S)
+    open(md, "w").write(text[:block.end(1)] + block.group(2) + "sdc_fuzzing_new\\n" + text[block.start(3):])
 with open(os.path.join(out, "generated.marker"), "w") as handle:
     handle.write("x")
 print("生成 1 个用例，保留 1 个")
@@ -173,7 +180,7 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(order({}), ["nonsimd"])
 
     def test_round_plan_order(self):
-        # 一轮巡逻：活跃级（按机器的顺序）→ adapt 系列 → 基础级 → 生成级
+        # 一轮巡逻：活跃级（按机器的顺序）→ adapt 系列 → 基础级
         plan = self.pool.round_plan({"sve": True, "neon": True})
         levels = list(dict.fromkeys(lvl for lvl, _core, _test in plan))
         self.assertEqual(levels, ["活跃级(sve)", "活跃级(neon)", "活跃级(nonsimd)", "adapt 系列", "基础级"])
@@ -198,12 +205,13 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(g.pool.adapt, [])
         self.assertEqual([lvl for lvl, _c, _t in g.pool.round_plan(g.isa)][-2], "基础级")
 
-    def test_generated_tests_run_last(self):
-        self.pool.refresh_generated({"sdc_fuzzing_b", "sdc_fuzzing_a", "movbe_sve"})
-        self.assertEqual(self.pool.generated, ["sdc_fuzzing_a", "sdc_fuzzing_b"])
-        plan = self.pool.round_plan({"neon": True})
-        self.assertEqual([test for lvl, _c, test in plan if lvl == "生成级"], ["sdc_fuzzing_a", "sdc_fuzzing_b"])
-        self.assertEqual(plan[-1][0], "生成级")
+    def test_generated_tests_run_only_when_listed_in_adapt(self):
+        # sdc-fuzzing 生成的用例只有在检出测试里证明有效、写进了 adapt 系列名单之后才会运行；
+        # 不再按名字前缀把所有生成的用例自动排进巡逻
+        self.assertFalse(hasattr(self.pool, "refresh_generated"))
+        levels = [lvl for lvl, _core, _test in self.pool.round_plan({"neon": True})]
+        self.assertNotIn("生成级", levels)
+        self.assertNotIn("sdc_fuzzing_", " ".join(test for _lvl, _core, test in self.pool.round_plan({})))
 
     def test_mark_suspicious_and_priority(self):
         self.assertTrue(self.pool.mark_suspicious(7, "movbe_sve"))
@@ -332,10 +340,14 @@ class GuardianTest(unittest.TestCase):
         script = os.path.join(tmp, "fake_sdc_fuzzing")
         with open(script, "w") as handle:
             handle.write(FAKE_SDC_FUZZING % (1, 2))                            # panic 记录共 3 条
+        md = os.path.join(tmp, "Testcase_Pool.md")
+        shutil.copyfile(MD_PATH, md)
         g, eng = self.make(auto=1)
+        g.pool = Pool(md, os.path.join(tmp, "state.json"))          # 用名单文件的副本，不改动仓库里的文件
         g.generator = {"enabled": True, "cooldown_s": 0, "timeout_s": 60, "binary": "/nonexistent",
                        "script": script}
-        with mock.patch("farron.available_tests", return_value={"sdc_fuzzing_new"}):
+        with mock.patch("farron.available_tests", return_value={"sdc_fuzzing_new"}), \
+                mock.patch.dict(os.environ, {"FAKE_POOL_MD": md}):
             for _t in range(3):
                 g.step(60.0)
             # 每一步运行完一项就启动下一项：先是 NEON 类（本机没有 SVE），按名单顺序
@@ -352,8 +364,8 @@ class GuardianTest(unittest.TestCase):
             g.generation["proc"].wait(timeout=10)                                # 等这个模拟的生成程序结束
             g.step(60.0)
         self.assertIsNone(g.generation)
-        self.assertEqual(g.pool.generated, ["sdc_fuzzing_new"])
-        self.assertEqual(g.pool.round_plan(g.isa)[-1], ("生成级", "*", "sdc_fuzzing_new"))
+        self.assertIn("sdc_fuzzing_new", g.pool.adapt)               # 写进 adapt 名单的生成用例
+        self.assertEqual(g.pool.round_plan(g.isa)[-1], ("adapt 系列", "*", "sdc_fuzzing_new"))
 
     def test_generation_needs_enough_panic_records(self):
         # panic 记录不到 generate_min_panics 条 → 统计之后不运行 sdc-fuzzing，继续巡逻

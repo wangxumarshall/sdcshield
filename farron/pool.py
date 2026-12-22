@@ -1,4 +1,4 @@
-"""farron 用例池：活跃级（按指令类分级）、adapt 系列、基础级，加上运行时的可疑级和生成级。
+"""farron 用例池：活跃级（按指令类分级）、adapt 系列、基础级，加上运行时的可疑级。
 
 活跃级来自 Testcase_Pool.md，每个用例标明它使用的指令类：
   sve2     需要 SVE2
@@ -12,7 +12,8 @@ sve2 与 sve 同属 SVE 指令类。
      NEON 类都没有检出，再用 nonsimd 类。
   2. 活跃级都没有检出，用 adapt 系列的全部用例。
   3. 还没有检出，用基础级。
-  4. 都没有检出，用 sdc-fuzzing 针对这台机器生成的用例（生成级）。
+  4. 都没有检出，并且日志里的 panic 记录够数时，调用 sdc-fuzzing 生成用例。生成的用例只有在检出测试里
+     证明有效（时间窗内报错达到门槛）、写进了 adapt 系列名单之后，才会在下一轮巡逻里随 adapt 系列运行。
 每一轮巡逻按这个顺序把所有用例各运行一次。
 
 可疑级 = 某个用例曾在某个核上报错（定期测试发现后针对这个核标记）。可疑级始终排在最前面。
@@ -72,7 +73,6 @@ class Pool:
         self.active = []          # 活跃级：[(用例名, 指令类)]
         self.adapt = []           # adapt 系列：[用例名]
         self.basic = []           # 基础级：[用例名]
-        self.generated = []       # 生成级：[用例名]（sdc-fuzzing 为这台机器生成的）
         self.suspicious = {}      # 可疑级（运行时）：core(str) -> [test, ...]
         self.load_static()
         self.load_state()
@@ -131,7 +131,6 @@ class Pool:
         plan = [("活跃级(" + cls + ")", "*", test) for test, cls in self.active_in_order(isa)]
         plan += [("adapt 系列", "*", test) for test in self.adapt]
         plan += [("基础级", "*", test) for test in self.basic]
-        plan += [("生成级", "*", test) for test in self.generated]
         return plan
 
     def deep_tests_for_core(self, core: int, isa):
@@ -139,12 +138,6 @@ class Pool:
         return ([("可疑级", t) for t in self.suspicious.get(str(core), [])]
                 + [("活跃级(" + cls + ")", t) for t, cls in self.active_in_order(isa)])
 
-    # ---- 生成级 ----
-    def refresh_generated(self, available):
-        """sdc-fuzzing 生成的用例名都以 sdc_fuzzing_ 开头。available 是 sdcshield 当前登记的全部用例名。"""
-        self.generated = sorted(t for t in (available or ()) if t.startswith("sdc_fuzzing_"))
-
-    # ---- 持久化 ----
     def save_state(self):
         os.makedirs(os.path.dirname(self.state_path) or ".", exist_ok=True)
         with open(self.state_path, "w") as f:

@@ -90,7 +90,8 @@ python3 farron/farron.py run                       # 正式运行，按 Ctrl-C �
 
 用 `ipmi` 时，把 sudo 口令放在环境变量 `FARRON_SUDO_PASSWORD` 里，不要写进配置文件。
 一轮巡逻没有检出 SDC，并且这台机器的 OS 日志和内核日志里的 panic 记录达到 2 条（`generate_min_panics`）时，
-FARRON 会调用 sdc-fuzzing 生成新的用例，并在下一轮巡逻里运行它们。
+FARRON 会调用 sdc-fuzzing 生成新的用例。生成的用例先做检出测试（在全部核上最多运行 5 分钟，统计报错次数），
+5 分钟内报错 3 次或更多的用例被写进 adapt 名单，并在下一轮巡逻里运行；没有达到的用例不会运行。
 读不到温度时 FARRON 不会运行任何测试。可靠的核的名单写在 `farron/state/reliable_pool.txt`，
 应用可以用它设置进程允许使用的核。完整的用法见 `farron/README.md`。
 
@@ -402,7 +403,8 @@ ARM64 的 `vmcore_repro` 五项用例覆盖混合位宽 qspinlock、模拟调度
 仓库顶层有一个 `sdc-fuzzing/` 文件夹，里面有两样东西：
 
 - **`sdc-fuzzing/sdc-fuzzing`**：从 panic 信息自动生成测试用例的程序。它只用 Python 标准库，在鲲鹏 920 上收集内核 panic 记录，
-  分析出嫌疑指令，反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留。
+  分析出嫌疑指令，反汇编后转写为 C++ 负载，自动生成带压力模块的 SDCShield 测试用例，并用两种注错方法自检，全部通过的才保留；
+  通过的用例再做检出测试（在全部核上最多运行 5 分钟，统计报错次数），5 分钟内报错 3 次或更多的才写进 adapt 名单。
   运行方法：`python3 sdc-fuzzing/sdc-fuzzing`。需要的权限和辅助工具见 `sdc-fuzzing/sdc_fuzzing/README.md`；
   给支持 SVE 的后续芯片做适配要做的事，见 `sdc-fuzzing/sdc_fuzzing/ADAPT_920B.md`。
 - **`sdc-fuzzing/adaptive/`**：自适应的模块化测试用例（adapt 系列）的源码，共 11 个文件（`adaptive_mem_sdc` 一组 6 个、
@@ -423,6 +425,9 @@ ARM64 的 `vmcore_repro` 五项用例覆盖混合位宽 qspinlock、模拟调度
 sdc-fuzzing 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部通过七项验证；随后按“15 分钟内检出 SDC 才提交”
 的规则做了检出测试（5 个用例各在全部 192 个核上运行 15 分钟，CPU179 在线），全部没有检出 SDC，
 因此这 5 个用例没有入库，已从工作区删除。生成用例的程序保留在 `sdc-fuzzing/` 文件夹里。
+2026-12-22 起，生成的用例带上了在有效用例里起作用的触发条件（作为数据读取的缓冲区填随机的 64 位数、循环开头的读取、
+运算轮换、连续写两次），每个嫌疑指令序列还多生成一个 16 字节读取的版本；并且只有通过检出测试
+（5 分钟内报错 3 次或更多）的用例才会写进 adapt 名单，说明见 `sdc-fuzzing/sdc_fuzzing/README.md`。
 
 ### FARRON — 运行时 SDC 守护系统（2026-12-20）
 
@@ -544,7 +549,10 @@ bash scripts/run/sdc_detect.sh --smoke      # 快速自检：每级最多 2 个�
 1. **活跃级用例**：`farron/Testcase_Pool.md`「附一」里的用例，按 SVE2、SVE、NEON、非 SIMD 的先后，只用本机支持的类别。
 2. **adaptive 系列用例**：每个组合算一个用例，6 个用例共 318 个组合。
 3. **基础级用例**：`farron/Testcase_Pool.md`「二、基础级」里的用例。
-4. **sdc-fuzzing**：前三步没有找到足够的达标用例时，运行 `python3 sdc-fuzzing/sdc-fuzzing`，它生成的用例按同样的规则运行。
+4. **sdc-fuzzing**：前三步没有找到足够的达标用例时，运行 `python3 sdc-fuzzing/sdc-fuzzing --no-detect`，
+   它生成的用例由本脚本按同样的规则运行。脚本运行 sdc-fuzzing 时加了 `--no-detect`，因为 sdc-fuzzing 自带的检出测试
+   每个用例最多要 5 分钟，生成的用例已经由本脚本按时间窗规则运行过一遍。
+   adapt 名单里由 sdc-fuzzing 生成并证明有效的用例，会在第 2 步里按单个用例运行。
 
 本机不能运行的用例（不在 `sdcshield --list-tests` 输出里的）不会运行。例如不支持 SVE 的鲲鹏 920 上，
 能运行的是 67 个活跃级用例和 318 个 adaptive 组合。
@@ -609,6 +617,7 @@ ADAPTIVE_MEM_SDC_MODE=test ADAPTIVE_MEM_SDC_TEST_SLICE=300 \
 
 FARRON 巡逻时的顺序与这里相同：活跃级 → adapt 系列 → 基础级。三者都没有检出，并且这台机器的 OS 日志和内核日志里的
 panic 记录达到 2 条（可以用 `generate_min_panics` 修改）时，FARRON 调用 sdc-fuzzing 生成新用例。
+生成的用例只有在检出测试里证明有效（5 分钟内报错 3 次或更多）、写进了 adapt 名单之后，FARRON 才会在巡逻里运行它。
 用本脚本做过离线检测之后如果要再运行 FARRON，在 `farron/farron.conf` 里设置 `adapt_enabled = false`，
 免得重复运行 adapt 系列。FARRON 的用法见 `farron/README.md`。
 

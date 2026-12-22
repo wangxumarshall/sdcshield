@@ -220,6 +220,53 @@ def stored(instr: kernel.Instr) -> list:
     return [reg for reg in (_norm(op) for op in _reg_operands(instr)) if reg]
 
 
+def is_plain_load64(instr: kernel.Instr) -> bool:
+    """是不是可以加宽的装载：用 ldr 或 ldur 把一个 64 位数读进一个 x 寄存器，基址不带写回，
+    并且目的寄存器不是基址或索引寄存器。只有这种装载可以改成一次读 16 个字节。"""
+    if classify(instr) != "load" or instr.mnemonic not in ("ldr", "ldur") or _WRITEBACK_RE.search(instr.operands):
+        return False
+    memory = _memory(instr)
+    registers = _reg_operands(instr)
+    if memory is None or memory[0] is None or len(registers) != 1:
+        return False
+    destination = _norm(registers[0])
+    return (destination is not None and registers[0].startswith("x")
+            and destination not in (memory[0], memory[2]))
+
+
+def c_address(instr: kernel.Instr) -> str:
+    """这条访存指令的地址，用模型变量（m_ 前缀）写成的 C++ 表达式。"""
+    memory = _memory(instr)
+    if memory is None or memory[0] is None:
+        raise ValueError(_text(instr))
+    return _c_address(memory)
+
+
+def v_address(instr: kernel.Instr) -> str:
+    """这条访存指令的地址，用钉住一路的变量（v_ 前缀）写成的 C++ 表达式。
+    只用于目的寄存器不是基址或索引寄存器的装载（见 is_plain_load64）。"""
+    base, imm, index, extend, amount = _memory(instr)
+    text = f"v_{base}"
+    if imm:
+        text += f" + {imm}"
+    if index:
+        reg = f"v_{index}"
+        if extend == "sxtw":
+            term = f"((int64_t)(int32_t){reg} << {amount})"
+        elif extend == "uxtw":
+            term = f"((uint64_t)(uint32_t){reg} << {amount})"
+        elif extend == "lsl":
+            term = f"({reg} << {amount})"
+        elif extend == "sxtx":
+            term = f"((int64_t){reg} << {amount})"
+        elif extend is None:
+            term = reg                  # 不带扩展和移位的寄存器偏移
+        else:
+            raise ValueError(f"不支持的索引扩展方式: {extend}")
+        text += f" + {term}"
+    return text
+
+
 _ALU_OPERATORS = {"add": "+", "sub": "-", "orr": "|", "and": "&", "eor": "^", "lsl": "<<", "lsr": ">>"}
 _REGISTER_RE = re.compile(r"\b([xwqdszh])(\d+)\b|\b(wsp|sp)\b")
 

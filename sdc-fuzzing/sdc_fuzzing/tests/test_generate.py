@@ -339,3 +339,130 @@ class NegativeControlsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def spec_rw(operands_list, recipe=False, widen=False):
+    """按给定的指令拼一个转写结果，返回带触发条件（recipe）或 16 字节读取版本（widen）的用例规格。"""
+    analysis = analyze.Analysis(record=records.Record(kind=records.RecKind.OOPS,
+                                                      source=pathlib.Path("d"), line_no=1))
+    items = []
+    for mnemonic, operands in operands_list:
+        instr = kernel.Instr(addr=0, mnemonic=mnemonic, operands=operands, raw="")
+        items.append(lift.LiftItem(instr, "pinned", lift._template(instr)[1], lift.reads(instr)))
+    return generate.spec_from_lift(analysis, lift.LiftResult("ok", "", items), pressure.PressureConfig(),
+                                   recipe=recipe, widen=widen)
+
+
+ALL_SMALL = "FE_RANDOM_BUFFERS[FE_MAX_BUFS] = {false, false, false, false, false, false, false, false};"
+
+
+class RecipeAndWidenTest(unittest.TestCase):
+    """触发条件（随机数据、循环开头的读取、运算轮换、连续写两次）和 16 字节读取版本。"""
+
+    def test_without_recipe_nothing_changes(self):
+        text = generate.render(spec_rw([("ldr", "x8, [x0]"), ("ldr", "x2, [x20, x8, lsl #3]")]))
+        self.assertIn(ALL_SMALL, text)
+        for absent in ("fe_round", "fe_dead", "fe_vec", "v_src2", "state->stores[0]"):
+            self.assertNotIn(absent, text)
+
+    def test_buffer_that_only_supplies_data_gets_random_values(self):
+        # x8 从 x0 的缓冲区读出，后来被当作地址的一部分：x0 的缓冲区必须保持小数值。
+        # x2 读回后不再使用，是最后的数据：x20 的缓冲区只提供数据，填完整的 64 位随机数
+        text = generate.render(spec_rw([("ldr", "x8, [x0]"), ("ldr", "x2, [x20, x8, lsl #3]")], recipe=True))
+        self.assertIn("FE_RANDOM_BUFFERS[FE_MAX_BUFS] = {false, true, false, false, false, false, false, false};",
+                      text)
+        self.assertIn("if (FE_RANDOM_BUFFERS[index]) {", text)
+        self.assertIn("state->bufs_a[index][slot] = random64();", text)
+
+    def test_buffer_supplying_an_address_stays_small(self):
+        # 读出的值直接被当作下一次装载的基址：供给它的缓冲区不能填随机数
+        text = generate.render(spec_rw([("ldr", "x8, [x0]"), ("ldr", "x2, [x8]")], recipe=True))
+        self.assertIn(ALL_SMALL, text)
+
+    def test_buffer_supplying_both_address_and_data_stays_small(self):
+        # 同一个缓冲区既提供偏移量（x9）又提供最后的数据（x3）：必须保持小数值
+        text = generate.render(spec_rw([("ldr", "x9, [x0]"), ("add", "x10, x0, x9"),
+                                        ("ldr", "x3, [x10]"), ("ldr", "x4, [x0]")], recipe=True))
+        self.assertIn(ALL_SMALL, text)
+
+    def test_recipe_adds_dead_load_rotation_and_double_store(self):
+        spec = spec_rw([("ldr", "x8, [x0]"), ("ldr", "x2, [x20, x8, lsl #3]")], recipe=True)
+        text = generate.render(spec)
+        self.assertIn("uint64_t fe_round = 0;", spec.prelude)
+        body = spec.body
+        self.assertTrue(body.startswith("        ++fe_round;"))                    # 循环开头的读取在最前面
+        self.assertIn('asm volatile("ldr %0, [%1]" : "=r"(fe_dead) : "r"(state->actual) : "memory");', body)
+        for mnemonic in ("add", "eor", "and", "orr"):
+            self.assertIn(f'asm volatile("{mnemonic} %0, %1, %2" : "=r"(v_rot) : "r"(v_x2), "r"(v_src2));', body)
+        self.assertEqual(body.count('asm volatile("str %0, [%1]" : : "r"(v_rot), "r"(&state->stores['), 2)
+        self.assertIn("memcmp_or_fail(state->stores, state->stores_expected, 2,", spec.extra_check)
+        # 运算的第二个来源是从随机数据缓冲区读出的：钉住的一路从 bufs_a 读，模型从 bufs_b 读
+        self.assertIn('"r"(&state->bufs_a[1][fe_round & 0x3ff]) : "memory");', body)
+        self.assertIn("uint64_t m_src2 = state->bufs_b[1][fe_round & 0x3ff];", body)
+
+    def test_recipe_without_a_data_load_adds_nothing(self):
+        # 读回的值最后都被存进内存（没有只作为数据的装载）：不加运算轮换，也没有循环开头的读取
+        spec = spec_rw([("ldr", "x8, [x0]"), ("ldr", "x2, [x8]"), ("str", "x2, [x1]")], recipe=True)
+        self.assertNotIn("fe_round", spec.prelude)
+        self.assertEqual(spec.extra_check, "")
+        self.assertNotIn("fe_dead", spec.body)
+
+    def test_widen_turns_the_data_load_into_a_16_byte_load(self):
+        # 序列：读出偏移量 x9，按它算出地址，再读出数据 x3。只有最后这次读取加宽
+        scalar = spec_rw([("ldr", "x9, [x0]"), ("add", "x10, x1, x9"), ("ldr", "x3, [x10, #8]")])
+        wide = spec_rw([("ldr", "x9, [x0]"), ("add", "x10, x1, x9"), ("ldr", "x3, [x10, #8]")], widen=True)
+        self.assertNotEqual(scalar.test_id, wide.test_id)
+        self.assertIn("16 字节读取版本", wide.title)
+        self.assertIn("，16 字节读取版本", wide.kind_label)
+        self.assertEqual(wide.includes, "#include <arm_neon.h>")
+        self.assertIn('asm volatile("ldr %q0, [%1]" : "=w"(fe_vec2) : "r"(fe_addr2) : "memory");', wide.body)
+        self.assertIn("uint64_t fe_addr2 = v_x10 + 8;", wide.body)
+        self.assertIn("uint64_t v_x3_hi = vgetq_lane_u64(fe_vec2, 1);", wide.body)
+        self.assertIn("uint64_t m_x3_hi = *(uint64_t *)(uintptr_t)((m_x10 + 8) + 8);", wide.body)
+        # 偏移量的读取保持原样
+        self.assertIn('asm volatile("ldr %0, [%1]" : "=r"(v_x9) : "r"(v_x0) : "memory");', wide.body)
+        # 两个 64 位数都参与比较
+        self.assertIn("fe_normalize(v_x3, state->bufs_a)", wide.body)
+        self.assertIn("fe_normalize(v_x3_hi, state->bufs_a)", wide.body)
+        self.assertIn("fe_normalize(m_x3_hi, state->bufs_b)", wide.body)
+        # 没有加宽时这些都不出现
+        for absent in ("%q0", "fe_vec", "v_x3_hi"):
+            self.assertNotIn(absent, generate.render(scalar))
+
+    def test_sequence_without_a_data_load_is_not_widened(self):
+        # 读回的值被后面的存储使用，没有只作为数据的装载：没有可以加宽的指令
+        sequence = [("ldr", "x8, [x0]"), ("ldr", "x2, [x8]"), ("str", "x2, [x1]")]
+        wide = spec_rw(sequence, widen=True)
+        self.assertNotIn("%q0", wide.body)
+        self.assertFalse(generate.has_widenable_load(_lifted(sequence)))
+        # 基址带写回、一次装载两个寄存器的指令不能加宽
+        self.assertFalse(lift.is_plain_load64(kernel.Instr(0, "ldr", "x2, [x8, #8]!", "")))
+        self.assertFalse(lift.is_plain_load64(kernel.Instr(0, "ldp", "x2, x3, [x20]", "")))
+        self.assertFalse(lift.is_plain_load64(kernel.Instr(0, "ldr", "x2, [x2, #8]", "")))   # 目的与基址是同一个寄存器
+        self.assertTrue(lift.is_plain_load64(kernel.Instr(0, "ldr", "x2, [x20, x8, lsl #3]", "")))
+
+    def test_has_widenable_load(self):
+        items = [("ldr", "x8, [x0]"), ("ldr", "x2, [x20, x8, lsl #3]")]
+        self.assertTrue(generate.has_widenable_load(_lifted(items)))
+        # 最后一条指令读回的值不再被使用，它就是只作为数据的装载
+        self.assertTrue(generate.has_widenable_load(_lifted([("ldr", "x8, [x0]"), ("ldr", "x2, [x8]")])))
+        self.assertFalse(generate.has_widenable_load(_lifted([("ldp", "x2, x3, [x20]")])))
+
+
+def _lifted(operands_list):
+    items = []
+    for mnemonic, operands in operands_list:
+        instr = kernel.Instr(addr=0, mnemonic=mnemonic, operands=operands, raw="")
+        items.append(lift.LiftItem(instr, "pinned", lift._template(instr)[1], lift.reads(instr)))
+    return lift.LiftResult("ok", "", items)
+
+
+class AddressBoundTest(unittest.TestCase):
+    def test_large_immediate_leaves_room_for_a_16_byte_load(self):
+        # 立即数很大时，按原上限算出的地址会超出缓冲区：上限要相应减小，并给一次读取 16 个字节留出位置
+        spec = spec_rw([("ldr", "x2, [x20, #60000]")])
+        self.assertEqual(spec.small_value, hex(65536 - 16 - 60000))
+        # 立即数不大时维持原来的上限
+        self.assertEqual(spec_rw([("ldr", "x2, [x20, #288]")]).small_value, "0x7ff8")
+        self.assertEqual(spec_rw([("ldr", "x8, [x0]"), ("ldr", "x2, [x20, x8, lsl #3]")]).small_value, "0xfff")
+

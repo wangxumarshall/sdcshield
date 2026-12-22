@@ -51,6 +51,9 @@ class TestSpec:
     final_extra: str = ""               # fe_run 末尾、最终比较之前的语句
     kind_label: str = "嫌疑指令序列的钉住版本"   # 用例是哪一类，写在用例描述里
     modules_label: str = "P1/P2/P3"     # 实际接入的压力模块，写在用例描述里
+    random_buffers: list = dataclasses.field(default_factory=list)   # 每个输入缓冲区是否填完整的 64 位随机数
+    extra_check: str = ""               # fe_check 里额外的一次比较（运算轮换的结果）
+    widened: bool = False               # 是否把只作为数据读取的装载加宽为一次读 16 个字节
 
 
 def test_id_for(key: str) -> str:
@@ -88,17 +91,46 @@ def suspect_text(first, items) -> str:
     return text + "（与出错指令之间隔着跳转或调用，没有钉进用例；用例只钉住了出错指令所在的代码段）"
 
 
+def used_later(items, number, reg) -> bool:
+    """items[number] 之后是否还有指令读取寄存器 reg。"""
+    return any(reg in later.inputs for later in items[number + 1:])
+
+
+def data_loads_of(items) -> list:
+    """只作为数据读取的装载：读回的值不再被后面的指令使用，是这条序列最后读到的数据。
+    返回 [(序号, 指令项, 寄存器)]。"""
+    return [(number, item, reg) for number, item in enumerate(items)
+            if lift.classify(item.instr) == "load" for reg in lift.writes(item.instr)
+            if not used_later(items, number, reg)]
+
+
+def has_widenable_load(lifted: lift.LiftResult) -> bool:
+    """这条序列里有没有既只作为数据读取、又可以加宽的装载。有这样的装载时才生成 16 字节读取的版本。"""
+    return any(lift.is_plain_load64(item.instr) for _number, item, _reg in data_loads_of(lifted.items))
+
+
 def small_value_for(items, input_indexes) -> str:
     """缓冲区里的值的上限。序列里算出来的值（例如装载的结果）可能被用作按比例放大的索引（如 [x20, x8, lsl #3]）：
     0x7ff8 左移 3 位就超出了 64 KB 的缓冲区，所以上限要按放大的倍数减小，算出的地址才不会越界。
     索引寄存器直接取输入的小随机数时（input_indexes，另有上限），不影响缓冲区里的值。"""
     shifts = [int(mem[4] or 0) for item in items for mem in [lift.memory(item.instr)]
               if mem and mem[2] is not None and mem[2] not in input_indexes]
-    return hex(SMALL_VALUE >> max(shifts, default=0))
+    imms = [int(mem[1] or 0) for item in items for mem in [lift.memory(item.instr)] if mem]
+    # 地址 = 基址 + 立即数 + (值 << 移位量)。按原来的上限算出的最大地址，加上立即数和一次读取的 16 个字节
+    # 超出缓冲区时，上限再相应减小
+    shift = max(shifts, default=0)
+    room = FE_BUF_BYTES - 16 - max(imms, default=0)
+    return hex(min(SMALL_VALUE >> shift, room >> shift))
 
 
-def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConfig) -> TestSpec:
-    """由转写结果生成用例规格：钉住的指令操作 bufs_a，纯 C++ 模型用同样的输入操作 bufs_b。"""
+def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConfig,
+                   recipe: bool = False, widen: bool = False) -> TestSpec:
+    """由转写结果生成用例规格：钉住的指令操作 bufs_a，纯 C++ 模型用同样的输入操作 bufs_b。
+
+    recipe 为 True 时带上已验证有效的用例里起作用的几样做法：只作为数据读取的缓冲区填完整的 64 位随机数，
+    循环开头有一条结果不用的读取，读回的数据与另一个随机数做一次运算（运算种类每轮更换），结果连续写两次。
+    widen 为 True 时把只作为数据读取的装载改成一次读 16 个字节。
+    """
     items = lifted.items
     # 压力模块 P1 从第 P1_BASE 个槽位开始写，并且同时写真实值和黄金值；
     # 指令序列的结果不能落到这个区域里，否则会被 P1 写成两边相同的值，不再受到检查
@@ -161,7 +193,62 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
                 raise ValueError(f"缓冲区 {memory[0]} 既当指针又当偏移，无法准备输入数据")
             pointer_buffers[memory[0]] = True
 
-    lines = ["        /* 输入：地址寄存器指向测试自己的缓冲区，索引寄存器取小的随机数 */"]
+    data_loads = data_loads_of(items)
+    # 地址相关的缓冲区：某次装载读回的值后来被当作地址使用，或者参与了地址的运算时，
+    # 供给这次装载地址的输入缓冲区必须填小的数值；其余的输入缓冲区只提供数据，可以填完整的 64 位随机数
+    small_buffers, depends = set(), {reg: {reg} for reg in buf_regs}
+    for number, item in enumerate(items):
+        kind = lift.classify(item.instr)
+        if kind == "load":
+            memory = lift.memory(item.instr)
+            source = set()
+            for reg in (memory[0], memory[2]) if memory else ():
+                source |= depends.get(reg, set())
+            for reg in lift.writes(item.instr):
+                depends[reg] = set(source)
+            if any(used_later(items, number, reg) for reg in lift.writes(item.instr)):
+                small_buffers |= source
+        elif kind == "alu":
+            source = set()
+            for reg in item.inputs:
+                source |= depends.get(reg, set())
+            for reg in lift.writes(item.instr):
+                depends[reg] = set(source)
+    random_buffers = [bool(recipe) and not pointer_buffers[reg] and reg not in small_buffers
+                      for reg in buf_regs]
+    widened = {number for number, item, _reg in data_loads if widen and lift.is_plain_load64(item.instr)}
+    code_of, model_of, writes_of = {}, {}, {}
+    for number, item in enumerate(items):
+        regs = lift.writes(item.instr)
+        if number in widened:
+            # 一次读 16 个字节：两个 64 位数都保存下来，都参与比较
+            reg = regs[0]
+            code_of[number] = [
+                f"        uint64_t fe_addr{number} = {lift.v_address(item.instr)};",
+                f"        uint64x2_t fe_vec{number};",
+                f'        asm volatile("ldr %q0, [%1]" : "=w"(fe_vec{number}) : "r"(fe_addr{number}) : "memory");',
+                f"        v_{reg} = vgetq_lane_u64(fe_vec{number}, 0);",
+                f"        uint64_t v_{reg}_hi = vgetq_lane_u64(fe_vec{number}, 1);",
+            ]
+            model_of[number] = [
+                f"        m_{reg} = *(uint64_t *)(uintptr_t)({lift.c_address(item.instr)});",
+                f"        uint64_t m_{reg}_hi = *(uint64_t *)(uintptr_t)(({lift.c_address(item.instr)}) + 8);",
+            ]
+            writes_of[number] = [reg, reg + "_hi"]
+        else:
+            code_of[number] = [f"        {item.code}"]
+            model_of[number] = [f"        {lift.model_code(item.instr)}"]
+            writes_of[number] = list(regs)
+
+    lines = []
+    with_recipe = bool(recipe) and bool(data_loads)
+    if with_recipe:
+        # 循环开头的一条读取：结果不使用
+        lines.append("        ++fe_round;")
+        lines.append("        uint64_t fe_dead = 0;")
+        lines.append('        asm volatile("ldr %0, [%1]" : "=r"(fe_dead) : "r"(state->actual) : "memory");')
+        lines.append("        (void)fe_dead;")
+    lines.append("        /* 输入：地址寄存器指向测试自己的缓冲区，索引寄存器取小的随机数 */")
     for number, reg in enumerate(buf_regs):
         lines.append(f"        uint64_t v_{reg} = reinterpret_cast<uint64_t>(state->bufs_a[{number}]);")
         lines.append(f"        uint64_t m_{reg} = reinterpret_cast<uint64_t>(state->bufs_b[{number}]);")
@@ -177,20 +264,55 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
             continue                     # 已经作为输入声明过
         lines.append(f"        uint64_t v_{reg} = 0;")
         lines.append(f"        uint64_t m_{reg} = 0;")
-    lines.append("        /* 嫌疑指令序列：指令原样钉住 */")
-    lines += [f"        {item.code}" for item in items]
+    if widened:
+        lines.append("        /* 嫌疑指令序列：指令原样钉住；只作为数据读取的装载一次读 16 个字节 */")
+    else:
+        lines.append("        /* 嫌疑指令序列：指令原样钉住 */")
+    for number in range(len(items)):
+        lines += code_of[number]
     slot = 0
     slots_of = {}
-    for number, item in enumerate(items):
-        for reg in lift.writes(item.instr):
+    for number in range(len(items)):
+        for reg in writes_of[number]:
             slots_of.setdefault(number, []).append((slot, reg))
             lines.append(f"        state->actual[{slot}] = fe_normalize(v_{reg}, state->bufs_a);")
             slot += 1
     lines.append("        /* 黄金值：用纯 C++ 从同样的输入算出同样的结果 */")
-    lines += [f"        {lift.model_code(item.instr)}" for item in items]
-    for number, item in enumerate(items):
+    for number in range(len(items)):
+        lines += model_of[number]
+    for number in range(len(items)):
         for slot_number, reg in slots_of.get(number, []):
             lines.append(f"        state->expected[{slot_number}] = fe_normalize(m_{reg}, state->bufs_b);")
+    extra_check = ""
+    if with_recipe:
+        # 运算轮换：读回的数据与另一个随机数做一次运算，运算种类每轮在加、异或、与、或之间更换
+        data_reg = data_loads[0][2]
+        lines.append("        /* 运算轮换：读回的数据与另一个随机数做一次运算，运算种类每轮更换 */")
+        source = next((number for number, flag in enumerate(random_buffers) if flag), None)
+        lines.append("        uint64_t v_src2 = 0;")
+        if source is not None:
+            lines.append('        asm volatile("ldr %0, [%1]" : "=r"(v_src2) : '
+                         f'"r"(&state->bufs_a[{source}][fe_round & 0x3ff]) : "memory");')
+            lines.append(f"        uint64_t m_src2 = state->bufs_b[{source}][fe_round & 0x3ff];")
+        else:
+            lines.append("        v_src2 = random64();")
+            lines.append("        uint64_t m_src2 = v_src2;")
+        lines.append("        uint64_t v_rot = 0;")
+        for number, (mnemonic, _operator) in enumerate(ROTATIONS):
+            lines.append(f"        if ((fe_round & 3) == {number}) {{")
+            lines.append(f'            asm volatile("{mnemonic} %0, %1, %2" : "=r"(v_rot) : '
+                         f'"r"(v_{data_reg}), "r"(v_src2));')
+            lines.append("        }")
+        model = " : ".join(f"((fe_round & 3) == {number}) ? (m_{data_reg} {operator} m_src2)"
+                           for number, (_mnemonic, operator) in enumerate(ROTATIONS[:-1]))
+        lines.append(f"        uint64_t m_rot = {model} : (m_{data_reg} {ROTATIONS[-1][1]} m_src2);")
+        # 连续写两次：结果背靠背写进两个位置，两个位置都参与比较
+        lines.append('        asm volatile("str %0, [%1]" : : "r"(v_rot), "r"(&state->stores[0]) : "memory");')
+        lines.append('        asm volatile("str %0, [%1]" : : "r"(v_rot), "r"(&state->stores[1]) : "memory");')
+        lines.append("        state->stores_expected[0] = m_rot;")
+        lines.append("        state->stores_expected[1] = m_rot;")
+        extra_check = ('memcmp_or_fail(state->stores, state->stores_expected, 2, '
+                       '"sdc-fuzzing: rotated result mismatch");')
     modules = []
     # P1：钉住指令的序列都属于访存类，接入连续写入（同一地址、不同地址两种形态）
     lines.append("        /* 压力模块 P1：连续写入 */")
@@ -230,24 +352,33 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
         "压力模块": "；".join(modules),
     }
     return TestSpec(
-        test_id=test_id_for(_sequence_key(items)),
-        title=f"sdc-fuzzing 自动生成：{function}+{offset}" if offset else f"sdc-fuzzing 自动生成：{function}",
+        test_id=test_id_for(_sequence_key(items) + (";16 字节读取" if widen else "")),
+        title=(f"sdc-fuzzing 自动生成：{function}+{offset}" if offset else f"sdc-fuzzing 自动生成：{function}")
+              + ("（16 字节读取版本）" if widen else ""),
         origin=origin,
         body="\n".join(lines),
         compare_bytes=FE_COMPARE_BYTES,
         small_value=small_value_for(items, index_regs),
         entry_kind="pinned",
         expect_instr=lifted.expect_instr,
-        prelude=pressure.p3_decl(),
+        prelude=pressure.p3_decl() + ("\n    uint64_t fe_round = 0;" if with_recipe else ""),
         nbufs=len(buf_regs),
         compare_interval_s=cfg.compare_interval_s,
         pointer_buffers=[pointer_buffers[reg] for reg in buf_regs],
         instr_shapes=[lift.shape(item.instr) for item in items],
         modules_label="/".join(name.split()[0] for name in modules),
         # 有确认的嫌疑指令时钉住的是嫌疑指令到出错指令的序列；没有时钉住的是出错指令所在的代码段
-        kind_label="嫌疑指令序列的钉住版本" if analysis.suspects else "出错指令所在代码段的钉住版本",
+        kind_label=("嫌疑指令序列的钉住版本" if analysis.suspects else "出错指令所在代码段的钉住版本")
+                     + ("，16 字节读取版本" if widened else ""),
+        random_buffers=random_buffers,
+        extra_check=extra_check,
+        widened=bool(widened),
+        includes="#include <arm_neon.h>" if widened else "",
     )
 
+
+# 运算轮换用到的四种运算：助记符和 C++ 里对应的运算符
+ROTATIONS = (("add", "+"), ("eor", "^"), ("and", "&"), ("orr", "|"))
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
@@ -295,6 +426,9 @@ def render(spec: TestSpec) -> str:
             normalize=normalize,
             pointer_list=", ".join(["true" if flag else "false" for flag in spec.pointer_buffers]
                                    + ["false"] * (FE_MAX_BUFS - len(spec.pointer_buffers))),
+            random_list=", ".join(["true" if flag else "false" for flag in spec.random_buffers]
+                                  + ["false"] * (FE_MAX_BUFS - len(spec.random_buffers))),
+            extra_check=spec.extra_check,
             members=spec.members,
             init_extra=spec.init_extra,
             cleanup_extra=spec.cleanup_extra,
@@ -353,8 +487,8 @@ TEMPLATE = """\
 // 已知边界：
 //  - 这是按 panic 现场形状做的假设性激发设计，没有检出不代表用例无效。
 //  - 黄金值比较按间隔进行，发现错误最多延迟一个间隔。
-//  - 输入缓冲区里的值都限制在 {small} 以内，这样按这些值算出的地址一定落在缓冲区内；
-//    因此被装载的数据取值范围有限。
+//  - 用作地址或偏移的值限制在 {small} 以内，这样按这些值算出的地址一定落在缓冲区内。
+//    只作为数据读取的缓冲区填的是完整的 64 位随机数。
 //  - 质量级别为 BETA，需要 --quality=0 或 --quality=-1 才会运行。
 
 #if !defined(__aarch64__)
@@ -383,6 +517,8 @@ constexpr uint64_t FE_SMALL_VALUE = {small};
 constexpr size_t FE_PAGE_BYTES = 4096;
 // 指针缓冲区：每个槽位都存放指向本缓冲区前半段的合法指针。装载后要当指针用的数据从这里来。
 constexpr bool FE_POINTER_BUFFERS[FE_MAX_BUFS] = {{{pointer_list}}};
+// 随机数据缓冲区：只提供数据、不参与地址计算的缓冲区，填完整的 64 位随机数（不均匀的数据才容易检出）
+constexpr bool FE_RANDOM_BUFFERS[FE_MAX_BUFS] = {{{random_list}}};
 
 // 框架在每个子进程里只调用一次初始化函数，然后让这个子进程的多个工作线程共用同一个 test->data。
 // 所以缓冲区必须每个线程自己一份，跨线程只汇总一个计数。
@@ -396,6 +532,8 @@ struct FeThread {{                     // 每个工作线程自己一份
     size_t bytes = FE_COMPARE_BYTES;
     uint64_t *bufs_a[FE_MAX_BUFS] = {{}};   // 钉住的指令使用的缓冲区
     uint64_t *bufs_b[FE_MAX_BUFS] = {{}};   // 纯 C++ 模型使用的缓冲区，内容与 bufs_a 相同
+    uint64_t stores[2] = {{0, 0}};            // 运算轮换的结果连续写入的两个位置（真实值）
+    uint64_t stores_expected[2] = {{0, 0}};   // 对应的黄金值
 {members}
 }};
 
@@ -436,7 +574,11 @@ FeThread *fe_thread_new()
         state->bufs_b[index] = static_cast<uint64_t *>(aligned_alloc(65536, FE_BUF_BYTES));
         if (!state->bufs_a[index] || !state->bufs_b[index])
             return fail();
-        if (FE_POINTER_BUFFERS[index]) {{
+        if (FE_RANDOM_BUFFERS[index]) {{
+            for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot)
+                state->bufs_a[index][slot] = random64();
+            memcpy(state->bufs_b[index], state->bufs_a[index], FE_BUF_BYTES);
+        }} else if (FE_POINTER_BUFFERS[index]) {{
             // 两个缓冲区里对应的槽位指向各自缓冲区里的同一位置
             for (size_t slot = 0; slot < FE_BUF_BYTES / sizeof(uint64_t); ++slot) {{
                 uint64_t target = (random64() % (FE_BUF_BYTES / 2 / sizeof(uint64_t))) * sizeof(uint64_t);
@@ -467,6 +609,7 @@ void fe_check(struct test *test, FeThread *state)
     {inject}
 #endif
     {check}
+{extra_check}
     for (size_t index = 0; index < FE_BUFS; ++index) {{
         if (FE_POINTER_BUFFERS[index]) {{
             // 指针缓冲区里存放的是各自的地址，不能逐字节比较；按“第几个缓冲区、区内偏移”比较。

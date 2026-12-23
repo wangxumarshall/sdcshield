@@ -284,6 +284,12 @@ def shape(instr: kernel.Instr) -> str:
     return f"{instr.mnemonic} {operands}".rstrip()
 
 
+def widened_load_shape() -> str:
+    """16 字节读取版本的装载指令的形状：内联汇编是 `ldr %q0, [%1]`，
+    反汇编出来是一条 ldr 向量寄存器、基址寄存器，形状是 "ldr r, [r]"。"""
+    return shape(kernel.Instr(addr=0, mnemonic="ldr", operands="q0, [x0]", raw=""))
+
+
 _ACCESS_BYTES = {"uint8_t": 1, "uint16_t": 2, "uint32_t": 4, "uint64_t": 8}
 _SIGNED_ACCESS = {"ldrsb": "int8_t", "ldrsh": "int16_t", "ldrsw": "int32_t", "ldpsw": "int32_t"}
 

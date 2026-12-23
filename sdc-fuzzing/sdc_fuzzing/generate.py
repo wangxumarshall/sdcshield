@@ -365,7 +365,9 @@ def spec_from_lift(analysis, lifted: lift.LiftResult, cfg: pressure.PressureConf
         nbufs=len(buf_regs),
         compare_interval_s=cfg.compare_interval_s,
         pointer_buffers=[pointer_buffers[reg] for reg in buf_regs],
-        instr_shapes=[lift.shape(item.instr) for item in items],
+        # 加宽的装载在用例里换成了 16 字节读取：核对时按换后的形状，不再找原来的 8 字节形状
+        instr_shapes=[lift.widened_load_shape() if number in widened else lift.shape(item.instr)
+                      for number, item in enumerate(items)],
         modules_label="/".join(name.split()[0] for name in modules),
         # 有确认的嫌疑指令时钉住的是嫌疑指令到出错指令的序列；没有时钉住的是出错指令所在的代码段
         kind_label=("嫌疑指令序列的钉住版本" if analysis.suspects else "出错指令所在代码段的钉住版本")

@@ -429,6 +429,13 @@ class RecipeAndWidenTest(unittest.TestCase):
         for absent in ("%q0", "fe_vec", "v_x3_hi"):
             self.assertNotIn(absent, generate.render(scalar))
 
+    def test_widened_load_is_checked_by_the_16_byte_load_shape(self):
+        # 加宽的装载在用例里换成了 16 字节读取：要核对的形状也要换，否则反汇编里找不到原来的 8 字节形状
+        scalar = spec_rw([("ldr", "x9, [x0]"), ("add", "x10, x1, x9"), ("ldr", "x3, [x10, #288]")])
+        wide = spec_rw([("ldr", "x9, [x0]"), ("add", "x10, x1, x9"), ("ldr", "x3, [x10, #288]")], widen=True)
+        self.assertEqual(scalar.instr_shapes, ["ldr r, [r]", "add r, r, r", "ldr r, [r, #288]"])
+        self.assertEqual(wide.instr_shapes, ["ldr r, [r]", "add r, r, r", "ldr r, [r]"])
+
     def test_sequence_without_a_data_load_is_not_widened(self):
         # 读回的值被后面的存储使用，没有只作为数据的装载：没有可以加宽的指令
         sequence = [("ldr", "x8, [x0]"), ("ldr", "x2, [x8]"), ("str", "x2, [x1]")]

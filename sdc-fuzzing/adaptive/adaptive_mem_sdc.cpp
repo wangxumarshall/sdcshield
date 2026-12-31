@@ -291,15 +291,34 @@ static inline uint64x2_t int_rot(int slot, uint64x2_t a, uint64x2_t b) {
     }
 }
 
+/* The lanes are uint32 bit patterns and every wrap in the mla rotations is
+ * intentional (mod 2^32), so the signed NEON arithmetic below must not be
+ * instrumented by UBSan: the sanitizer nightly (halt_on_error=1) otherwise
+ * aborts adaptive_mem_sdc on the first overflowing product. Rewriting the
+ * helpers in the unsigned domain is NOT an option — GCC then re-canonicalises
+ * the mul+sub pair into mvni/add inside the nc_08/nc_12/nc_16 kernels, i.e.
+ * it changes the instruction sequence under test. The operators are spelled
+ * out instead of vmulq_s32/vaddq_s32/vsubq_s32 (arm_neon.h defines them as
+ * exactly `__a * __b`, `__a + __b`, `__a - __b`) because GCC applies
+ * no_sanitize_undefined only to the statements of the annotated function and
+ * keeps instrumenting the inlined intrinsic bodies. Same machine code; the
+ * attribute only matters under -fsanitize=undefined. */
+#if defined(__GNUC__) || defined(__clang__)
+#  define ADAPTIVE_NO_UBSAN __attribute__((no_sanitize_undefined))
+#else
+#  define ADAPTIVE_NO_UBSAN
+#endif
+
 /* mla rotation (s32, decomposed — never the fused 3-operand form):
  * mul / mla-style (t+a) / mls-style (b−t) / eor control */
-static inline uint32x4_t mla_rot(int slot, uint32x4_t a, uint32x4_t b) {
+static inline ADAPTIVE_NO_UBSAN
+uint32x4_t mla_rot(int slot, uint32x4_t a, uint32x4_t b) {
     const int32x4_t sa = vreinterpretq_s32_u32(a);
     const int32x4_t sb = vreinterpretq_s32_u32(b);
     switch (slot) {
-        case 0: return vreinterpretq_u32_s32(vmulq_s32(sa, sb));
-        case 1: return vreinterpretq_u32_s32(vaddq_s32(vmulq_s32(sa, sb), sa));
-        case 2: return vreinterpretq_u32_s32(vsubq_s32(vmulq_s32(sa, sb), sb));
+        case 0: return vreinterpretq_u32_s32(sa * sb);
+        case 1: return vreinterpretq_u32_s32((sa * sb) + sa);
+        case 2: return vreinterpretq_u32_s32((sa * sb) - sb);
         default: return veorq_u32(a, b);
     }
 }
@@ -340,16 +359,17 @@ static inline uint64x2_t int_rot3(int slot, uint64x2_t a, uint64x2_t b, uint64x2
     }
 }
 
-/* mla 3src: c is the accumulator-side operand */
-static inline uint32x4_t mla_rot3(int slot, uint32x4_t a, uint32x4_t b, uint32x4_t c) {
+/* mla 3src: c is the accumulator-side operand (see mla_rot for ADAPTIVE_NO_UBSAN) */
+static inline ADAPTIVE_NO_UBSAN
+uint32x4_t mla_rot3(int slot, uint32x4_t a, uint32x4_t b, uint32x4_t c) {
     const int32x4_t sa = vreinterpretq_s32_u32(a);
     const int32x4_t sb = vreinterpretq_s32_u32(b);
     const int32x4_t sc = vreinterpretq_s32_u32(c);
-    const int32x4_t t = vmulq_s32(sa, sb);
+    const int32x4_t t = sa * sb;
     switch (slot) {
         case 0: return vreinterpretq_u32_s32(t);
-        case 1: return vreinterpretq_u32_s32(vaddq_s32(t, sc));
-        case 2: return vreinterpretq_u32_s32(vsubq_s32(sc, t));
+        case 1: return vreinterpretq_u32_s32(t + sc);
+        case 2: return vreinterpretq_u32_s32(sc - t);
         default: return veorq_u32(veorq_u32(a, b), c);
     }
 }

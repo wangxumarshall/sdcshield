@@ -46,7 +46,11 @@ namespace LinuxTesting {
     TEST_F(LinuxThermalFixture, CurrentMachine_TestUsingSingletomTemperaturesOnCurrentMachine) {
         ThermalMonitor therm{};
         auto temps = ThermalMonitor::get_all_socket_temperatures();
-        EXPECT_GE(temps.size(), 1);
+        // Machines that expose no thermal_zone*/hwmon in sysfs (e.g. Kunpeng 920
+        // hosts) report nothing to check; max_element() on an empty range returns
+        // end() and dereferencing it is UB (crashed the unittests binary).
+        if (temps.empty())
+            GTEST_SKIP() << "no socket temperatures exposed on this machine";
 
         int max_temp = *max_element(temps.begin(), temps.end());
         ASSERT_GT(max_temp, 10000);  // 10 degrees C

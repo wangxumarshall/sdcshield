@@ -88,11 +88,16 @@ static int sf_run(struct test *test, int /*cpu*/)
         return EXIT_SUCCESS;
 
     uint64_t rounds = 0, bad = 0;
+    // 每 VL 元素数只取一次（worker 已 pin，run 期间 VL 不变）。偏移一律用
+    // 无符号乘法：GCC 12/13 对含 (int)svcntw() 的有符号乘法做 UBSan 溢出
+    // 检查插桩时在 RTL expand 阶段 ICE（sanitizer 夜巡自 2026-12-20 构建
+    // 红）；无符号乘法不插桩。取值不变：w∈{0,1}，vl≤32（VL 上限 1024）。
+    const uint64_t vl = svcntw();
     do {
         // 零 IO 热循环：表批量 svmla_f32_x（谓词全 VL，1/2 组发射）。
-        for (int base = 0; base < SF_N; base += svcntw() * st->width) {
+        for (int base = 0; base < SF_N; base += vl * (uint64_t)st->width) {
             for (int w = 0; w < st->width; ++w) {
-                int off = base + w * (int)svcntw();
+                int off = base + (int)((uint64_t)w * vl);
                 svbool_t pg = svwhilelt_b32((uint64_t)off,
                                              (uint64_t)SF_N);
                 svfloat32_t va = svld1_f32(pg, st->a + off);
@@ -102,7 +107,7 @@ static int sf_run(struct test *test, int /*cpu*/)
                 // 轮末比对（落局部缓冲——热循环内零 IO）。
                 float rd[32];
                 svst1_f32(pg, rd, vd);
-                for (int i = 0; i < (int)svcntw() && off + i < SF_N; ++i)
+                for (int i = 0; i < (int)vl && off + i < SF_N; ++i)
                     if (memcmp(&rd[i], &st->g[off + i], 4) != 0) {
                         ++bad;
                         uint32_t rn, rg;

@@ -2,11 +2,13 @@ name: Multi-OS Verify
 
 # 多 openEuler 版本(20.03 / 22.03 / 24.03 × LTS+SP1~SP4 = 15)每日全量功能验证 + 跨 OS 基准。
 #
-# 作业内重建镜像模式:每个作业先按 .gitmodules 里该系列 RPM 子模块的 pin 稀疏取本 SP 的 RPM(公开仓,
-# HTTPS,~230MB),用 scripts/offline-build/images/Containerfile.template 构建本地镜像(~40s),再把原有
-# Build/Package/Verify/Benchmark 步骤原样放进 docker run 执行。不依赖 ghcr.io、PAT 或 package 授权。
-# (2027-01 之前用 job-level container 拉 ghcr.io/wangxumarshall/sdcshield-offline 私有镜像:classic PAT
-# 过期、GITHUB_TOKEN 对包的授权丢失,两次都让 15 个作业在 Initialize containers 同时红。)
+# 预构建镜像优先、作业内重建兜底:每个作业先拉取 ghcr.io/wangxumarshall/sdcshield-offline:<series>-<sp>
+# 预构建镜像(build-images.sh --push 发布;有 GHCR_TOKEN 则先登录,包公开后也可匿名拉),拉不到再按
+# .gitmodules 里该系列 RPM 子模块的 pin 稀疏取本 SP 的 RPM(公开仓,HTTPS,~230MB),用
+# Containerfile.template 构建本地镜像(~40s)兜底;随后把原有 Build/Package/Verify/Benchmark 步骤原样
+# 放进 docker run 执行。镜像解析失败不会再让 15 个作业在 Initialize containers 同时死。(2027-01 之前
+# 用 job-level container + GHCR_TOKEN 拉私有镜像:classic PAT 过期、GITHUB_TOKEN 对包的授权丢失,两次
+# 都让 15 个作业同时红。)
 #
 # 触发:每天 12:00(北京时间 UTC+8)的 cron + 手动 workflow_dispatch。
 #   注意 GitHub cron 按 UTC 解释:"0 4 * * *" = UTC 04:00 = 北京时间 12:00。
@@ -68,53 +70,76 @@ jobs:
     env:
       SERIES: ${{ matrix.series }}
       SP: ${{ matrix.sp }}
-      IMAGE: sdcshield-offline:ci     # 作业内构建的本地镜像 tag
     # 全量+参数扫描实测(本机 canary)单作业可达 ~30 min;镜像+构建另计。留足余量。
     timeout-minutes: 120
     steps:
-      # 在 runner 上 checkout(不取子模块:RPM 由下一步按 pin 稀疏取,避免整系列 1-2GB 的克隆)。
+      # 在 runner 上 checkout(不取子模块:RPM 由镜像解析步骤按 pin 稀疏取,避免整系列 1-2GB 的克隆)。
       - name: Checkout
         uses: actions/checkout@v7
         with:
           submodules: false
           persist-credentials: false
 
-      # ---- 作业内重建本 SP 的离线镜像(无注册表、无凭据) ----
-      # 输入 = 仓内两处已跟踪的内容:.gitmodules 的子模块 pin + Containerfile.template,
-      # 构建参数与 scripts/offline-build/images/build-images.sh 的 parse_sp 同映射。
-      # blob 过滤的稀疏检出只拉本 SP 的 RPM(2027-01-01 run 53107032077 实测 24.03-LTS-SP3:
-      # 取 RPM 6s、docker build 40s、镜像 1.45GB)。镜像永远等于本 commit 钉住的 RPM 树。
-      - name: Build offline image from pinned RPMs (no registry)
+      # ---- 解析本 SP 的离线镜像:预构建镜像优先,拉不到再按 pin 作业内重建兜底 ----
+      # 首选 build-images.sh --push 发布的 ghcr.io/wangxumarshall/sdcshield-offline:<series>-<sp>:
+      # 有 GHCR_TOKEN(repo secret,classic PAT)时先登录再拉(私有包即可);没有或登录失败(PAT 过期)
+      # 则匿名拉(包公开后可行)。仍拉不到(tag 缺失、注册表故障、私有包且无有效 PAT)时不再让作业
+      # 死在 Initialize containers,而是退到作业内重建:按 .gitmodules 的子模块 pin 稀疏取本 SP 的
+      # RPM,用 scripts/offline-build/images/Containerfile.template 本地构建(构建参数与
+      # build-images.sh 的 parse_sp 同映射)。blob 过滤的稀疏检出只拉本 SP 的 RPM(2027-01-01 run
+      # 53107032077 实测 24.03-LTS-SP3:取 RPM 6s、docker build 40s、镜像 1.45GB)。三条路都经
+      # GITHUB_ENV 写出 IMAGE,供后续步骤的 docker run 使用。
+      - name: Resolve offline image (pull prebuilt, else rebuild from pinned RPMs)
         shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
           set -euo pipefail
-          case "$SP" in
-            LTS)      SP_DIR="LTS";        QUAY_TAG="${SERIES}-lts" ;;
-            LTS-SP*)  SP_DIR="LTS_${SP#LTS-}"; QUAY_TAG="${SERIES}-lts-$(echo "${SP#LTS-}" | tr '[:upper:]' '[:lower:]')" ;;
-            *) echo "::error::unknown sp '$SP'"; exit 1 ;;
-          esac
-          case "$SERIES" in
-            24.03) OEU_MACRO="" ;;
-            22.03) OEU_MACRO="OPENEULER_22_03" ;;
-            20.03) OEU_MACRO="OPENEULER_20_03" ;;
-            *) echo "::error::unknown series '$SERIES'"; exit 1 ;;
-          esac
-          pin=$(git ls-tree HEAD "third-party/rpms/openEuler-$SERIES" | awk '{print $3}')
-          [ -n "$pin" ] || { echo "::error::no submodule pin for openEuler-$SERIES"; exit 1; }
-          echo "rpm submodule openEuler-$SERIES @ $pin -> $SP_DIR (quay: $QUAY_TAG)"
-          git clone --filter=blob:none --no-checkout \
-            "https://github.com/wangxumarshall/sdcshield-rpm-$SERIES.git" /tmp/rpms-src
-          git -C /tmp/rpms-src sparse-checkout set --no-cone "openEuler-${SERIES}${SP_DIR}/rpms"
-          git -C /tmp/rpms-src checkout -q "$pin"
-          rpms="/tmp/rpms-src/openEuler-${SERIES}${SP_DIR}/rpms"
-          n=$(ls "$rpms"/*.rpm | wc -l)
-          [ "$n" -gt 100 ] || { echo "::error::too few RPMs ($n) under $rpms"; exit 1; }
-          echo "RPMs: $n ($(du -sh "$rpms" | cut -f1))"
-          docker build --progress=plain -f scripts/offline-build/images/Containerfile.template \
-            --build-arg SP_TAG="$QUAY_TAG" --build-arg SERIES="$SERIES" --build-arg SP="$SP_DIR" \
-            --build-arg OPENEULER_MACRO="$OEU_MACRO" -t "$IMAGE" "$rpms" > /tmp/docker-build.log 2>&1 \
-            || { tail -60 /tmp/docker-build.log | tr -d '\r'; exit 1; }
-          sed -n '/image self-check/,/self-check done/p' /tmp/docker-build.log | tr -d '\r'
+          PREBUILT="ghcr.io/wangxumarshall/sdcshield-offline:${SERIES}-${SP}"
+          if [ -n "${GHCR_TOKEN:-}" ]; then
+            if echo "$GHCR_TOKEN" | docker login ghcr.io -u wangxumarshall --password-stdin > /tmp/docker-login.log 2>&1; then
+              echo "::notice::logged in to ghcr.io with GHCR_TOKEN"
+            else
+              echo "::warning::GHCR_TOKEN login failed (PAT expired or invalid); trying anonymous pull"
+              tail -3 /tmp/docker-login.log | tr -d '\r'
+            fi
+          fi
+          if docker pull "$PREBUILT" > /tmp/docker-pull.log 2>&1; then
+            IMAGE="$PREBUILT"
+            echo "::notice::using prebuilt image $IMAGE"
+          else
+            echo "::warning::pull $PREBUILT failed; rebuilding from pinned RPMs (pull log tail follows)"
+            tail -5 /tmp/docker-pull.log | tr -d '\r'
+            IMAGE=sdcshield-offline:ci     # 作业内构建的本地镜像 tag
+            case "$SP" in
+              LTS)      SP_DIR="LTS";        QUAY_TAG="${SERIES}-lts" ;;
+              LTS-SP*)  SP_DIR="LTS_${SP#LTS-}"; QUAY_TAG="${SERIES}-lts-$(echo "${SP#LTS-}" | tr '[:upper:]' '[:lower:]')" ;;
+              *) echo "::error::unknown sp '$SP'"; exit 1 ;;
+            esac
+            case "$SERIES" in
+              24.03) OEU_MACRO="" ;;
+              22.03) OEU_MACRO="OPENEULER_22_03" ;;
+              20.03) OEU_MACRO="OPENEULER_20_03" ;;
+              *) echo "::error::unknown series '$SERIES'"; exit 1 ;;
+            esac
+            pin=$(git ls-tree HEAD "third-party/rpms/openEuler-$SERIES" | awk '{print $3}')
+            [ -n "$pin" ] || { echo "::error::no submodule pin for openEuler-$SERIES"; exit 1; }
+            echo "rpm submodule openEuler-$SERIES @ $pin -> $SP_DIR (quay: $QUAY_TAG)"
+            git clone --filter=blob:none --no-checkout \
+              "https://github.com/wangxumarshall/sdcshield-rpm-$SERIES.git" /tmp/rpms-src
+            git -C /tmp/rpms-src sparse-checkout set --no-cone "openEuler-${SERIES}${SP_DIR}/rpms"
+            git -C /tmp/rpms-src checkout -q "$pin"
+            rpms="/tmp/rpms-src/openEuler-${SERIES}${SP_DIR}/rpms"
+            n=$(ls "$rpms"/*.rpm | wc -l)
+            [ "$n" -gt 100 ] || { echo "::error::too few RPMs ($n) under $rpms"; exit 1; }
+            echo "RPMs: $n ($(du -sh "$rpms" | cut -f1))"
+            docker build --progress=plain -f scripts/offline-build/images/Containerfile.template \
+              --build-arg SP_TAG="$QUAY_TAG" --build-arg SERIES="$SERIES" --build-arg SP="$SP_DIR" \
+              --build-arg OPENEULER_MACRO="$OEU_MACRO" -t "$IMAGE" "$rpms" > /tmp/docker-build.log 2>&1 \
+              || { tail -60 /tmp/docker-build.log | tr -d '\r'; exit 1; }
+            sed -n '/image self-check/,/self-check done/p' /tmp/docker-build.log | tr -d '\r'
+          fi
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           docker image ls "$IMAGE" --format 'image {{.Repository}}:{{.Tag}} {{.Size}}'
       # ---- 源码构建(镜像内已装全部依赖,直接 meson+ninja) ----
       # 不用 actions/cache 缓存 vendored install/:它是 glibc 耦合产物(20.03/22.03/24.03

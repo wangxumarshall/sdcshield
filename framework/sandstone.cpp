@@ -452,6 +452,30 @@ static auto collate_test_groups()
     return groups;
 }
 
+static const char *arm64_requires_name(unsigned bits, char *buf, size_t bufsize)
+{
+    static const struct {
+        unsigned bit;
+        const char *name;
+    } names[] = {
+        { ARM64_REQUIRES_SVE, "sve" },
+        { ARM64_REQUIRES_SVE2, "sve2" },
+        { ARM64_REQUIRES_SME, "sme" },
+        { ARM64_REQUIRES_SME2, "sme2" },
+    };
+    if (!bits) {
+        snprintf(buf, bufsize, "none");
+        return buf;
+    }
+    size_t off = 0;
+    buf[0] = '\0';
+    for (const auto &n : names) {
+        if (bits & n.bit)
+            off += snprintf(buf + off, bufsize - off, "%s%s", off ? "+" : "", n.name);
+    }
+    return buf;
+}
+
 static void list_tests(const ProgramOptions& opts)
 {
     auto groups = collate_test_groups();
@@ -477,6 +501,13 @@ static void list_tests(const ProgramOptions& opts)
             case ProgramOptions::ListMode::RawTestIds:
                 printf("%-40s %06x\n", test->id, test->shortid);
                 break;
+            case ProgramOptions::ListMode::RawTestsIsa: {
+                char req[32];
+                printf("%s\t%s\t%ld\t%d\n", test->id,
+                       arm64_requires_name(test->arm64_requires, req, sizeof(req)),
+                       test->arm64_min_vl_bits, int(test->quality_level));
+                break;
+            }
             case ProgramOptions::ListMode::RawGroups:
                 break;      // nothing
             }
@@ -500,6 +531,7 @@ static void list_tests(const ProgramOptions& opts)
             break;
         case ProgramOptions::ListMode::RawTests:
         case ProgramOptions::ListMode::RawTestIds:
+        case ProgramOptions::ListMode::RawTestsIsa:
             break;      // nothing
         }
     }
@@ -1088,7 +1120,11 @@ int main(int argc, char **argv)
         dump_device_info();
         return EXIT_SUCCESS;
     case Action::list_tests:
-        test_set = new SandstoneTestSet(opts.test_set_config, SandstoneTestSet::enable_all_tests);
+        test_set = new SandstoneTestSet(
+            opts.test_set_config,
+            SandstoneTestSet::enable_all_tests |
+                (opts.list_test_mode == ProgramOptions::ListMode::RawTestsIsa
+                     ? SandstoneTestSet::include_unsupported : 0));
         list_tests(opts);
         return EXIT_SUCCESS;
     case Action::list_group:

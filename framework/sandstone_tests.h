@@ -68,6 +68,7 @@ public:
 
     enum Flag {
         enable_all_tests    = 1 << 0,
+        include_unsupported = 1 << 1,
     };
 
     /* searches the test by name in all the available tests. */

@@ -1963,7 +1963,7 @@ static void analyze_test_failures(const struct test *test, int fail_count, int a
         }
     }
     if (all_threads_failed_equally && nfailures == sApp->thread_count) {
-        logging_printf(LOG_LEVEL_VERBOSE(1), "# All threads failed equally. This is highly unlikely (SW bug?)\n");
+        logging_printf(LOG_LEVEL_VERBOSE(1), "# All threads failed equally. This is highly unlikely\n");
         return;
     }
 

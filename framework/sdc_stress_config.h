@@ -96,8 +96,9 @@ static inline int sdc_eigen_default_mdim(int lo, int hi)
  * 否则返回 clamp(300,lo,hi) 并 log_info 一次([mdim 固定默认] …)。
  * 调用方须先完成显式 knob/env 解析, 显式值不走本函数。
  * 优先级链(高→低): 显式 -O knob / 配置文件 / SDC_<TESTID>_<KNOB> env
- * (调用方先行解析, 命中即短路, 不经本函数) > 本固定默认 300(钳位) >
- * quick/--auto-mdim 放行(返回 0)后的既有内存自适应链。 */
+ * (调用方先行解析, 命中即短路, 不经本函数) > quick 收缩到 lo(走既有
+ * 自适应链内部, 不被固定 300 顶大) > 固定默认 clamp(300,lo,hi)(本函数)
+ * > --auto-mdim 启用既有内存自适应链。 */
 static inline int sdc_eigen_fixed_default_dim(struct test *test,
                                               const char *key,
                                               int lo, int hi)

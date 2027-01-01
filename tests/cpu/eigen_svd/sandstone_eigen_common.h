@@ -212,17 +212,18 @@ template <typename SVD, int Dim> struct EigenSVDTest
          * 探测——clamped 版每查必打 [压力映射], 而 joint 早退会补查 env,
          * 预查询用 clamped 版会双发(sdc_stress_config.h「重查会重复打
          * 日志」契约)。env 越界值由 joint 早退 clamp+告警(探测只判存在,
-         * 原始值>0 即路由 joint); ERANGE env 由 plain 版告警一次返回 0
-         * → 固定默认档, joint 不进, 亦单发。 */
+         * env 存在即路由 joint——含 env=0, 值由 joint 早退 clamp/告警);
+         * ERANGE env 由 plain 版告警一次返回 0 → 固定默认档, joint 不进,
+         * 亦单发。 */
         if (!sdc_quick_run() && !auto_mdim_enabled()) {
             int64_t v = sdc_knob_int_clamped(test, "mdim", 0, lo, hi);
             if (v == 0) {
                 int64_t envv = 0;
-                if (sdc_env_knob_int(test ? test->id : nullptr, "mdim", &envv))
-                    v = envv;
+                bool has_env = sdc_env_knob_int(test ? test->id : nullptr,
+                                                "mdim", &envv);
+                if (!has_env)
+                    return sdc_eigen_fixed_default_dim(test, "mdim", lo, hi);
             }
-            if (v == 0)
-                return sdc_eigen_fixed_default_dim(test, "mdim", lo, hi);
         }
         struct sdc_joint_args ja = {
             .lo = lo, .hi = hi,

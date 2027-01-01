@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797677519380,
+  "lastUpdate": 1798796157606,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -7035,6 +7035,83 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 8.75,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "wangxumarshall",
+            "username": "wangxumarshall",
+            "email": "37137833+wangxumarshall@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "9b6ef8aa2db86aa7bdb332de7c61bd13576ca694",
+          "message": "Merge pull request #901 from wangxumarshall/dependabot/github_actions/actions-minor-5471927fe6\n\nbuild(deps): bump google/osv-scanner-action from 2.7.1 to 2.8.0 in the actions-minor group",
+          "timestamp": "2027-01-01T08:28:22Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/9b6ef8aa2db86aa7bdb332de7c61bd13576ca694"
+        },
+        "date": 1798796155679,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 83308.629,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 45166.738,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 25.81,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 6.458,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 2.464,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 2.424,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 3.135,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 4.648,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 21817.139,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 2.434,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 12.773,
             "unit": "s"
           }
         ]

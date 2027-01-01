@@ -669,6 +669,13 @@ int total_thread_count() __attribute__((pure));
 /// done by adaptive defaults.
 bool quick_run() __attribute__((pure));
 
+/// Returns true when --auto-mdim is enabled, selecting memory-adaptive matrix
+/// dimensions for the Eigen test families. By default eigen sizing uses a
+/// fixed dimension of 300 (clamped to each test's bounds); explicit
+/// -O <test>.mdim/n knobs and environment overrides always take precedence.
+/// This accessor is used to gate the eigen sizing helpers.
+bool auto_mdim_enabled() __attribute__((pure));
+
 /// Returns the number of devices (CPUs or GPUs) available to a test.
 /// Normally equal to thread_count(), but tracked separately.
 int device_count() __attribute__((pure));

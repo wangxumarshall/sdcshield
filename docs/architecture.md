@@ -259,7 +259,19 @@ library (no `-msve-vector-bits`) — all-VL 128..1024-bit.
 
 ## Eigen sizing: NUMA-aware joint solve (arm64)
 
-All 21 eigen tests size their matrix dimension through `sdc_joint_dim_slice()`
+By default (since 2027-01-01) the 46 eigen test IDs other than
+`eigen_gemm_double_ab_split` use a fixed matrix dimension of 300 (clamped
+to each test's `[lo, hi]`, so `eigen_gemm_double_max_arm_sve2` runs 1024),
+gated by `sdc_eigen_fixed_default_dim()` (`framework/sdc_stress_config.h`);
+`--auto-mdim` (`auto_mdim_enabled()`) or `--quick` bypasses the fixed
+default and enters the adaptive solve below; explicit `-O` and env
+overrides always win. Both architectures take the fixed default
+(x86-64 treats this as an intentional behavior change); the x86-64
+`#else` chains remain verbatim under `--auto-mdim`. Full priority chain
+and exceptions: [test-knobs.md](test-knobs.md).
+
+The adaptive solve below (used under `--auto-mdim`/`--quick`): the eigen
+tests size their matrix dimension through `sdc_joint_dim_slice()`
 (`framework/sdc_stress_config.h`, design
 `docs/superpowers/specs/2026-10-27-eigen-p0-p3-fix-design.md`):
 `n = min(n_mem, n_run, clamp)`. Data flow, in order:

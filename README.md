@@ -152,7 +152,7 @@ cd third-party/rpms/openEuler-24.03/openEuler-24.03LTS_SP3/built
 ./run-sdcshield.sh --list-tests            # 自动设 LD_LIBRARY_PATH=./libs
 ./run-sdcshield.sh --quality=0 -T forever -t 60s -Y -F                # 检出 SDC 后停止
 ./run-sdcshield.sh --quality=0 -T forever -t 60s -Y -ignore-timeout   # 检出后继续跑
-./run-sdcshield.sh -T forever -t 600s -Y -e "eigen_svd*" -e "eigen_gemm*" -e "fma*" -e "zstd*" -e "zlib*" # 定向子集，检出率低于全套件轮转
+./run-sdcshield.sh -T forever -t 600s -Y -e "eigen_svd*" -e "eigen_gemm*" -e "fma*" -e "zstd*" -e "zlib*" # 定向子集，检出率低于全套件轮转（eigen 默认固定维度 300；需要旧内存自适应压测档时加 --auto-mdim）
 ./run-sdcshield.sh -t 60s -n 1 -e zstd19 # 单线程确定性口径（见「运行测试」）
 ```
 
@@ -345,7 +345,7 @@ done
 ./builddir/sdcshield -O openblas_dgemm.mdim=4096 -e openblas_dgemm -t 2h
 
 # 模式 E：单命令 knob 全谱（每个 -O 只作用于它前缀的测试，无前缀匹配的按默认参数跑
-#         ——多样性轮 + 参数扫谱二合一）
+#         ——多样性轮 + 参数扫谱二合一；eigen 无 -O 时默认固定 300，加 --auto-mdim 恢复自适应）
 ./builddir/sdcshield \
     -e openblas_dgemm,openblas_sgemm,openblas_zgemm,openblas_lu,sleef_neon,pocketfft_fft,zlib_isal,eigen_svd_cdouble_sve,ipsec_aes128_cbc_hmac_sha1_sse \
     -O openblas_dgemm.mdim=1024 -O openblas_dgemm.transab=1 -O openblas_dgemm.beta_permille=500 \
@@ -634,6 +634,7 @@ panic 记录达到 2 条（可以用 `generate_min_panics` 修改）时，FARRON
 ./builddir/sdcshield --dump-cpu-info                     # CPU + 特性 + 拓扑 + SVE/SME 向量长度(aarch64)
 ./builddir/sdcshield --on-crash=context -e selftest_sigsegv -vv   # 崩溃回溯
 ./builddir/sdcshield --fatal-skips ...                   # skip 也按致命处理（不静默吞掉）
+./builddir/sdcshield --auto-mdim -e eigen_svd_double     # eigen 恢复内存×时间联合自适应（默认固定维度 300）
 ```
 
 `--dump-cpu-info` 在 aarch64 额外输出 **SVE/SME 向量长度**（per-thread 运行量，与进程级 feature 位图独立，见 `docs/architecture.md`）。`scripts/run/` 狩猎脚本遵循**失败留证**口径：逐用例 `-o` 落盘 YAML + `--fatal-skips`，日志一律保留供事后审计——`exit_rc=0` 但日志含 `miscompare` 记为 `sdc_log`，不误报为 `pass`。
@@ -663,7 +664,9 @@ panic 记录达到 2 条（可以用 `generate_min_panics` 修改）时，FARRON
 
 当前支持 knob 的测试全集（越界行为：标注 clamp 的为告警取整/钳制，其余 fail-loudly）见 [docs/test-knobs.md](docs/test-knobs.md)——仍无 knob 的测试（`isal_crc*`×10 等）参数为编译期常量，其参数审查记录已随 31f6a99e 清理出库（git 历史 `31f6a99e^` 可取回）。
 
-**Eigen SVD**：`eigen_svd_cdouble` 跑在 NEON 后端；`eigen_svd_cdouble_sve` 跑在 SVE 向量后端（vendored Eigen 5.0.1 已补 `PacketXd`/`PacketXcd` double 与 complex<double> packet 全套）。Eigen packet 定宽、VLA 语言级不可编译，故全部 14 个走 Eigen 库的 SVE 用例——既有 2 个（`eigen_gemm_double_max_arm` GEMM 与 `eigen_svd_cdouble_sve` SVD）+ 2026-11-03 `feat/eigen-sve-unification` 新增 12 个（BDCSVD×4、JacobiSVD×4、GEMM×4，per-tier body 样板统一收敛于 `tests/cpu/eigen_svd/sandstone_eigen_sve_dispatch.h` dispatcher 框架）——payload 均**逐档各编一份**（128/256/512/1024 四档，独立 Eigen 命名空间 + `-msve-vector-bits=n`），dispatcher 运行时按框架 pin 后的**实际**档位函数指针分派；pin 不可用诚实 SKIP，读回不符 FAIL（`eigen_svd_bidiag_sve` 为自写 Householder 真 VLA 负载、不属此分派，已 2026-11-02 退役）。复数 SVD 1024 档自 2026-11-01（issue #410）启用——ptranspose scatter 修复链与 gem5 证据见[Eigen 测试内幕](docs/coding/eigen-tests-internals.md)。
+**Eigen 默认维度**：47 个 eigen 测试 ID 中除 `eigen_gemm_double_ab_split` 外的 46 个默认矩阵维度为**固定 300**（钳到各用例 `[lo, hi]`；`eigen_gemm_double_max_arm_sve2` 下限 1024 故默认实际 1024），`--auto-mdim` 启用内存×时间联合自适应；优先级链（`-O` / env > `--quick` > 固定 300 > `--auto-mdim`）与两个例外见 [docs/test-knobs.md](docs/test-knobs.md)。
+
+**Eigen SVD**：`eigen_svd_cdouble` 跑在 NEON 后端；`eigen_svd_cdouble_sve` 跑在 SVE 向量后端（vendored Eigen 5.0.1 已补 `PacketXd`/`PacketXcd` double 与 complex<double> packet 全套）。Eigen packet 定宽、VLA 语言级不可编译，故全部 14 个走 Eigen 库的 SVE 用例——既有 2 个（`eigen_gemm_double_max_arm` GEMM 与 `eigen_svd_cdouble_sve` SVD）+ 2026-11-03 `feat/eigen-sve-unification` 新增 12 个（BDCSVD×4、JacobiSVD×4、GEMM×4，per-tier body 样板统一收敛于 `tests/cpu/eigen_svd/sandstone_eigen_sve_dispatch.h` dispatcher 框架）——payload 均**逐档各编一份**（128/256/512/1024 四档，独立 Eigen 命名空间 + `-msve-vector-bits=n`），dispatcher 运行时按框架 pin 后的**实际**档位函数指针分派；pin 不可用诚实 SKIP，读回不符 FAIL（`eigen_svd_bidiag_sve` 为自写 Householder 真 VLA 负载、不属此分派，已 2026-11-02 退役）。复数 SVD 1024 档自 2026-11-01（issue #410）启用——ptranspose scatter 修复链与 gem5 证据见[Eigen 测试内幕](docs/coding/eigen-tests-internals.md)。eigen 用例默认矩阵维度为固定 300（钳到各用例区间），`--auto-mdim` 恢复内存×时间联合自适应；口径与优先级链见 [docs/test-knobs.md](docs/test-knobs.md)。
 
 ## 架构支持
 

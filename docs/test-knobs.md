@@ -19,15 +19,15 @@
 | `zstd` / `zstd_aaa` | `.level` / `.maxbuffersize` | 1..22 / 4096.. | 按变体 | 压缩级别 / 每迭代缓冲上限 |
 | `zstd1` / `zstd19` | `.maxbuffersize` | 4096.. | 按变体 | 每迭代缓冲上限（level 固定 1 / 19，无 level knob） |
 | `zlib` / `zlib1` / `zlib_aaa` | `.level` / `.maxbuffersize` | 1..9 / 按变体 | 按变体 | zlib 压缩级别 / 缓冲上限（`zlib1` level 固定 1 无 level knob；`zfuzz` 随机 level 无 knob；`zlib_check` 固定 level 1 无 knob；`zlib_isal` 见上行 0..3） |
-| `eigen_gemm_*`（NEON 家族，含 `_dump` 变体；`eigen_gemm_double_ab_split` 例外——该用例未注册任何 knob，显式 `-O …mdim` 会被静默忽略） | `.mdim` | 16..4096（float 变体 8192；clamp） | 内存自适应 | 矩阵维度（覆盖自适应选择） |
-| `eigen_gemm_double_max_arm` | `.mdim` | 1024..4096（clamp） | **按内存×时间联合自适应** | SVE GEMM 逐档变体的矩阵维度 |
-| `eigen_svd_cdouble_sve` | `.mdim` | 300..6000（clamp） | **按内存×时间联合自适应** | 强制矩阵维度（预期内存警告目前覆盖 SVD 模板族，本用例显式路径暂无警告——T11b 将统一路由） |
-| `eigen_svd{,_double,_double2,_fvectors}_sve` | `.mdim` | 64..2048（clamp） | **按内存×时间联合自适应** | SVE BDCSVD 系方阵维度（镜像各 NEON 原用例联合层参数口径） |
-| `eigen_svd_jacobi{,_double,_fvectors,_cdouble}_sve` | `.mdim` | 64..2048（clamp） | **按内存×时间联合自适应** | SVE JacobiSVD 系方阵维度（SKIP 级，`--quality=-1` 显式运行） |
-| `eigen_gemm_{float,double,cdouble}_dynamic_square_sve` / `eigen_gemm_double14_sve` | `.mdim` | 16..8192（float 8192，余 4096；clamp） | **按内存×时间联合自适应** | SVE GEMM 系方阵维度（镜像各 NEON 原用例） |
-| `eigen_svd{,_double,_double2,_fvectors,_cdouble,_cdouble_noavx512}`（NEON 家族） | `.mdim` | 64..2048（clamp） | **按内存×时间联合自适应** | NEON 后端 BDCSVD 系方阵维度（`_cdouble_noavx512` 为同负载的门控变体，x86 命名沿用） |
-| `eigen_svd_jacobi{,_double,_fvectors,_cdouble}`（NEON 家族） | `.mdim` | 64..2048（clamp） | **按内存×时间联合自适应** | NEON 后端 JacobiSVD 系方阵维度（SKIP 级，`--quality=-1` 显式运行） |
-| `eigen_sparse` | `.n` | 64..8192（clamp） | 自适应 | 稀疏 Cholesky 规模 |
+| `eigen_gemm_*`（NEON 家族，含 `_dump` 变体；`eigen_gemm_double_ab_split` 例外——该用例未注册任何 knob，显式 `-O …mdim` 会被静默忽略，默认维度仍 256、仅 `GEMM_K_DIM` env） | `.mdim` | 16..4096（float 变体 8192；clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | 矩阵维度（默认固定，`--auto-mdim` 恢复自适应选择） |
+| `eigen_gemm_double_max_arm` / `eigen_gemm_double_max_arm_sve2` | `.mdim` | 200..4096 / `_sve2` 1024..4096（clamp） | 固定 300（`_sve2` 钳到下限 1024）；`--auto-mdim` 启用内存×时间联合自适应 | SVE GEMM 逐档变体的矩阵维度 |
+| `eigen_svd_cdouble_sve`（含 `_sve2`） | `.mdim` | 300..6000（clamp） | 固定 300（=下限）；`--auto-mdim` 启用内存×时间联合自适应 | 强制矩阵维度（预期内存警告目前覆盖 SVD 模板族，本用例显式路径暂无警告——T11b 将统一路由） |
+| `eigen_svd{,_double,_double2,_fvectors}_sve`（含 `_sve2`） | `.mdim` | 64..2048（clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | SVE BDCSVD 系方阵维度（镜像各 NEON 原用例联合层参数口径） |
+| `eigen_svd_jacobi{,_double,_fvectors,_cdouble}_sve`（含 `_sve2`） | `.mdim` | 64..2048（clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | SVE JacobiSVD 系方阵维度（SKIP 级，`--quality=-1` 显式运行） |
+| `eigen_gemm_{float,double,cdouble}_dynamic_square_sve` / `eigen_gemm_double14_sve`（含 `_sve2`） | `.mdim` | 16..8192（float 8192，余 4096；clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | SVE GEMM 系方阵维度（镜像各 NEON 原用例） |
+| `eigen_svd{,_double,_double2,_fvectors,_cdouble,_cdouble_noavx512}`（NEON 家族） | `.mdim` | 64..2048（clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | NEON 后端 BDCSVD 系方阵维度（`_cdouble_noavx512` 为同负载的门控变体，x86 命名沿用） |
+| `eigen_svd_jacobi{,_double,_fvectors,_cdouble}`（NEON 家族） | `.mdim` | 64..2048（clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | NEON 后端 JacobiSVD 系方阵维度（SKIP 级，`--quality=-1` 显式运行） |
+| `eigen_sparse` | `.n` | 64..8192（clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | 稀疏 Cholesky 规模 |
 | `openssl_sha` / `openssl_sha3` | `.arena_bytes` | 1MiB..4GiB（clamp） | 内存自适应 | 哈希数据竞技场字节数（SHA-2 加法链 / Keccak 置换的工作集） |
 | `openssl_sm3sm4` | `.data_size` | 1024..（自适应上限，clamp） | 自适应 | SM3/SM4 载荷尺寸 |
 | `gather*` / `gatherscatter*` | `.data_size` | 按变体 | 自适应 | gather/scatter 工作集 |
@@ -72,3 +72,5 @@
 | `memcpy_rewr` / `memcpy_rewr_neon` | 环境变量 `SANDSTONE_STRATEGY_INDEX` / `SANDSTONE_STRATEGY_CONF` | 0..2 / conf 路径 | — | MPSC 策略选择（env 而非 `-O` 机制） |
 
 仍无 knob 的测试（`isal_crc*`×10 等）参数为编译期常量——参数审查记录的已知状态（该文档已随 31f6a99e 清理出库，git 历史 `31f6a99e^` 可取回）。
+
+> **Eigen 默认维度与 `--auto-mdim`（2027-01-01）**：47 个 eigen 测试 ID 中除 `eigen_gemm_double_ab_split` 外的 46 个，默认矩阵维度为**固定 300**（钳到各用例 `[lo, hi]`），门控为 `framework/sdc_stress_config.h::sdc_eigen_fixed_default_dim()`，命中时 `log_info` 一次 `[mdim 固定默认] <id>: <key>=<d>（--auto-mdim 启用内存自适应）`（`-vv --full-log` 可见）。优先级链（高→低）：显式 `-O <test>.mdim/n` / 配置文件 > env（`SDC_<TESTID>_<KNOB>`，含 dump 变体 legacy `GEMM_K_DIM`）> `--quick` 收缩到 lo（走既有自适应链内部行为，不被固定 300 顶大）> 固定默认 `clamp(300, lo, hi)` > `--auto-mdim` 启用内存×时间联合自适应（既有链，未改）。两例外：`eigen_gemm_double_ab_split` 完全不动（默认 256、仅 `GEMM_K_DIM` env、无自适应通道）；`eigen_gemm_double_max_arm_sve2` 合法域下限 1024 > 300，默认实际跑 1024（钳位）。固定默认不是显式通道（gemm per-file `*is_explicit` 保持 false，bad_alloc 可降档 300→16）；preinit 耦合用例（`eigen_gemm_double_max_arm{,_sve2}`、`eigen_svd_cdouble_sve{,2}`）的时长模型走显式档同构分支并回填 knob——SVD 默认档 `-n 1 -t 2000` 会被 `minimum_duration` 夹到 ~2154ms（`2×(243.4×(300/4400)³+1)` s，与 `-O …mdim=300` 逐值一致，`timeout=5×min+30s` 随之）。两架构都生效：x86-64 默认维度同步改 300（有意行为变更），x86-64 旧自适应链在 `--auto-mdim` 下逐字保留。

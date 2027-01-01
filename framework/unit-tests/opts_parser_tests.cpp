@@ -945,3 +945,27 @@ TEST(ProgramOptionsParser, positional_arguments_return_help)
         "Try 'foo-bar --help' for more information."
     });
 }
+
+TEST(ProgramOptionsParser, auto_mdim_flag)
+{
+    StreamBuffer sb;
+    ProgramOptions opts;
+    SandstoneApplicationConfig cfg{};
+    char* argv[] = { (char*)"foo-bar", (char*)"--auto-mdim", (char*)"--version" };
+    auto ret = opts.parse(3, argv, &cfg);
+    EXPECT_EQ(ret, EXIT_SUCCESS);
+    EXPECT_TRUE(cfg.auto_mdim);
+    sb.check_eq(EMPTY_STR);
+}
+
+TEST(ProgramOptionsParser, auto_mdim_default_off)
+{
+    StreamBuffer sb;
+    ProgramOptions opts;
+    SandstoneApplicationConfig cfg{};
+    char* argv[] = { (char*)"foo-bar", (char*)"--version" };
+    auto ret = opts.parse(2, argv, &cfg);
+    EXPECT_EQ(ret, EXIT_SUCCESS);
+    EXPECT_FALSE(cfg.auto_mdim);
+    sb.check_eq(EMPTY_STR);
+}

@@ -885,6 +885,11 @@ bool quick_run()
     return sApp->shmem && sApp->shmem->cfg.quick_run;
 }
 
+bool auto_mdim_enabled()
+{
+    return sApp->auto_mdim;
+}
+
 int device_count()
 {
     return sApp->device_count;

@@ -200,7 +200,31 @@ template <typename SVD, int Dim> struct EigenSVDTest
          * 并原值返回, 优先于 quick 收缩(与原调用方短路语义一致)。
          * [压力映射] 日志仍只打一次: -O 通道由 knob 早退的 cache-miss
          * 兜底查询发出, env 通道由早退块补查发出, 与迁移前调用方的
-         * 查询序列逐字等价。 */
+         * 查询序列逐字等价。
+         * 固定默认档(本门控): 未显式配置且非 quick/--auto-mdim 时由
+         * 调用方直接返回 300(钳位), 不进入本函数; 显式值仍在此早退并
+         * 保留 [内存越界]/[欠压力] 预期内存档位警告。 */
+        /* 固定默认档: 未显式配置且非 quick/--auto-mdim 时直接 300(钳位)。
+         * 显式值仍进联合层走 knob 早退, 保留 T11 [内存越界]/[欠压力] 警告。
+         * 仅固定默认档做预查询: quick/--auto-mdim 档完全跳过预查询, joint
+         * 层行为与门控引入前逐字等价(零漂移)。knob 走 clamped 缓存查询
+         * (日志/缓存语义不变); env 用 plain sdc_env_knob_int 静默存在性
+         * 探测——clamped 版每查必打 [压力映射], 而 joint 早退会补查 env,
+         * 预查询用 clamped 版会双发(sdc_stress_config.h「重查会重复打
+         * 日志」契约)。env 越界值由 joint 早退 clamp+告警(探测只判存在,
+         * env 存在即路由 joint——含 env=0, 值由 joint 早退 clamp/告警);
+         * ERANGE env 由 plain 版告警一次返回 0 → 固定默认档, joint 不进,
+         * 亦单发。 */
+        if (!sdc_quick_run() && !auto_mdim_enabled()) {
+            int64_t v = sdc_knob_int_clamped(test, "mdim", 0, lo, hi);
+            if (v == 0) {
+                int64_t envv = 0;
+                bool has_env = sdc_env_knob_int(test ? test->id : nullptr,
+                                                "mdim", &envv);
+                if (!has_env)
+                    return sdc_eigen_fixed_default_dim(test, "mdim", lo, hi);
+            }
+        }
         struct sdc_joint_args ja = {
             .lo = lo, .hi = hi,
             .fam = rss_family(),
@@ -249,6 +273,8 @@ template <typename SVD, int Dim> struct EigenSVDTest
                                      &v, lo, hi);
         if (v > 0)
             return (int)v;
+        if (int d = sdc_eigen_fixed_default_dim(test, "mdim", lo, hi))
+            return d;
         constexpr long kMaxSingleSolveMs = 2000;
         int mem_dim = sdc_auto_square_dim(bytes_per_elem, matrices_per_thread,
                                           rss_ratio, mem_fraction_permille,

@@ -63,6 +63,8 @@ static int gemm_mdim(struct test *test, bool *is_explicit)
         *is_explicit = true;    /* knob(-O/配置文件)/env 显式通道 */
         return (int)v;
     }
+    if (int d = sdc_eigen_fixed_default_dim(test, "mdim", 16, 4096))
+        return d;   /* 固定默认非显式: *is_explicit 保持 false, bad_alloc 可降档 */
 #if defined(__aarch64__) && defined(__linux__)
     /* 联合求解(T9)——但对本用例刻意不走 RSS 表: double14 的 run 循环
      * 每线程同时驻留 6 个矩阵(l_lhs/l_rhs/l_prod + 循环内 _x/_y/_prod,

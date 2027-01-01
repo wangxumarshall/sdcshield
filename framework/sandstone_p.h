@@ -303,6 +303,8 @@ struct SandstoneApplicationConfig {
 #endif
 
     bool fatal_skips = false;
+    // eigen 族内存自适应维度开关（--auto-mdim，默认关闭，固定维度 300）
+    bool auto_mdim = false;
 
     ForkMode fork_mode =
 #ifdef _WIN32

@@ -169,3 +169,37 @@ TEST(SdcJointDimSlice, NullArgsFailsLoudInsteadOfSilentZero)
 }
 
 #endif
+
+/* ------------------------------------------------------------------ */
+/* eigen 固定默认维度 helper(SDC_EIGEN_DEFAULT_MDIM / 门控)              */
+/*                                                                    */
+/* 本 TU 不链接 sandstone.cpp, quick_run()/auto_mdim_enabled() 在此提供 */
+/* 可拨测替身——与上方 log_message/thread_num dummy 同款(已核实          */
+/* unittests 无其他定义点)。                                           */
+/* ------------------------------------------------------------------ */
+static bool stub_quick_run = false;
+static bool stub_auto_mdim = false;
+bool quick_run() { return stub_quick_run; }
+bool auto_mdim_enabled() { return stub_auto_mdim; }
+
+TEST(SdcEigenDefaultMdim, clamps_to_bounds)
+{
+    EXPECT_EQ(sdc_eigen_default_mdim(16, 4096), 300);
+    EXPECT_EQ(sdc_eigen_default_mdim(64, 2048), 300);
+    EXPECT_EQ(sdc_eigen_default_mdim(1024, 4096), 1024);  /* max_arm_sve2 */
+    EXPECT_EQ(sdc_eigen_default_mdim(300, 6000), 300);    /* svd_cdouble_sve */
+    EXPECT_EQ(sdc_eigen_default_mdim(16, 256), 256);      /* hi < 300 */
+}
+
+TEST(SdcEigenFixedDefault, gate_matrix)
+{
+    struct test t{};
+    t.id = "unit";
+    stub_quick_run = false; stub_auto_mdim = false;
+    EXPECT_EQ(sdc_eigen_fixed_default_dim(&t, "mdim", 16, 4096), 300);
+    stub_auto_mdim = true;
+    EXPECT_EQ(sdc_eigen_fixed_default_dim(&t, "mdim", 16, 4096), 0);
+    stub_auto_mdim = false; stub_quick_run = true;
+    EXPECT_EQ(sdc_eigen_fixed_default_dim(&t, "mdim", 16, 4096), 0);
+    stub_quick_run = false;
+}

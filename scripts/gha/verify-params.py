@@ -81,14 +81,17 @@ CLOUD_DISABLE = ["mesh_upi*", "memcpy_rewr"]
 #   封顶 8192, cdouble-gemm 封顶 4096; prod_n1 的 openblas d/z/c gemm 同型)。
 #   统一 -O 钉 mdim=200 走 knob 早退完全旁路 sizing 与试解探针, 单迭代毫秒级,
 #   从根上消除该超时类。代价(有意): CI 上这些用例的压测强度降为 smoke 档,
-#   本地/自建 runner 不传 -O 仍自适应; openblas 的参数覆盖由本脚本 mdim 扫谱
-#   阶段(64/256/512, 不经 COMMON)独立承担。[欠压力] 警告是显式 knob 的框架
-#   诚实披露, 属预期日志噪声。
+#   本地/自建 runner 不传 -O 默认跑固定维度 300(2027-01-01 起 eigen 默认
+#   固定 300); openblas 的参数覆盖由本脚本 mdim 扫谱阶段(64/256/512, 不经
+#   COMMON)独立承担。[欠压力] 警告是显式 knob 的框架诚实披露, 属预期日志噪声。
 # 排除(勿加): SVE/SVE2 变体(eigen_*_sve/_sve2)——不钉的原因不是"不在运行集"
 #   (该旧前提已被证伪: N2 runner prod=653-643=+10 个 SVE2 PROD 配套, run
 #   43998000729 prod_n4 实测 10/10 自适应档 pass 未超 60s 预算——SVE 向量化
 #   内核远快于 NEON 基座, 观测到的挂死全集是非 SVE 矩阵基座用例, 已全钉),
 #   而是钉维会把它们在 N2 上的真实自适应压测面降为 smoke 档。
+#   (2027-01-01 起 eigen 默认固定 300: 未钉维变体的自适应面靠 COMMON 显式
+#   传 --auto-mdim 恢复, 与特性前行为逐字等价; 已钉的 NEON 基座用例显式
+#   -O 优先不受影响, 非 eigen 用例不消费该开关。)
 #   acl_gemm_sve 原先也被旧前提排除——它是真挂死: run 44011713221 的
 #   prod_n4 实测 -n4 超时 61s (adaptive .dim 未配置)。2026-11-17 补钉。
 #   eigen_gemm_double_max_arm 的下限已随 4c6297ab 放开(MDIM_MIN 1024→200),
@@ -290,8 +293,12 @@ def main():
     #   + MATRIX_DIM_PINS: 全部矩阵用例统一 -O 钉维(值=MATRIX_CI_DIM, 地板限
     #      例外见 MATRIX_DIM_PIN_OVERRIDES; 根因/清单依据见顶部注释与 plan 文档)
     #      —— COMMON 同时覆盖 all-quality(-n1) 与 all-PROD n1/4/8 两个超时现场。
+    #   + --auto-mdim: eigen 未显式钉维的 SVE/SVE2 变体在 2027-01-01 起默认
+    #      固定 300; CI 全局显式传回自适应开关, 保持与特性前逐字等价的真实
+    #      自适应压测面(非 eigen 用例不消费; 已钉 NEON 用例 -O 显式优先)。
     COMMON = ["-vvv", "--full-log", "--retest-on-failure=0", "--max-test-loop-count", "3",
-              "--timeout=60s", "--max-messages", "0", "--ignore-timeout"] + MATRIX_DIM_PINS
+              "--timeout=60s", "--max-messages", "0", "--ignore-timeout",
+              "--auto-mdim"] + MATRIX_DIM_PINS
     # 云 runner 拓扑缺失:mesh_upi_*/memcpy_rewr 需多 NUMA 真实硅,单 socket VM 挂死 → 排除
     CLOUD_DIS = []
     for pat in CLOUD_DISABLE:

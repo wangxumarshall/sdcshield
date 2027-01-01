@@ -98,6 +98,8 @@ static size_t sparse_n(struct test *test)
         sdc_env_knob_int_clamped("eigen_sparse", "n", &v, 64, 8192);
     if (v > 0)
         return (size_t)v;
+    if (int d = sdc_eigen_fixed_default_dim(test, "n", kCalibLo, 8192))
+        return (size_t)d;   /* 固定默认 lo=kCalibLo(64), hi=8192 → 300 */
     /* Sizing probe, shared by both arch branches below (检视 #43/#44,
      * verbatim from the pre-T8 chain). */
     auto probe = [](int n) {

@@ -38,6 +38,7 @@ enum {
     two_min_option,
     five_min_option,
 
+    auto_mdim_option,
     deviceset_option,
     disable_option,
     dump_cpu_info_option,
@@ -122,6 +123,7 @@ static struct option long_options[]  = {
     { "2min", no_argument, nullptr, two_min_option },
     { "5min", no_argument, nullptr, five_min_option },
     { "alpha", no_argument, nullptr, alpha_option },
+    { "auto-mdim", no_argument, nullptr, auto_mdim_option },
     { "beta", no_argument,  nullptr, beta_option },
     { "cpuset", required_argument, nullptr, deviceset_option },
     { "deviceset", required_argument, nullptr, deviceset_option },
@@ -226,6 +228,10 @@ void usage(char **argv)
 Common command-line options are:
  -F, --fatal-errors
      Stop execution after first failure; do not continue to run tests.
+ --auto-mdim
+     Enable memory-adaptive matrix dimensions for the Eigen test families
+     (default: fixed 300, clamped to each test's bounds). Explicit -O
+     <test>.mdim/n and environment overrides always take precedence.
  --fatal-skips
      Treat skipped tests as failures when computing the program exit status.
      Intended for automation/CI where a silently skipped test must not be
@@ -499,6 +505,7 @@ struct ProgramOptionsParser {
             case ignore_os_errors_option:
             case strict_runtime_option:
             case fatal_skips_option:
+            case auto_mdim_option:
             case force_test_time_option: /* overrides max and min duration specified by the test */
             case 'F':
             case ud_on_failure_option:
@@ -738,6 +745,9 @@ struct ProgramOptionsParser {
             /* do not override lower quality levels if they were requested */
             app_cfg->include_optional = true;
         }
+
+        /* assigned before the action endpoints return early (e.g. --version) */
+        app_cfg->auto_mdim = opts_map.contains(auto_mdim_option);
 
         // deviceset (before dump_cpu_info)
         if (opts_map.contains(deviceset_option)) {

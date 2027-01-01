@@ -91,8 +91,13 @@ for t in "${BENCH_TESTS[@]}"; do
     continue
   fi
   LOOP=$DEFAULT_LOOP
+  EXTRA=()
   case "$t" in
     zstd|zlib) LOOP=$LONG_LOOP ;;
+    # 2027-01-01 起 eigen 未显式钉维默认固定 300(--max-test-loop-count 2 的
+    # 跨 OS 墙钟数据点会退化为毫秒级噪声): 传 --auto-mdim 恢复特性前自适应
+    # 行为; 与 verify-params.py 的 COMMON 同逻辑。
+    eigen_gemm_double_dynamic_square) EXTRA+=(--auto-mdim) ;;
   esac
   YAML="$OUTDIR/$t.yaml"
   LOG="$OUTDIR/$t.log"
@@ -100,7 +105,7 @@ for t in "${BENCH_TESTS[@]}"; do
   # 每测试输出留档:进程级失败(loader 错误/被杀/崩溃前的部分输出)不再 >/dev/null 吞掉
   rc=0
   "$BIN" --max-test-loop-count "$LOOP" --retest-on-failure=0 --full-log \
-          -n 1 -e "$t" -o "$YAML" >"$LOG" 2>&1 || rc=$?
+          -n 1 -e "$t" ${EXTRA[@]+"${EXTRA[@]}"} -o "$YAML" >"$LOG" 2>&1 || rc=$?
   # 只取目标测试自己的 result/test-runtime:-e 单测运行会附带伴随段(mce_check),
   # 原 grep|head -1 取首个匹配依赖「目标段恰好在前」的隐式顺序。每个 "- test: "
   # 行都重置匹配状态:目标段缺字段/被截断时不跨段读伴随段(否则 RES/RT 会窃取

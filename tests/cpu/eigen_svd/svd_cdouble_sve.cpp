@@ -345,6 +345,16 @@ static int size_matrix_preinit(struct test *test)
      *     迭代——两档自此同模型, 差别只在 auto 取预算封顶、
      *     显式档逐字跟随 knob。 */
     int64_t knob = sdc_knob_or_env_clamped(test, "mdim", MDIM_MIN, MDIM_MAX);
+    /* 固定默认档与 child 恒同步(issue #352 契约): child 逐字采用
+     * clamp(300,MDIM_MIN,MDIM_MAX), 时长模型走显式档同构分支。
+     * --auto-mdim 时返回 0, knob 保持 0 → 原 auto 上界模型。
+     * --quick 时 preinit 早于 quick_run 置位(cfg.quick_run 只在
+     * run_one_test 置位), 此处 sdc_quick_run() 恒 false, 回填仍按
+     * clamp(300,MDIM_MIN,MDIM_MAX) 建模(走显式档分支写
+     * minimum_duration), child 才收缩到 lo——建模维度 ≥ child 维度,
+     * 过估方向安全(min 只抬高预算, 不重开 #352 误杀窗)。 */
+    if (knob == 0)
+        knob = sdc_eigen_fixed_default_dim(test, "mdim", MDIM_MIN, MDIM_MAX);
 
     double iter_s;
     if (knob > 0) {
@@ -490,6 +500,8 @@ static int sve_probe_and_init(struct test *test)
     int64_t knob = sdc_knob_or_env_clamped(test, "mdim", MDIM_MIN, MDIM_MAX);
     if (knob > 0) {
         dim = (int)knob;
+    } else if (int d = sdc_eigen_fixed_default_dim(test, "mdim", MDIM_MIN, MDIM_MAX)) {
+        dim = d;
     } else {
         struct sdc_joint_args ja = {
             .lo = MDIM_MIN, .hi = MDIM_MAX,

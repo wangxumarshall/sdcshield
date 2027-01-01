@@ -200,7 +200,16 @@ template <typename SVD, int Dim> struct EigenSVDTest
          * 并原值返回, 优先于 quick 收缩(与原调用方短路语义一致)。
          * [压力映射] 日志仍只打一次: -O 通道由 knob 早退的 cache-miss
          * 兜底查询发出, env 通道由早退块补查发出, 与迁移前调用方的
-         * 查询序列逐字等价。 */
+         * 查询序列逐字等价。
+         * 固定默认档(本门控): 未显式配置且非 quick/--auto-mdim 时由
+         * 调用方直接返回 300(钳位), 不进入本函数; 显式值仍在此早退并
+         * 保留 [内存越界]/[欠压力] 预期内存档位警告。 */
+        /* 固定默认档: 未显式配置且非 quick/--auto-mdim 时直接 300(钳位)。
+         * 显式值仍进联合层走 knob 早退, 保留 T11 [内存越界]/[欠压力] 警告。 */
+        if (sdc_knob_or_env_clamped(test, "mdim", lo, hi) == 0) {
+            if (int d = sdc_eigen_fixed_default_dim(test, "mdim", lo, hi))
+                return d;
+        }
         struct sdc_joint_args ja = {
             .lo = lo, .hi = hi,
             .fam = rss_family(),
@@ -249,6 +258,8 @@ template <typename SVD, int Dim> struct EigenSVDTest
                                      &v, lo, hi);
         if (v > 0)
             return (int)v;
+        if (int d = sdc_eigen_fixed_default_dim(test, "mdim", lo, hi))
+            return d;
         constexpr long kMaxSingleSolveMs = 2000;
         int mem_dim = sdc_auto_square_dim(bytes_per_elem, matrices_per_thread,
                                           rss_ratio, mem_fraction_permille,

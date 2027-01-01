@@ -50,4 +50,14 @@ if [ "$inject_C" = 1 ]; then
     set -- -C builddir "$@"
 fi
 
-exec ninja "$@"
+ninja "$@"
+
+# 新增/修改测试源码后自动刷新随包清单；sdc_detect.sh 只读清单，因此脚本
+# 本身无需按用例名单改写。SDC_SKIP_MANIFEST_UPDATE=1 可跳过（例如 CI 只
+# 构建且由 lint 的 --check 负责校验）。
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "${SDC_SKIP_MANIFEST_UPDATE:-0}" != 1 ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/run/gen_sdc_detect_manifest.py"
+else
+    echo "scripts/build.sh: 跳过 sdc_detect 清单刷新（SDC_SKIP_MANIFEST_UPDATE=1 或无 python3）" >&2
+fi

@@ -34,7 +34,10 @@ EXCLUDE_DIRS = (
 )
 SCAN_DIRS = (ROOT / "tests", ROOT / "sdc-fuzzing/adaptive")
 
-HEADER = "# id\tfamily\trequires\tmin_vl_bits\tquality\tarch\tkind\tdecls\tfile\tline"
+HEADER = "# id\tfamily\trequires\tmin_vl_bits\tquality\tarch\tkind\tcombos\tdecls\tfile\tline"
+
+COMBO_RE = re.compile(r"#\s*define\s+[A-Za-z0-9_]*COMBO_COUNT\s+([0-9]+)")
+LOCAL_INCLUDE_RE = re.compile(r'#\s*include\s+"([^"]+)"')
 
 # Library-mediated NEON families: the test body itself does not call NEON
 # intrinsics, but the library it feeds uses NEON kernels. Matched by id.
@@ -239,6 +242,18 @@ def parse_quality(seg: str) -> int:
     return 0
 
 
+def find_combos(path: pathlib.Path, masked: str) -> int:
+    """Return the adaptive combo count defined by the test or its local headers."""
+    values = {int(m.group(1)) for m in COMBO_RE.finditer(masked)}
+    if not values:
+        for inc in LOCAL_INCLUDE_RE.findall(masked):
+            cand = path.parent / inc
+            if cand.exists():
+                hdr = mask_comments(cand.read_text(encoding="utf-8", errors="replace"))
+                values.update(int(m.group(1)) for m in COMBO_RE.finditer(hdr))
+    return max(values) if values else 0
+
+
 def neon_hit(text: str):
     """Return the first NEON criterion matched, or None."""
     body = strip_includes(text)
@@ -356,6 +371,7 @@ def collect_declarations():
             masked = mask_comments(raw)
             archs = arch_at_lines(masked)
             neon = neon_hit(masked)
+            combos = find_combos(path, masked)
 
             # Literal DECLARE_TEST / DECLARE_MANUAL_TEST occurrences.
             for m in TEST_RE.finditer(masked):
@@ -398,6 +414,7 @@ def collect_declarations():
                         "file": rel,
                         "line": line,
                         "neon": neon,
+                        "combos": combos,
                     }
                 )
 
@@ -437,6 +454,7 @@ def collect_declarations():
                             "file": rel,
                             "line": line,
                             "neon": neon,
+                            "combos": combos,
                         }
                     )
     return decls, macro_templates, unexpanded
@@ -481,6 +499,7 @@ def merge_declarations(decls):
                 "quality": preferred["quality"],
                 "arch": arch,
                 "kind": "manual" if any(d["manual"] for d in group) else "test",
+                "combos": max(d["combos"] for d in group),
                 "decls": len(group),
                 "file": preferred["file"],
                 "line": preferred["line"],
@@ -504,6 +523,7 @@ def render(rows) -> str:
                     "quality",
                     "arch",
                     "kind",
+                    "combos",
                     "decls",
                     "file",
                     "line",

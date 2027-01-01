@@ -78,6 +78,39 @@ static inline bool sdc_quick_run(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* eigen 族固定默认维度                                                */
+/* ------------------------------------------------------------------ */
+
+/* 纯钳位: eigen 族固定默认维度 300, 钳到调用方 [lo,hi]。 */
+static constexpr int SDC_EIGEN_DEFAULT_MDIM = 300;
+
+static inline int sdc_eigen_default_mdim(int lo, int hi)
+{
+    int d = SDC_EIGEN_DEFAULT_MDIM;
+    if (d < lo) d = lo;
+    if (d > hi) d = hi;
+    return d;
+}
+
+/* 门控: quick 模式或 --auto-mdim 时返回 0(调用方继续现有自适应链);
+ * 否则返回 clamp(300,lo,hi) 并 log_info 一次([mdim 固定默认] …)。
+ * 调用方须先完成显式 knob/env 解析, 显式值不走本函数。
+ * 优先级链(高→低): 显式 -O knob / 配置文件 / SDC_<TESTID>_<KNOB> env
+ * (调用方先行解析, 命中即短路, 不经本函数) > 本固定默认 300(钳位) >
+ * quick/--auto-mdim 放行(返回 0)后的既有内存自适应链。 */
+static inline int sdc_eigen_fixed_default_dim(struct test *test,
+                                              const char *key,
+                                              int lo, int hi)
+{
+    if (sdc_quick_run() || auto_mdim_enabled())
+        return 0;
+    int d = sdc_eigen_default_mdim(lo, hi);
+    log_info("[mdim 固定默认] %s: %s=%d（--auto-mdim 启用内存自适应）",
+             test ? test->id : "?", key, d);
+    return d;
+}
+
+/* ------------------------------------------------------------------ */
 /* 环境探测: 物理内存 / CPU 数                                         */
 /* ------------------------------------------------------------------ */
 

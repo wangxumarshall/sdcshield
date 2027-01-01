@@ -59,6 +59,8 @@ static int eigen_svd_jacobi_sve_init(struct test *test)
                                  MDIM_MIN, MDIM_MAX);
     if (knob > 0) {
         dim = (int)knob;
+    } else if (int d = sdc_eigen_fixed_default_dim(test, "mdim", MDIM_MIN, MDIM_MAX)) {
+        dim = d;
     } else {
         struct sdc_joint_args ja = {
             .lo = MDIM_MIN, .hi = MDIM_MAX,

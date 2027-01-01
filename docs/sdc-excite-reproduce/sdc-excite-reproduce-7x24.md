@@ -669,7 +669,7 @@ BMC 传感器名称因固件版本而变化，采集器同时保留 `raw_name`�
 | 边际缺陷对 V/F/输入组合敏感 | 满载电压跌落实测 -0.02V 被监控捕获；di/dt 负载阶跃；seed 逐片轮换。**V/F 直接扫描两机均不可用**（§7.4）→ 以并发档（不同电流拉载/droop）+ 全核自升温补偿（81 机六杠杆之"电气代理"） |
 | execution-context 敏感（一条 no-op 改变触发率） | **全部 PROD 用例轮转**而非精选套件；每日随机序破顺序依赖 |
 | 工作集谱系区分缺陷部位（核/缓存/互联/内存） | mdim 64→2048、nelems 3 档、ipsec datasize 3 档、memcpy 三策略 |
-| 检测三多样性〔通用〕：时间多样性（同操作重复比对）× 拓扑多样性（同一计算在不同核执行交叉比对）× 实现多样性（不同实现交叉验证），外加可逆变换往返 | TEST_LOOP 重复比对=时间维（框架内建）；逐核/逐簇/逐域隔离台账（L5-⑤）=拓扑维；stress-ng --verify + 多库同操作（OpenBLAS/ACL GEMM）=实现维；openssl_sha/ipsec*/isal_igzip/zstd* 为天然往返用例 |
+| 检测三多样性〔通用〕：时间多样性（同操作重复比对）× 拓扑多样性（同一计算在不同核执行交叉比对）× 实现多样性（不同实现交叉验证），外加可逆变换往返 | TEST_LOOP 重复比对=时间维（框架内建）；逐核/逐簇/逐域隔离台账（L5-⑤）=拓扑维；stress-ng --verify + 多库同操作（OpenBLAS/ACL GEMM）=实现维；openssl_sha/ipsec*/zlib_isal/zstd* 为天然往返用例 |
 | seed 双档（fracturing 轮换 vs 固定轨迹） | 广域扫 fracturing 自动轮换 + 驻留档 `--max-test-loop-count=0` 固定 seed |
 | SDC 与崩溃可同源混发（同一缺陷时而 SDC、时而 crash/abort） | 失败信号双通道把 crash 与 fail 同一取证管线（§7.9 + §11.8） |
 
@@ -781,7 +781,7 @@ profile 在启动前解析成不可变的 `resolved-profile.yaml`，保存 CPU �
 | L1 冷机首轮 | 45 用例代表集 30min；新板入役首轮扩展为逐检测域单组件基线（每域 60–120s 全核，约 2–4h）〔通用〕，此后退化为每日冷机锚定 | 冷态对照基线 |
 | L2 谱系扫档 | GEMM mdim 64/256/512/1024(+2048@n64) ×4 变体、transab 0-3+β、SLEEF nelems 3 档、FFT n 4 值、igzip level 0-3、crypto/LU、ipsec datasize 1K/64K/16M、memcpy 三策略 | **工作集谱系 L1→L2→LLC→DRAM→跨 NUMA**（归因维度） |
 | L3 多样性轮转 | 全部 PROD 用例 `-T 6h -t 60s --strict-runtime` 固定序 + 2h 随机序 + eigen `-n 1` | **负载多样性**（context 敏感性）+ 全核耦合热 |
-| L5 专项轮换 | ① di/dt：空载 30s+满载突发×6（纯负载阶跃，governor 恒 performance）② 热激发：预热至 85-90°C 带再跑目标 ③ 跨 NUMA+大 mdim ④ 逐 NUMA 域隔离（sysfs cpulist 逗号集）⑤ **逐簇/逐核健康台账**〔通用〕：`--cpuset` 逐簇（CCX/域内逐核）各 30–60min 高检出套件（示例：`openblas_{d,s,z}gemm,sleef_neon,pocketfft_fft,isal_igzip,zstd19,openssl_sha,fma*,cachebounce,lock*,atomic_simd_*,memcpy_rewr`，按本机 `--list-tests` 裁剪）；128 核全逐核需 64h+，常规取簇粒度，逐核粒度留给事件定位（§8.5）⑥〔v2〕**核上下线专项**：冷核上线冲击 + 半核重塑（§7.4.4） | **温度角落 / 供电瞬态 / 拓扑隔离 / 逐核健康基线 / 上下线边际** |
+| L5 专项轮换 | ① di/dt：空载 30s+满载突发×6（纯负载阶跃，governor 恒 performance）② 热激发：预热至 85-90°C 带再跑目标 ③ 跨 NUMA+大 mdim ④ 逐 NUMA 域隔离（sysfs cpulist 逗号集）⑤ **逐簇/逐核健康台账**〔通用〕：`--cpuset` 逐簇（CCX/域内逐核）各 30–60min 高检出套件（示例：`openblas_{d,s,z}gemm,sleef_neon,pocketfft_fft,zlib_isal,zstd19,openssl_sha,fma*,cachebounce,lock*,atomic_simd_*,memcpy_rewr`，按本机 `--list-tests` 裁剪）；128 核全逐核需 64h+，常规取簇粒度，逐核粒度留给事件定位（§8.5）⑥〔v2〕**核上下线专项**：冷核上线冲击 + 半核重塑（§7.4.4） | **温度角落 / 供电瞬态 / 拓扑隔离 / 逐核健康基线 / 上下线边际** |
 | L4 深驻留 | 事件测试优先，否则五默认对象 ×2h，`--max-test-loop-count=0` | **单模式统计深度**（长尾） |
 | 补充层 | stress-ng --verify 小时轮转（matrix/fma/vecfp/qsort/radixsort…）于保留核 | 交叉实现检测 |
 
@@ -1757,7 +1757,7 @@ Preflight 有关键项失败则拒绝启动，不允许用环境变量静默跳�
 | `-O openblas_lu.n=N` | LU 分解尺寸 16..2048 |
 | `-O sleef_neon.nelems=N` | 每函数族元素数 128..262144（4 的倍数，默认 1024），足迹 L1→6MB |
 | `-O pocketfft_fft.n=N` | FFT 点数：pow2 / 4099 等质数（Bluestein）/ 6144、10000 混合 radix |
-| `-O isal_igzip.level=0..3` | deflate 级别，压不同 match-finder 数据结构 |
+| `-O zlib_isal.level=0..3` | deflate 级别，压不同 match-finder 数据结构 |
 | `-O zstd*.level=1..22` / `.maxbuffersize=N` | 压缩级别与缓冲上限 |
 | `-O ipsec_*.datasize=N` | 密码载荷 1024..64MB（16 倍数）：AES/SHA 数据路径 L1→DRAM 全扫（46 个 ipsec 用例均支持） |
 | `-O random_access_sweep.size_mb/mode/valmode` | 内存 8..512MiB / SEQ 模式 / PATTERN|SPECIALS 数值模式 |

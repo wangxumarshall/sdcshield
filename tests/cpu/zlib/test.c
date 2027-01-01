@@ -160,11 +160,6 @@ static int zlib_init(struct test *test)
     return zlib_init_common(test, -6);  // negative to allow override
 }
 
-static int zlib9_init(struct test *test)
-{
-    return zlib_init_common(test, 6);
-}
-
 static int zlib_aaa_init(struct test *test)
 {
     return zlib_init_common(test, -9);  // negative to allow override
@@ -214,10 +209,3 @@ DECLARE_TEST(zlib, "Zlib compression test -  Zlib compression and decompression 
         .fracture_loop_count = 3,
 END_DECLARE_TEST
 
-DECLARE_TEST(zlib9, "Zlib compression test -  Zlib compression and decompression with random data (level 9)")
-        .quality_level = TEST_QUALITY_PROD,
-        .test_init = zlib9_init,
-        .test_run = zlib_run_common,
-        .desired_duration = 2000,
-        .fracture_loop_count = 3,
-END_DECLARE_TEST

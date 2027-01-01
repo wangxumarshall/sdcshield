@@ -5,7 +5,7 @@
  * Copyright 2026 ISCAS.
  * SPDX-License-Identifier: Apache-2.0
  *
- * @test @b isal_igzip
+ * @test @b zlib_isal
  * @parblock
  * Compression round-trip via isa-l igzip (stateless deflate -> inflate ->
  * byte-compare). Match search (data-dependent branches) + high-density
@@ -16,7 +16,7 @@
  * a fixed-input re-compression must reproduce the identical deflate stream
  * (determinism check on the compressor's data path).
  *
- * Compression level knob: -O isal_igzip.level=N, valid 0..3, default 1.
+ * Compression level knob: -O zlib_isal.level=N, valid 0..3, default 1.
  * The four levels are four different match-finder data structures inside
  * isa-l — 0: static Huffman, no match search; 1: basic hash chain; 2:
  * deeper hash history (IGZIP_LVL2_HASH_SIZE); 3: hash map + long match —
@@ -88,7 +88,7 @@ static thread_local uint8_t *comp = nullptr;
 static thread_local uint8_t *decomp = nullptr;
 static thread_local uint8_t *level_buf = nullptr;
 
-static int isal_igzip_init(struct test *test)
+static int zlib_isal_init(struct test *test)
 {
     auto d = new(igzip_test_data);
     test->data = d;
@@ -105,7 +105,7 @@ static int isal_igzip_init(struct test *test)
     uint32_t lb_size = level_buf_size(d->level);
     d->level_buf  = lb_size ? (uint8_t *)malloc(lb_size) : nullptr;
     if (!d->input || !d->comp_golden || (lb_size && !d->level_buf)) {
-        report_fail_msg("OOM in isal_igzip init");
+        report_fail_msg("OOM in zlib_isal init");
     }
     /* High-entropy random input PLUS compressible structure: alternate
      * random blocks with short-period pattern blocks so the match finder
@@ -145,7 +145,7 @@ static int isal_igzip_init(struct test *test)
     return EXIT_SUCCESS;
 }
 
-static int isal_igzip_run(struct test *test, int cpu)
+static int zlib_isal_run(struct test *test, int cpu)
 {
     (void)cpu;
     auto d = CAST(test->data);
@@ -209,7 +209,7 @@ static int isal_igzip_run(struct test *test, int cpu)
     return EXIT_SUCCESS;
 }
 
-static int isal_igzip_cleanup(struct test *test)
+static int zlib_isal_cleanup(struct test *test)
 {
     auto d = CAST(test->data);
     free(d->input); free(d->comp_golden); free(d->level_buf);
@@ -217,11 +217,11 @@ static int isal_igzip_cleanup(struct test *test)
     return EXIT_SUCCESS;
 }
 
-DECLARE_TEST(isal_igzip, "isa-l igzip deflate/inflate round-trip SDC stress (level knob -O isal_igzip.level=0..3, default 1: four match-finder data-structure phases — static-Huffman / hash chain / deep hash history / hash map + long match)")
+DECLARE_TEST(zlib_isal, "isa-l igzip deflate/inflate round-trip SDC stress (level knob -O zlib_isal.level=0..3, default 1: four match-finder data-structure phases — static-Huffman / hash chain / deep hash history / hash map + long match)")
   .groups = DECLARE_TEST_GROUPS(&group_compression),
-  .test_init = isal_igzip_init,
-  .test_run = isal_igzip_run,
-  .test_cleanup = isal_igzip_cleanup,
+  .test_init = zlib_isal_init,
+  .test_run = zlib_isal_run,
+  .test_cleanup = zlib_isal_cleanup,
   .fracture_loop_count = 4,
   .quality_level = TEST_QUALITY_PROD,
 END_DECLARE_TEST

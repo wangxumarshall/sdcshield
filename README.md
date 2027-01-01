@@ -255,7 +255,7 @@ SDCShield 的检测结论必须可信，因此仓库把「质量保障」做成�
 
 ### GitHub Actions 每日多 OS 自动验证（`.github/workflows/multi-os-verify.yml`）
 
-CI 哨兵（与上节 `release-all.sh` 发布链路互补）：每天 UTC 04:00（北京时间 12:00）自动触发 + 手动 `workflow_dispatch`；15 个镜像 × 15 job 并行（openEuler 20.03/22.03/24.03 × LTS+SP1~SP4，运行在 `ubuntu-24.04-arm` 托管 aarch64 runner 的 ghcr.io 构建镜像内）。每 job 构建后由 `scripts/gha/verify-params.py` 做全量用例 × 全量参数功能测试（`--quality=-1` 全覆盖、`-n 1/4/8` 三档、openblas `mdim` 扫谱、selftests 正负集），`benchmark.sh` 采跨 OS 基准，`report` job 汇总 15 份结果成「用例 × 版本」矩阵。零执行与全 skip 两层判定：任一阶段连一条结果记录都没有即按失败处理，不静默放过坏门；`all-quality` 阶段允许只有 skip 记录的通过（仍需 `seeds>0` 证据），并发档与 `mdim` 档要求至少 1 个 `pass`（全 skip 判 FAIL）。镜像需先推到 `ghcr.io/wangxumarshall/sdcshield-offline`。详见 [multi-version-build-deploy.md](docs/build-deploy-pr-ci/multi-version-build-deploy.md) 与 [scripts/gha/README.md](scripts/gha/README.md)。
+CI 哨兵（与上节 `release-all.sh` 发布链路互补）：每天 UTC 04:00（北京时间 12:00）自动触发 + 手动 `workflow_dispatch`；15 job 并行（openEuler 20.03/22.03/24.03 × LTS+SP1~SP4，在 `ubuntu-24.04-arm` 托管 aarch64 runner 上现场重建离线镜像，再于 `docker run` 内执行）。每 job 构建后由 `scripts/gha/verify-params.py` 做全量用例 × 全量参数功能测试（`--quality=-1` 全覆盖、`-n 1/4/8` 三档、openblas `mdim` 扫谱、selftests 正负集），`benchmark.sh` 采跨 OS 基准，`report` job 汇总 15 份结果成「用例 × 版本」矩阵。零执行与全 skip 两层判定：任一阶段连一条结果记录都没有即按失败处理，不静默放过坏门；`all-quality` 阶段允许只有 skip 记录的通过（仍需 `seeds>0` 证据），并发档与 `mdim` 档要求至少 1 个 `pass`（全 skip 判 FAIL）。镜像不取自 ghcr.io：每 job 按 `.gitmodules` 钉住的 RPM 子模块稀疏取本 SP 的 RPM，用 `scripts/offline-build/images/Containerfile.template` 现场构建（约 1 分钟），不依赖 PAT 或 package 访问授权。详见 [multi-version-build-deploy.md](docs/build-deploy-pr-ci/multi-version-build-deploy.md) 与 [scripts/gha/README.md](scripts/gha/README.md)。
 
 ### PR CI 门禁、安全扫描与基准趋势
 

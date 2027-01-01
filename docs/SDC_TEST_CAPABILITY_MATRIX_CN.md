@@ -28,7 +28,7 @@
 | 算术/大整数 | 17 | adcx_adox_interleaved、gmp_bignum、aor_math、crt_builtins | 4.5ms – 296.0s | 进位/溢出链（adcx/adox）、GMP 大整数乘加、CRT builtins、Arm Optimized Routines；独立标量重算 golden（gmp 对称注入加固 H13） | ⑤×17 |
 | ALU 算术压力（stress 族） | 3 | stress_fma、stress_sub、stress_xor | 667.4–669.1ms | 全核 stress_fma/sub/xor 纯 ALU 压力；每轮重算比对 | ①×3 |
 | CRC 校验 | 15 | crc32、isal_crc64_iso5、zpclmul64_3way_fold | 5.4–10.7ms | crc32 指令 + isa-l CRC32/CRC64 各标准 + zlib PCLMUL 折叠；KAT 标准向量（zpclmul 常数翻转曾被 KAT 检出） | ⑤×15 |
-| 压缩 | 10 | zstd19、zlib9、isal_igzip、zfuzz | 25.0ms – 2.2s | zlib/zstd 压缩-解压往返 + isa-l deflate/inflate；往返逐字节 memcmp | ⑤×10 |
+| 压缩 | 11 | zstd19、zlib9、isal_igzip、zfuzz、zlib_check | 25.0ms – 2.2s | zlib/zstd 压缩-解压往返 + isa-l deflate/inflate；往返逐字节 memcmp；zlib_check 为压缩流逐字节 golden（非往返） | ⑤×11 |
 | 哈希摘要（OpenSSL） | 3 | openssl_sha、openssl_sha3、openssl_sm3sm4 | 111.9ms – 11.4s | SHA-2 加法链、SHA-3/Keccak、SM3/SM4 国密通路 vs 标准向量 | ⑤×3 |
 | IPSec/密码（NEON） | 46 | ipsec_aes256_cbc_sha2_256_avx、ipsec_aes128_gcm_*、ipsec_3des_docsis_* | 401.2ms – 2.3s | OpenSSL EVP 全家（AES-CBC/CTR/GCM/CMAC/XCBC + HMAC）；每迭代重掷明文 + 同源重算三/四重逐字节 memcmp | ⑤×46 |
 | IPSec/密码（SVE） | 24 | ipsec_*_sve 多流 HMAC 17 件、ipsec_*_sve_wide EVP 7 件 | 7 可见件实测 SKIP（SVE 编译门）；17 例隐藏无实测 | 同族 SVE 臂 + 17 件多流 HMAC（流数=lane 数，gem5-fi 四档 16-run 字节级实证） | ④×17 ⑤×7 |
@@ -441,7 +441,7 @@
 | `zpclmul` | PROD | ≈10.0 ms × 200 轮 | 加密扩展 PMULL CRC 折叠（4 累加器主环+3 级 fold-down+部分向量尾折+Barrett 归约；libdeflate crc32_arm_pmullx4 结构）→KAT 自检门先于随机环（"123456789"→0xCBF43926 + 135B 尾折向量，双 KAT 交叉 zlib）+ hw PMULL vs zlib 字节切片软件 crc32() golden + 输入 store→reload memcmp；无注入自检 | ⑤无记录（repro CRC 域归此）；c181ec6a：原实现调 zlib crc32 后丢弃 vaddq_u8 结果（假 CRC B2-001，永不可失败）→真折叠；提交验证含人工翻转折叠常数→双件 KAT 失败（一次性检出能力实证）；d21dd1cb 关 PR #244 检视项 | 与 zpclmul_rep 共享 crc32_pmull_fold.h（常数取自 libdeflate gen-crc32-consts.py）；随机长度 [16,4096] 保双折叠分支可达；zlib API↔raw 域两次取反包装 |
 | `zpclmul_rep` | PROD | ≈10.7 ms × 187 轮 | bulk memcpy（x86 REP MOVS 的 ARM64 类比）+ PMULL CRC 折叠→同 zpclmul（KAT 门 + zlib golden 对原始数据 + store/reload memcmp）——拷贝或折叠任一损坏均现形；无注入自检 | ⑤无记录；同 zpclmul（c181ec6a 常数翻转双件 KAT 失败验证；d21dd1cb） | golden 对原始数据、DUT 对副本算——单比较覆盖拷贝+折叠两缺陷面 |
 
-### 2.15 压缩（10 例）
+### 2.15 压缩（11 例）
 
 | 用例 | 质量/门控 | 单轮执行时间（轮次） | SDC 检测能力 | 复现/验证 | 备注 |
 |---|---|---|---|---|---|
@@ -451,6 +451,7 @@
 | `zlib1` | PROD | ≈401.0 ms × 5 轮 | zlib deflate level 1（快速路径）+ inflate→同 zlib：解压输出逐字节 memcmp_or_fail；无注入自检 | ⑤无记录；Intel 原件逐字保留 | level 传正值=固定不可 knob 覆盖（与 zlib 的差异点） |
 | `zlib9` | PROD | ≈425.9 ms × 5 轮 | zlib deflate level 6（与 zlib 同级）+ inflate→同 zlib：解压输出逐字节 memcmp_or_fail；无注入自检 | ⑤无记录；名实不符系 Intel 原件自带（91e4fc86 考古：zlib9_init 传 6，非移植引入） | 怪癖：DECLARE 描述「level 9」但 init 传 6——行为与 zlib 等价仅缺 level knob；且是四件中唯一缺 .groups 行（上游原样） |
 | `zlib_aaa` | PROD | 2048 ms（单轮） | zlib deflate 高冗余匹配路径（长匹配串）+ inflate→解压输出 vs 原缓冲逐字节 memcmp_or_fail；无注入自检 | ⑤无记录；Intel 原件逐字保留 | 潜在怪癖：zcheck 固定用 BUF_MAX 4MiB 而 maxbuffersize knob 只控分配——knob 调小于 4MiB 会堆越读（默认等值无恙）；显式 level 走 knob（init 传 -9） |
+| `zlib_check` | PROD | ≈4–6 ms/轮 × 10 s 满窗（目标 >1682 轮） | zlib level-1 deflate **压缩流**逐字节 golden（非往返）：849999 B 合成标识符文本（512 词表 ident_%04x_%05x、50000 token 空格连接，框架 RNG）每轮重压缩 vs init golden 流；init 双自检（deflateReset 复用流复现 fresh-init golden + inflate 还原输入）；失败冷路径输出 xor 直方图/翻转方向(0→1/1→0/mixed)/offset-mod-8 指纹 + 框架 miscompare dump | 源自 dslog/cpu142 现场复现脚本（单核 10 s 1682 轮、11.4%/轮命中）；C++ deflateReset 复用流 + thread_local 缓冲消除 Python 每轮开销，10 s 轮数门槛 >1682 | 同源 golden 盲区（T3）与现场脚本一致；desired_duration=10000、fracture_loop_count=-1 满窗连续（规避 T5 碎片化）；zlib 窗口 15（非 gzip 15+16）；无 knob |
 | `zstd` | PROD | ≈730.6 ms × 3 轮 | zstd ZSTD_compress 单发 API level 3（aarch64 库内优化路径）+ ZSTD_decompress→解压尺寸 memcmp(&backsz,&bufsz,1)——长度仅比 1 字节（低 8 位，小端怪癖）+ 解压数据逐字节 memcmp_or_fail；无注入自检 | ⑤无记录；Intel 原件（91e4fc86） | 四件中唯一带 test_flag_ignore_memory_use 旗标（32MiB/轮不计内存预算）；尺寸规则：默认级全量、非默认 ÷4、>12 级再 ÷4（历史遗留） |
 | `zstd1` | PROD | ≈167.2 ms × 12 轮 | zstd ZSTD_compress level 1 + ZSTD_decompress→同 zstd：尺寸 1 字节 memcmp + 数据逐字节 memcmp_or_fail；无注入自检 | ⑤无记录；Intel 原件 | level 1 无 level knob（README 485 确认）；尺寸=32MiB/4 |
 | `zstd19` | PROD | ≈1185.6 ms × 2 轮 | zstd ZSTD_compress level 19（最深匹配/熵编码路径）+ ZSTD_decompress→同 zstd：尺寸 1 字节 memcmp + 数据逐字节 memcmp_or_fail；无注入自检 | ⑤无记录（仅功能验证）；本仓标准回归腿（CLAUDE.md rule 2c：-e zstd19 -t 2000 -n 1 → exit pass；README 142/437）；cn23154 2026-09-28 回归 pass（README 182） | level 19 无 level knob；尺寸=32MiB/4/4=2MiB |

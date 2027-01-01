@@ -817,6 +817,7 @@ tests_set_base.add(
     if_true : files(
         'zlib/fuzz.c',
         'zlib/test.c',
+        'zlib/zlib_check.cpp',
     )
 )
 

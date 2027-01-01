@@ -24,33 +24,43 @@ SDCShield 的检测结论必须可信，因此仓库把「质量保障」做成�
 **源码树（推荐）**：
 
 ```bash
-bash scripts/run/sdc_detect.sh
+bash scripts/run/sdc_detect.sh 920
 ```
 
-**预构建二进制**（仅限 2026-10-09 后由 `scripts/offline-build/package-built-artifacts.sh` 打包、随包 `sdc_detect.sh` 的版本——`detect` 子命令自动调用；进入目录见下节「直接运行预构建二进制」）：
+**预构建二进制**（CI built、本地 `built/`、现场 tarball 三种发布包都携带 `sdc_detect.sh` 与 `sdc_detect_manifest.tsv`；进入目录见下节「直接运行预构建二进制」）：
 
 ```bash
-./run-sdcshield.sh detect
+./run-sdcshield.sh detect 920        # 或 ./sdc_detect.sh 920
 ```
 
-`bash scripts/run/sdc_detect.sh [--dry-run | --smoke] [透传参数…]`（`-h` 看完整帮助）：
+不带型号时按 `/proc/cpuinfo` Features 自动识别：含 `sme`→920f，含 `sve2`→950，含 `sve`→920b，否则 920；显式型号优先。
+
+| 型号 | 默认类别（不带 full） | full |
+|---|---|---|
+| `920` | NEON + eigen | 该型号支持的全部编译用例 + adaptive 组合 + sdc-fuzzing |
+| `920b` | SVE + zlib（zlib/zstd/zfuzz） | 同上 |
+| `920f` | SVE2 + SVE + SME | 同上 |
+| `950` | SVE2 + SVE + zlib | 同上 |
+
+`bash scripts/run/sdc_detect.sh <920|920b|920f|950> [full] [--dry-run | --smoke] [透传参数…]`（`-h` 看完整帮助）：
 
 | 项 | 说明 |
 |---|---|
-| 不带选项 | 按下面的顺序和停止规则完成一次检测 |
-| `--dry-run` | 只列出将要运行的用例和顺序，不运行 |
-| `--smoke` | 快速自检：每级最多 2 个用例，每个最多 3 秒 |
+| `<型号>` | 920 / 920b / 920f / 950；省略时自动识别 |
+| `full` | 该型号支持的全部编译用例（含 SKIP 质量级别）+ adaptive 318 组合展开 + sdc-fuzzing 兜底 |
+| 不带 full | 只跑该型号默认类别，`quality != SKIP`，不展开 adaptive |
+| `--dry-run` | 只打印报告（源码/二进制来源计数与差集）和将要运行的用例，不运行 |
+| `--smoke` | 快速自检：每个类别最多 2 个用例，每个最多 3 秒 |
 | 透传参数 | 原样交给 sdcshield（如 `--cpuset 0-47`） |
-| `SDC_BIN` | 显式指定二进制；默认依次发现 `./builddir/sdcshield`、`./builddir-gcc/sdcshield`，找不到即报错并给出构建提示 |
-| 产物 | 结果目录 `sdc-detect-<日期时间>/`，其中 `summary.txt` 每个用例一行；每次运行的结果文件也在这个目录里 |
+| `SDC_BIN` | 显式指定二进制；默认依次发现随包 `sdcshield`、`./builddir/sdcshield`、`./builddir-gcc/sdcshield`，找不到即报错并给出构建提示 |
+| 产物 | 结果目录 `sdc-detect-<日期时间>/`，其中 `summary.txt` 每个用例一行；`report.txt` 记录型号/模式与来源计数，`report-ids.txt` 记录差集完整列表 |
 | 停止 | 找到 5 个达标的用例时自动停止；Ctrl-C 随时停止，已经得到的结果保留 |
 
-**运行顺序**：先运行活跃级用例，再运行 adaptive 系列用例（每个组合算一个用例），然后运行基础级用例。
-本机不能运行的用例不会运行。名单在 `farron/Testcase_Pool.md`。各级的详细说明和可以调整的参数见下文「压测的整体运行方法」。
+**用例来源**：源码全量来自 `scripts/run/sdc_detect_manifest.tsv`（由 `scripts/run/gen_sdc_detect_manifest.py` 扫描 `DECLARE_TEST` 生成；新增用例后构建/打包会自动刷新，脚本按清单动态选例，无需改脚本）；二进制全量来自 `sdcshield --list-tests-isa`。执行集取两者交集，再按型号能力、类别和 `--list-tests` 本机可运行性筛选。报告会列出“源码有/二进制无”“二进制有/源码无”和 requires 不一致的用例。
 
 **停止规则**：每个用例最多运行 300 秒。用例一报错，这次运行就结束，记 1 次报错，然后立刻重新运行它。
 300 秒内累计报错 10 次，这个用例算达标；有报错但不到 10 次的用例跳过，继续下一个。
-找到 5 个达标的用例，整个流程停止；全部跑完仍不足 5 个时，最后运行 sdc-fuzzing 生成新的用例，并按同样的规则运行它们。
+找到 5 个达标的用例，整个流程停止；`full` 模式全部跑完仍不足 5 个时，若源码树存在 sdc-fuzzing 则运行它并按同样规则运行生成用例，随包环境自动跳过并说明。
 
 **结果判读**（`summary.txt` 的最后一列）：
 
@@ -118,7 +128,7 @@ SDC 激励/复现战役（M0–M5）的机侧运维细分脚本同在 `scripts/s
 
 | 场景 | 命令 |
 |---|---|
-| 离线检测（活跃级 → adaptive → 基础级 → sdc-fuzzing；找到 5 个在 5 分钟内报错 10 次以上的用例即停） | `bash scripts/run/sdc_detect.sh` |
+| 离线检测（按芯片型号 920/920b/920f/950 选类别；full 含 adaptive 组合与 sdc-fuzzing；找到 5 个在 5 分钟内报错 10 次以上的用例即停） | `bash scripts/run/sdc_detect.sh <型号> [full]` |
 | 逐核定位扫描（core×test 矩阵 + 失败确认复测） | `bash scripts/run/sdc-run.sh scan [--cores all\|0-31\|…] [--tests …] [--t 10s] [--par 32]` |
 | 24h 自包含定位（自动失败分类 + 逐核二分） | `bash scripts/run/run_sdc_campaign.sh` |
 | 7×24 最大激发（工程化战役 + 事件闭环） | `sudo bash scripts/sdc-excite-reproduce/excite.sh` |
@@ -536,26 +546,39 @@ ARM64 专属（`tests/cpu/neon_memcpy_cache/`），怀疑面 LSU + MMU：大窗�
 
 ## 压测的整体运行方法
 
-离线检测用 `scripts/run/sdc_detect.sh` 运行，运行顺序和停止规则都写在脚本里：
+离线检测用 `scripts/run/sdc_detect.sh` 运行，型号、类别和停止规则都写在脚本里：
 
 ```console
-bash scripts/run/sdc_detect.sh --dry-run    # 先看将要运行的用例和顺序，不运行
-bash scripts/run/sdc_detect.sh              # 开始检测
-bash scripts/run/sdc_detect.sh --smoke      # 快速自检：每级最多 2 个用例，每个 3 秒
+bash scripts/run/sdc_detect.sh 920 --dry-run        # 先看报告和将要运行的用例，不运行
+bash scripts/run/sdc_detect.sh 920                  # 920 默认：NEON + eigen
+bash scripts/run/sdc_detect.sh 920b                 # 920b 默认：SVE + zlib
+bash scripts/run/sdc_detect.sh 920f --smoke         # 快速自检（每类最多 2 个用例，每个 3 秒）
+bash scripts/run/sdc_detect.sh 950 full             # 950 支持的全部用例 + adaptive 组合
 ```
 
 ### 运行顺序
 
-1. **活跃级用例**：`farron/Testcase_Pool.md`「附一」里的用例，按 SVE2、SVE、NEON、非 SIMD 的先后，只用本机支持的类别。
-2. **adaptive 系列用例**：每个组合算一个用例，6 个用例共 318 个组合。
-3. **基础级用例**：`farron/Testcase_Pool.md`「二、基础级」里的用例。
-4. **sdc-fuzzing**：前三步没有找到足够的达标用例时，运行 `python3 sdc-fuzzing/sdc-fuzzing --no-detect`，
-   它生成的用例由本脚本按同样的规则运行。脚本运行 sdc-fuzzing 时加了 `--no-detect`，因为 sdc-fuzzing 自带的检出测试
-   每个用例最多要 5 分钟，生成的用例已经由本脚本按时间窗规则运行过一遍。
-   adapt 名单里由 sdc-fuzzing 生成并证明有效的用例，会在第 2 步里按单个用例运行。
+1. **默认模式**（不带 `full`）：按型号默认类别运行（920=neon,eigen；920b=sve,zlib；920f=sve2,sve,sme；950=sve2,sve,zlib），
+   只收 `quality != SKIP` 的非 adaptive 用例，不展开 adaptive 组合。
+2. **full 模式**：先按清单顺序运行该型号支持的全部非 adaptive 编译用例（所有 quality 级别，含 SKIP），
+   再展开 adaptive 行（6 个用例共 318 个组合，组合数来自源码 `*_COMBO_COUNT`，已写入清单）。
+3. **sdc-fuzzing**（仅 full）：跑完仍未找到足够的达标用例时，若源码树存在 `sdc-fuzzing/sdc-fuzzing`，
+   运行 `python3 sdc-fuzzing/sdc-fuzzing --no-detect`，生成的用例按同样的时间窗规则运行；
+   随包环境没有 sdc-fuzzing 时自动跳过并在结果中说明。
 
-本机不能运行的用例（不在 `sdcshield --list-tests` 输出里的）不会运行。例如不支持 SVE 的鲲鹏 920 上，
-能运行的是 67 个活跃级用例和 318 个 adaptive 组合。
+本机不能运行的用例（不在 `sdcshield --list-tests` 输出里的）不会运行。自动识别型号按
+`/proc/cpuinfo` Features 的 `sme`/`sve2`/`sve` 判定；显式型号优先。型号能力高于本机时会打印提示，但不静默替换。
+
+### 用例来源与报告
+
+- **源码全量**：`scripts/run/sdc_detect_manifest.tsv`，由 `scripts/run/gen_sdc_detect_manifest.py` 扫描
+  `tests/` 与 `sdc-fuzzing/adaptive/` 的 `DECLARE_TEST` 生成（family/requires/min_vl_bits/quality/arch/combos）。
+  `scripts/build.sh` 构建成功后自动刷新；三条打包链路在打包时现场生成；CI lint 用 `--check` 校验入库清单。
+- **二进制全量**：`sdcshield --list-tests-isa`，输出每个已编译测试的
+  `id<TAB>requires<TAB>min_vl_bits<TAB>quality`（含本机不可运行用例）。
+- 执行集 = 源码清单 ∩ 二进制全量 ∩ `--list-tests` 可运行集，再按型号能力与类别筛选。
+- `report.txt` 给出：型号与识别依据、模式、清单/二进制计数、“源码有/二进制无”“二进制有/源码无”、
+  requires 不一致数、型号支持/本机可运行/本次执行数；完整差集在 `report-ids.txt`。
 
 ### 停止规则
 
@@ -563,13 +586,14 @@ bash scripts/run/sdc_detect.sh --smoke      # 快速自检：每级最多 2 个�
 300 秒内累计报错 10 次，这个用例算达标。有报错但不到 10 次的用例跳过，继续下一个。
 找到 5 个达标的用例，整个流程停止；全部跑完仍不足 5 个时，流程自然结束。
 
-全部用例都不达标时，每个用例都要跑满 300 秒。以不支持 SVE 的鲲鹏 920 为例，385 个用例约需 32 小时。
+全部用例都不达标时，每个用例都要跑满 300 秒；总时长按报告里的“本次执行”数估算。
 
 ### 结果
 
 结果目录默认是当前目录下的 `sdc-detect-<日期时间>`。其中的 `summary.txt` 每个用例一行：
-级别、用例名、组合号、报错次数、用时秒数、结论。结论是 `达标`、`有报错未达标`、`无报错`、`跳过`、`未完成` 之一。
-每次运行的结果文件和控制台输出也在这个目录里。
+级别（family 名，adaptive 组合为 `adaptive`，fuzzing 为 `sdc-fuzzing`，自定义名单为 `自定义`）、用例名、组合号、
+报错次数、用时秒数、结论。结论是 `达标`、`有报错未达标`、`无报错`、`跳过`、`未完成` 之一。
+每次运行的结果文件、报告和控制台输出也在这个目录里。
 
 ### 可以调整的参数
 
@@ -578,10 +602,12 @@ bash scripts/run/sdc_detect.sh --smoke      # 快速自检：每级最多 2 个�
 | `SDC_DETECT_WINDOW` | `300` | 每个用例最长运行的秒数 |
 | `SDC_DETECT_FAILS` | `10` | 达标需要的报错次数 |
 | `SDC_DETECT_QUALIFY` | `5` | 停止整个流程需要的达标用例数 |
+| `SDC_DETECT_LIMIT` | `0` | 每个类别最多运行几个用例，0 表示不限 |
 | `SDC_DETECT_OUT` | `./sdc-detect-<日期时间>` | 结果目录 |
+| `SDC_DETECT_MANIFEST` | 随脚本/仓库清单 | 源码清单路径覆盖 |
 | `SDC_DETECT_SKIP_FUZZING` | 空 | 设为 `1` 时不运行 sdc-fuzzing |
 
-其余参数（`SDC_DETECT_LIMIT`、`SDC_DETECT_LIST_FILE`、`SDC_DETECT_EXTRA_ARGS`、`SDC_DETECT_FUZZ_CMD`）
+其余参数（`SDC_DETECT_LIST_FILE`、`SDC_DETECT_EXTRA_ARGS`、`SDC_DETECT_FUZZ_CMD`、`SDC_DETECT_FEATURES`）
 见脚本开头的说明，运行 `bash scripts/run/sdc_detect.sh --help` 可以查看。
 
 ### 单独运行 adaptive 系列的全部组合

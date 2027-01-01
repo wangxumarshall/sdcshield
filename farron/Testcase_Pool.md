@@ -1,5 +1,10 @@
 # 122 号核心 SDC 测试用例分级名单（Testcase Pool）
 
+> **注（2027-01）**：`scripts/run/sdc_detect.sh` 已改为直接使用源码清单
+> `scripts/run/sdc_detect_manifest.tsv`（由 `gen_sdc_detect_manifest.py` 扫描
+> `DECLARE_TEST` 生成）与二进制 `--list-tests-isa`，不再读取本文件；本文件保留
+> 作为历史检出记录与 FARRON 研发资料。
+
 > **生成**：2026-10-25
 > **依据**：全频率战役一手台账（2026-09-24 ~ 2026-10-25，1.45 ~ 2.5GHz 全档，含 10-24/25 大爆发 123 发逐发核验）
 > **判定标准**：

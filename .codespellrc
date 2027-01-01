@@ -12,5 +12,5 @@ skip = .git,third-party,builddir*,compile_commands.json,*.tsv,docs,campaign_*,*d
 # preverse=Eigen API;ot=Outlet Temp 变量;te=自测 fixture 测试名;
 # unpacket=Eigen unpacket_traits;re-uses=合法英语(动词 re-use 的屈折变化,非拼写错误)
 # (onl/clen 已移除:#337 将存量标识符重命名为 online/ctrl_len,不再豁免)
-ignore-words-list = sme,ist,unx,UE,ue,AER,aer,VAs,vor,adn,padd,addin,preverse,ot,te,unpacket,re-uses
+ignore-words-list = sme,ist,unx,UE,ue,AER,aer,VAs,vor,adn,padd,abd,addin,preverse,ot,te,unpacket,re-uses
 count =

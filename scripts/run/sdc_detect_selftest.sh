@@ -85,6 +85,11 @@ exit 0
 EOF
 chmod +x "$TMP/sdcshield"
 
+case "$(uname -m)" in
+    aarch64|arm64) OTHER_ARCH=x86_64 ;;
+    *) OTHER_ARCH=aarch64 ;;
+esac
+
 # 夹具清单（列：id family requires min_vl_bits quality arch kind combos decls file line）
 cat > "$TMP/manifest.tsv" <<'EOF'
 # id	family	requires	min_vl_bits	quality	arch	kind	combos	decls	file	line
@@ -115,13 +120,14 @@ adaptive_ldp_stp_intr	neon	none	0	2	any	test	27	1	tests/x.cpp	1
 adaptive_ldp_stp_intr_l2	neon	none	0	2	any	test	27	1	tests/x.cpp	1
 adaptive_ldp_stp_0203	neon	none	0	2	any	test	135	1	tests/x.cpp	1
 unrunnable_test	nonsimd	none	0	2	any	test	0	1	tests/x.cpp	1
-x86_only	nonsimd	none	0	2	x86_64	test	0	1	tests/x.cpp	1
+other_arch_only	nonsimd	none	0	2	@OTHER_ARCH@	test	0	1	tests/x.cpp	1
 manual_test	nonsimd	none	0	2	any	manual	0	1	tests/x.cpp	1
 macro_test	nonsimd	none	0	2	any	macro	0	1	tests/x.cpp	1
 EOF
+sed -i "s/@OTHER_ARCH@/$OTHER_ARCH/" "$TMP/manifest.tsv"
 
 # 二进制全量（--list-tests-isa）：本架构的已编译测试（含 unrunnable_test）
-awk -F'\t' '!/^#/ && $6 != "x86_64" && $7 == "test" {
+awk -F'\t' -v other="$OTHER_ARCH" '!/^#/ && $6 != other && $7 == "test" {
     print $1 "\t" $3 "\t" $4 "\t" $5
 }' "$TMP/manifest.tsv" > "$TMP/isa.txt"
 # 本机可运行（--list-tests）：去掉 unrunnable_test
@@ -225,6 +231,9 @@ t_model_explicit_override() {
     local got
     got=$(dry_output | awk -F'|' '{ print $2 }' | tr '\n' ' ')
     [ "$got" = "sve_a sve_b sve_c sve_d sve_e sve_f zlib1 zstd19 " ] || err "执行集是：$got"
+    # 型号能力高于本机的提示必须进入 report.txt
+    DETECT_FEATURES="asimd sve" run_detect 950 --dry-run
+    report_line "提示" | grep -q '950 需要 SVE2' || err "报告里没有 950 的 SVE2 提示：$(report_line 提示)"
 }
 
 t_report_counts() {
@@ -435,6 +444,20 @@ t_manifest_matches_sources() {
     python3 "$ROOT/scripts/run/gen_sdc_detect_manifest.py" --check >/dev/null || return 1
 }
 
+t_manifest_families() {
+    local m="$ROOT/scripts/run/sdc_detect_manifest.tsv" id fam
+    for id in flushed_memcpy_neon atomic_simd_128_neon; do
+        fam=$(awk -F'\t' -v n="$id" '$1 == n { print $2 }' "$m")
+        [ "$fam" = "neon" ] || err "$id 的 family 是 $fam，应为 neon（NEON intrinsic 判据）"
+    done
+    for id in smi_count mmu_domain_switch numa_affinity_diff prefetch_stride_consistency; do
+        fam=$(awk -F'\t' -v n="$id" '$1 == n { print $2 }' "$m")
+        [ "$fam" = "nonsimd" ] || err "$id 的 family 是 $fam，应为 nonsimd"
+    done
+    fam=$(awk -F'\t' -v n="zlib_isal" '$1 == n { print $2 }' "$m")
+    [ "$fam" = "zlib" ] || err "zlib_isal 的 family 是 $fam，应为 zlib"
+}
+
 check dry_run_lists_order t_dry_run_lists_order
 check default_families_per_model t_default_families_per_model
 check model_autodetect t_model_autodetect
@@ -459,6 +482,7 @@ check fuzzing_failure_is_reported t_fuzzing_failure_is_reported
 check generated_tests_are_run t_generated_tests_are_run
 check fuzzing_skipped_in_package_layout t_fuzzing_skipped_in_package_layout
 check manifest_matches_sources t_manifest_matches_sources
+check manifest_families t_manifest_families
 
 echo
 echo "通过 $PASS 项，失败 $FAILED 项"

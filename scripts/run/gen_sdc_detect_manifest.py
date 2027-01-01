@@ -28,6 +28,7 @@ DEFAULT_OUT = ROOT / "scripts/run/sdc_detect_manifest.tsv"
 # Snapshot copies that are not built, and directories outside the CPU suite.
 EXCLUDE_DIRS = (
     "tests/cpu/neon_920",
+    "tests/cpu/sdc_fuzzing",
     "tests/examples",
     "tests/gpu",
     "tests/idxd",
@@ -46,6 +47,8 @@ FAMILY_OVERRIDE = (
     (re.compile(r"^openblas_"), "neon"),
     (re.compile(r"^openssl_"), "neon"),
     (re.compile(r"^isal_"), "neon"),
+    # Incidental NEON intrinsics (not the test's data path): keep out of neon.
+    (re.compile(r"^(mmu_domain_switch|numa_affinity_diff|prefetch_stride_consistency)$"), "nonsimd"),
 )
 
 REQ_ORDER = ("sve", "sve2", "sme", "sme2")
@@ -63,7 +66,7 @@ NEON_INTRIN_RE = re.compile(
     r"and|orr|eor|bic|orn|mvn|not|cnt|rev|qadd|qsub|qshl|qrshl|qmovn|"
     r"qmovun|saddl|uaddl|subl|ssubl|usubl|saddw|uaddw|subw|mov|rsqrte|"
     r"recpe|rsqrts|recps|sli|sri|sra|srl|ushl|sshl|trn|padd|had|rhadd|"
-    r"abd|abal|abdl)[a-z0-9]*\s*\("
+    r"abd|abal|abdl)[a-z0-9_]*\s*\("
 )
 NEON_COPY_RE = re.compile(r"\bneon_copy\s*\(")
 NEON_ASM_RE = re.compile(

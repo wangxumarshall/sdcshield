@@ -52,7 +52,7 @@
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-if [ -x "$SCRIPT_DIR/sdcshield" ]; then
+if [ -f "$SCRIPT_DIR/sdcshield" ]; then
     # 随包布局：脚本、sdcshield、清单在同一目录
     ROOT="$SCRIPT_DIR"
     PACKAGED=1
@@ -183,18 +183,22 @@ requires_supported() {   # requires-tokens caps
 }
 
 # 型号能力高于本机时给出提示（不改变执行集，执行集以本机可运行性为准）
+MODEL_HINTS=()
 if [ "$MODEL" = "920f" ] && ! has_feat sme; then
-    echo "提示：型号 920f 需要 SME，本机 Features 不含 sme；SME 用例将不可运行" >&2
+    MODEL_HINTS+=("型号 920f 需要 SME，本机 Features 不含 sme；SME 用例将不可运行")
 fi
 if { [ "$MODEL" = "950" ] || [ "$MODEL" = "920f" ]; } && ! has_feat sve2; then
-    echo "提示：型号 $MODEL 需要 SVE2，本机 Features 不含 sve2；SVE2 用例将不可运行" >&2
+    MODEL_HINTS+=("型号 $MODEL 需要 SVE2，本机 Features 不含 sve2；SVE2 用例将不可运行")
 fi
 if { [ "$MODEL" = "920b" ] || [ "$MODEL" = "950" ] || [ "$MODEL" = "920f" ]; } && ! has_feat sve; then
-    echo "提示：型号 $MODEL 需要 SVE，本机 Features 不含 sve；SVE 用例将不可运行" >&2
+    MODEL_HINTS+=("型号 $MODEL 需要 SVE，本机 Features 不含 sve；SVE 用例将不可运行")
 fi
 if [ "$MODEL" = "920" ] && has_feat sve; then
-    echo "提示：本机支持 SVE，但 920 模式只跑非 SVE 的 neon/eigen 类别" >&2
+    MODEL_HINTS+=("本机支持 SVE，但 920 模式只跑非 SVE 的 neon/eigen 类别")
 fi
+for h in ${MODEL_HINTS[@]+"${MODEL_HINTS[@]}"}; do
+    echo "提示：$h" >&2
+done
 
 # ---------------- 读取源码清单 ----------------
 [ -r "$MANIFEST" ] || die "读不到源码清单 $MANIFEST（随包应由打包脚本携带；源码树可运行 python3 scripts/run/gen_sdc_detect_manifest.py 生成）"
@@ -384,6 +388,9 @@ write_report() {
         else
             echo "模式      : 默认（类别 $MODEL_FAMILIES）"
         fi
+        for h in ${MODEL_HINTS[@]+"${MODEL_HINTS[@]}"}; do
+            echo "提示      : $h"
+        done
         echo "清单      : $MANIFEST（源码声明 $MANIFEST_TOTAL，本架构适用 $MANIFEST_APPLICABLE，manual $MANIFEST_MANUAL）"
         if [ "$ISA_FALLBACK" = 1 ]; then
             echo "二进制    : $BIN（不支持 --list-tests-isa，按本机可运行数 ${#B_ID_LIST[@]} 计）"

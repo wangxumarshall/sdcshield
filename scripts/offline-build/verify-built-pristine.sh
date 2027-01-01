@@ -72,8 +72,8 @@ if [ "$MODE" = "smoke" ]; then
     echo "zstd19: $out" >&2
     echo "$out" | grep -qi 'exit: pass' || { echo "RESULT: FAIL (smoke, $out)"; exit 1; }
     # 一键检测入口(随包 sdc_detect.sh + 清单)必须能跑 dry-run
-    dout=$(USE_WRAPPER=1 run_in_pristine detect 920 --dry-run 2>&1 || true)
-    echo "$dout" | grep -q '型号      : 920' || { echo "RESULT: FAIL (smoke, detect dry-run)"; echo "$dout" >&2; exit 1; }
+    detect_out=$(USE_WRAPPER=1 run_in_pristine detect 920 --dry-run 2>&1 || true)
+    echo "$detect_out" | grep -q '型号      : 920' || { echo "RESULT: FAIL (smoke, detect dry-run)"; echo "$detect_out" >&2; exit 1; }
     echo "detect 920 --dry-run: ok" >&2
     echo "RESULT: PASS (smoke, $TOTAL tests, $out)"; exit 0
 fi

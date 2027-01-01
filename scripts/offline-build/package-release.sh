@@ -12,7 +12,8 @@
 #     series: 24.03 | 22.03 | 20.03
 #     sp    : LTS | SP1 | SP2 | SP3 | SP4
 #   产物: dist/sdcshield-openEuler-24.03LTS_SP3-<sha8>.tar.gz
-#   含: sdcshield libs/ run-sdcshield.sh MANIFEST.tsv VERSION built-index.tsv run.sh
+#   含: sdcshield libs/ run-sdcshield.sh sdc_detect.sh sdc_detect_manifest.tsv
+#       MANIFEST.tsv VERSION built-index.tsv run.sh
 #
 # SPDX-License-Identifier-Identifier: Apache-2.0
 set -euo pipefail
@@ -119,6 +120,13 @@ trap 'rm -rf "$STAGE"' EXIT
 cp "$BUILT/sdcshield" "$STAGE/"
 cp -r "$BUILT/libs" "$STAGE/" 2>/dev/null || mkdir -p "$STAGE/libs"
 cp "$BUILT/run-sdcshield.sh" "$STAGE/"
+for f in sdc_detect.sh sdc_detect_manifest.tsv; do
+    [ -f "$BUILT/$f" ] || {
+        echo "错误: $BUILT/$f 不存在；请先重新运行 scripts/offline-build/package-built-artifacts.sh $SERIES $SP" >&2
+        exit 1
+    }
+    cp "$BUILT/$f" "$STAGE/"
+done
 cp "$BUILT/MANIFEST.tsv" "$STAGE/" 2>/dev/null || true
 cp "$BUILT/VERSION" "$STAGE/" 2>/dev/null || true
 generate_index; cp "$INDEX" "$STAGE/built-index.tsv"
@@ -126,5 +134,5 @@ generate_run_sh > "$STAGE/run.sh"; chmod +x "$STAGE/run.sh"
 
 tar -czf "$TARBALL" -C "$STAGE" .
 echo "==> 产出现场 tarball: $TARBALL ($(du -h "$TARBALL" | awk '{print $1}'))"
-echo "    含: sdcshield libs/ run-sdcshield.sh run.sh MANIFEST.tsv VERSION built-index.tsv"
+echo "    含: sdcshield libs/ run-sdcshield.sh sdc_detect.sh sdc_detect_manifest.tsv run.sh MANIFEST.tsv VERSION built-index.tsv"
 tar -tzf "$TARBALL" | head

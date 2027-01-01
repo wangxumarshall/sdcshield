@@ -10,7 +10,9 @@
 # 产物结构与本地 podman 链路的 third-party/rpms/.../built/ 一致:
 #   sdcshield            (stripped 二进制)
 #   libs/                (非系统自带的运行时 .so, 见 collect libs 规则)
-#   run-sdcshield.sh     (设 LD_LIBRARY_PATH 后 exec; full 模式两段式 eigen)
+#   run-sdcshield.sh     (设 LD_LIBRARY_PATH 后 exec; detect/full 入口)
+#   sdc_detect.sh        (按芯片型号一键 SDC 检测)
+#   sdc_detect_manifest.tsv (源码扫描生成的测试清单; 打包时现场刷新)
 #   MANIFEST.tsv         (文件 sha256 + 体积 + 来源)
 #   VERSION              (git sha / series / cpp_std / binary-sha256 / build-hash)
 #   BUILD-HASH           (与 build-all.sh compute_build_hash 公式完全一致)
@@ -126,52 +128,18 @@ if [ "$SERIES" != "20.03" ]; then
 fi
 echo "    libs: $(ls "$STAGE/libs/" 2>/dev/null | wc -l) 个: $(ls "$STAGE/libs/" 2>/dev/null | tr '\n' ' ')"
 
-# ── 3) run-sdcshield.sh(模板与 package-built-artifacts.sh 逐字一致) ──
-cat > "$STAGE/run-sdcshield.sh" <<'RUN_EOF'
-#!/bin/bash
-# run-sdcshield.sh — 在目标机上运行随包的 sdcshield 二进制。
-# 自动设置 LD_LIBRARY_PATH 指向随包 libs/ 目录。
-#
-# 用法:
-#   ./run-sdcshield.sh [sdcshield 参数...]     原样透传给二进制
-#   ./run-sdcshield.sh full [参数...]          全核满载 eigen 运算:
-#     第一段: 11 个稳定 eigen 测试, 不带 -n (默认全部 CPU 满载)
-#     第二段: 4 个数值敏感测试 (eigen_svd_double/eigen_sparse/
-#             eigen_svd_cdouble/eigen_svd_cdouble_sve) -n 1 补跑,
-#             避免大规模多线程下 ULP 级偶发假 FAIL (平台已知特性)
-#   可透传 -t <time> 覆盖默认每测试 60s (如 full -t 120s);
-#   透传的 -n 只作用于第一段, 第二段恒为 -n 1。
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export LD_LIBRARY_PATH="$SCRIPT_DIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-# 20.03 的二进制 RPATH 指向 /opt/openEuler/gcc-toolset-10/root/usr/lib64;
-# 若目标机没装 toolset, 上面的 libs/ 提供了同名库, LD_LIBRARY_PATH 优先于 RPATH。
-
-if [ "$1" = "full" ]; then
-    shift
-    FULL_T="60s"
-    # 用户自带 -t/--test-time 则不注入默认值
-    for a in "$@"; do
-        case "$a" in
-            -t|--test-time|-t*|--test-time=*) FULL_T="" ;;
-        esac
-    done
-    [ -n "$FULL_T" ] && set -- -t "$FULL_T" "$@"
-    RC=0
-    # 第一段: 11 个稳定 eigen 测试, 全核满载 (无 -n → 默认所有 CPU)
-    "$SCRIPT_DIR/sdcshield" -e 'eigen*' \
-        --disable eigen_svd_double --disable eigen_sparse \
-        --disable eigen_svd_cdouble --disable eigen_svd_cdouble_sve \
-        "$@" || RC=$?
-    # 第二段: 数值敏感的 4 个测试, 单线程补跑 (-n 1 追加在后, 优先于透传 -n)
-    "$SCRIPT_DIR/sdcshield" -e eigen_svd_double -e eigen_sparse \
-        -e eigen_svd_cdouble -e eigen_svd_cdouble_sve \
-        "$@" -n 1 || RC=$?
-    exit "$RC"
-fi
-
-exec "$SCRIPT_DIR/sdcshield" "$@"
-RUN_EOF
+# ── 3) run-sdcshield.sh + sdc_detect.sh + 清单(与本地链路共用模板/生成器) ──
+cp "$SRC_ROOT/scripts/offline-build/run-sdcshield.tmpl" "$STAGE/run-sdcshield.sh"
 chmod +x "$STAGE/run-sdcshield.sh"
+cp "$SRC_ROOT/scripts/run/sdc_detect.sh" "$STAGE/sdc_detect.sh"
+chmod +x "$STAGE/sdc_detect.sh"
+# 新增/修改测试源码后打包时自动刷新清单，脚本按清单动态选例，无需改脚本
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SRC_ROOT/scripts/run/gen_sdc_detect_manifest.py" --out "$STAGE/sdc_detect_manifest.tsv"
+else
+    cp "$SRC_ROOT/scripts/run/sdc_detect_manifest.tsv" "$STAGE/sdc_detect_manifest.tsv"
+    echo "    ⚠ 无 python3，使用入库清单副本（可能滞后于源码）" >&2
+fi
 
 # ── 4) BUILD-HASH(公式与 build-all.sh compute_build_hash 完全一致) ──
 # 源码树哈希 + container-build.sh 哈希 + cpp_std/macro + 镜像 input-hash + tag
@@ -192,7 +160,7 @@ echo "$build_hash" > "$STAGE/BUILD-HASH"
 {
     echo "# MANIFEST.tsv — $OS_TAG 产物校验清单 (GHA CI build)"
     echo -e "file\tsha256\tsize\tsource"
-    for f in sdcshield run-sdcshield.sh; do
+    for f in sdcshield run-sdcshield.sh sdc_detect.sh sdc_detect_manifest.tsv; do
         [ -f "$STAGE/$f" ] && printf '%s\t%s\t%s\t%s\n' "$f" "$(sha256sum "$STAGE/$f" | awk '{print $1}')" "$(stat -c%s "$STAGE/$f")" "built"
     done
     for f in "$STAGE"/libs/*; do
@@ -223,6 +191,6 @@ if ! "$TAR_BIN" -czf "$TARBALL" -C "$OUTDIR" "$OS_TAG"; then
     exit 1
 fi
 echo "==> 产出自包含 tarball: $TARBALL ($(du -h "$TARBALL" | awk '{print $1}'))"
-echo "    含: sdcshield libs/ run-sdcshield.sh MANIFEST.tsv VERSION BUILD-HASH"
+echo "    含: sdcshield libs/ run-sdcshield.sh sdc_detect.sh sdc_detect_manifest.tsv MANIFEST.tsv VERSION BUILD-HASH"
 # 列内容仅作展示;head 提前关管道在 pipefail 下会 SIGPIPE 误杀,改用 sed 限量
 "$TAR_BIN" -tzf "$TARBALL" 2>/dev/null | sed -n '1,12p' || true

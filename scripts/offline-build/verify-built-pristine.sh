@@ -42,6 +42,9 @@ run_in_pristine() {
     # cwd 设为 /out(可写挂载), 让二进制默认日志写到那里(避免只读 /pkg 报错)。
     # :Z 让 podman 给挂载点打 SELinux 私有标签(容器可 exec 二进制),否则
     # SELinux enforcing 系统会 "Permission denied" 拒绝 exec host 挂载的二进制。
+    # USE_WRAPPER=1 时经随包 run-sdcshield.sh 进入(用于 detect 一键检测闸门)。
+    local entry="$BUILT/sdcshield"
+    [ "${USE_WRAPPER:-0}" = 1 ] && entry="$BUILT/run-sdcshield.sh"
     timeout "${TIMEOUT:-540}" podman run --rm --user=0 \
         -v "$BUILT_HOST:$BUILT:ro,Z" \
         -v "$OUT_HOST:/out:Z" \
@@ -49,7 +52,7 @@ run_in_pristine() {
         "$IMG" bash -c "
             mkdir -p /var/tmp /tmp 2>/dev/null
             export LD_LIBRARY_PATH=$BUILT/libs\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}
-            $BUILT/sdcshield \"\$@\"
+            $entry \"\$@\"
         " _ "$@" 2>&1
 }
 
@@ -67,8 +70,12 @@ if [ "$MODE" = "smoke" ]; then
     # 只跑 zstd19 -n1 快速验证运行
     out=$(run_in_pristine -e zstd19 -t 1000 -n 1 2>&1 | grep -iE 'exit:' | tail -1 || echo "exit: unknown")
     echo "zstd19: $out" >&2
-    echo "$out" | grep -qi 'exit: pass' && { echo "RESULT: PASS (smoke, $TOTAL tests, $out)"; exit 0; }
-    echo "RESULT: FAIL (smoke, $out)"; exit 1
+    echo "$out" | grep -qi 'exit: pass' || { echo "RESULT: FAIL (smoke, $out)"; exit 1; }
+    # 一键检测入口(随包 sdc_detect.sh + 清单)必须能跑 dry-run
+    dout=$(USE_WRAPPER=1 run_in_pristine detect 920 --dry-run 2>&1 || true)
+    echo "$dout" | grep -q '型号      : 920' || { echo "RESULT: FAIL (smoke, detect dry-run)"; echo "$dout" >&2; exit 1; }
+    echo "detect 920 --dry-run: ok" >&2
+    echo "RESULT: PASS (smoke, $TOTAL tests, $out)"; exit 0
 fi
 
 # 2) 全量: eigen 数值类 -n1 (192核 ULP flakiness), 其余 -n8

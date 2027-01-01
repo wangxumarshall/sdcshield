@@ -11,7 +11,10 @@
 #   ├── sdcshield              (stripped 二进制)
 #   ├── libs/                   (非系统自带、需随包提供的 .so)
 #   │   └── ...
-#   └── run-sdcshield.sh       (设 LD_LIBRARY_PATH 后跑二进制; full 选项全核满载 eigen)
+#   ├── run-sdcshield.sh       (设 LD_LIBRARY_PATH 后跑二进制; detect/full 入口)
+#   ├── sdc_detect.sh          (按芯片型号一键 SDC 检测)
+#   ├── sdc_detect_manifest.tsv (源码扫描生成的测试清单; 打包时现场刷新)
+#   ├── MANIFEST.tsv / VERSION / BUILD-HASH (校验与溯源元数据)
 #
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
@@ -158,61 +161,16 @@ if [ "$SERIES" = "22.03" ] || [ "$SERIES" = "24.03" ]; then
     fi
 fi
 
-# 3) 运行脚本
-cat > "$OUTDIR/run-sdcshield.sh" <<'RUN_EOF'
-#!/bin/bash
-# run-sdcshield.sh — 在目标机上运行随包的 sdcshield 二进制。
-# 自动设置 LD_LIBRARY_PATH 指向随包 libs/ 目录。
-#
-# 用法:
-#   ./run-sdcshield.sh [sdcshield 参数...]     原样透传给二进制
-#   ./run-sdcshield.sh detect [参数...]       SDC 敏感优先序一键检测
-#     （生成优先序测试列表后全核轮转，-F 检出即停；详见 sdc_detect.sh）
-#   ./run-sdcshield.sh full [参数...]          全核满载 eigen 运算:
-#     第一段: 11 个稳定 eigen 测试, 不带 -n (默认全部 CPU 满载)
-#     第二段: 4 个数值敏感测试 (eigen_svd_double/eigen_sparse/
-#             eigen_svd_cdouble/eigen_svd_cdouble_sve) -n 1 补跑,
-#             避免大规模多线程下 ULP 级偶发假 FAIL (平台已知特性)
-#   可透传 -t <time> 覆盖默认每测试 60s (如 full -t 120s);
-#   透传的 -n 只作用于第一段, 第二段恒为 -n 1。
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export LD_LIBRARY_PATH="$SCRIPT_DIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-# 20.03 的二进制 RPATH 指向 /opt/openEuler/gcc-toolset-10/root/usr/lib64;
-# 若目标机没装 toolset, 上面的 libs/ 提供了同名库, LD_LIBRARY_PATH 优先于 RPATH。
-
-if [ "$1" = "detect" ]; then
-    shift
-    # SDC 敏感优先序一键检测（详见随包 sdc_detect.sh 头注释）
-    SDC_BIN="$SCRIPT_DIR/sdcshield" exec "$SCRIPT_DIR/sdc_detect.sh" "$@"
-fi
-
-if [ "$1" = "full" ]; then
-    shift
-    FULL_T="60s"
-    # 用户自带 -t/--test-time 则不注入默认值
-    for a in "$@"; do
-        case "$a" in
-            -t|--test-time|-t*|--test-time=*) FULL_T="" ;;
-        esac
-    done
-    [ -n "$FULL_T" ] && set -- -t "$FULL_T" "$@"
-    RC=0
-    # 第一段: 11 个稳定 eigen 测试, 全核满载 (无 -n → 默认所有 CPU)
-    "$SCRIPT_DIR/sdcshield" -e 'eigen*' \
-        --disable eigen_svd_double --disable eigen_sparse \
-        --disable eigen_svd_cdouble --disable eigen_svd_cdouble_sve \
-        "$@" || RC=$?
-    # 第二段: 数值敏感的 4 个测试, 单线程补跑 (-n 1 追加在后, 优先于透传 -n)
-    "$SCRIPT_DIR/sdcshield" -e eigen_svd_double -e eigen_sparse \
-        -e eigen_svd_cdouble -e eigen_svd_cdouble_sve \
-        "$@" -n 1 || RC=$?
-    exit "$RC"
-fi
-
-exec "$SCRIPT_DIR/sdcshield" "$@"
-RUN_EOF
+# 3) 运行脚本 + 一键检测脚本 + 源码清单（与 CI 链路共用模板/生成器）
+cp "$SRC_ROOT/scripts/offline-build/run-sdcshield.tmpl" "$OUTDIR/run-sdcshield.sh"
 chmod +x "$OUTDIR/run-sdcshield.sh"
 install -m 755 "$SRC_ROOT/scripts/run/sdc_detect.sh" "$OUTDIR/sdc_detect.sh"
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SRC_ROOT/scripts/run/gen_sdc_detect_manifest.py" --out "$OUTDIR/sdc_detect_manifest.tsv"
+else
+    cp "$SRC_ROOT/scripts/run/sdc_detect_manifest.tsv" "$OUTDIR/sdc_detect_manifest.tsv"
+    echo "    ⚠ 无 python3，使用入库清单副本（可能滞后于源码）" >&2
+fi
 
 echo "==> $OS_TAG 打包完成:"
 ls -la "$OUTDIR"
@@ -244,7 +202,7 @@ write_metadata() {
     {
         echo "# MANIFEST.tsv — $OS_TAG 产物校验清单"
         echo -e "file\tsha256\tsize\tsource"
-        for f in sdcshield run-sdcshield.sh sdc_detect.sh; do
+        for f in sdcshield run-sdcshield.sh sdc_detect.sh sdc_detect_manifest.tsv; do
             [ -f "$OUTDIR/$f" ] && printf '%s\t%s\t%s\t%s\n' "$f" "$(sha256sum "$OUTDIR/$f" | awk '{print $1}')" "$(stat -c%s "$OUTDIR/$f")" "built"
         done
         for f in "$OUTDIR"/libs/*; do

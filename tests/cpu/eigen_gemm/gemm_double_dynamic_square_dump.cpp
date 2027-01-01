@@ -93,6 +93,8 @@ static int gemm_k_dim(struct test *test, bool *is_explicit) {
         *is_explicit = true;    /* knob / GEMM_K_DIM / SDC_..._MDIM env */
         return (int)(v < 16 ? 16 : (v > 4096 ? 4096 : v));
     }
+    if (int d = sdc_eigen_fixed_default_dim(test, "mdim", 16, 4096))
+        return d;   /* 固定默认非显式: *is_explicit 保持 false, bad_alloc 可降档 */
 #if defined(__aarch64__) && defined(__linux__)
     /* 联合求解(T9, 参数依据见 gemm_double_dynamic_square.cpp 同位注释;
      * 本文件 run 期每线程驻留 4 矩阵(l_* 三连 + 循环内 x, 冻结重放读

@@ -175,7 +175,7 @@ sudo dnf install -y meson ninja-build gcc g++ cmake boost-devel zlib-devel libzs
 ./third-party/openssl/build.sh           # → install/lib/libcrypto.a（SSL 测试默认启用）
 ./third-party/openblas/build.sh          # → install/lib/libopenblas.a（openblas_{d,s,z,c}gemm + openblas_lu）
 ./third-party/sleef/build.sh             # → install/lib/libsleef.a（sleef_neon / sleef_sve）
-./third-party/isa-l/build.sh             # → install/lib/libisal.a（isal_igzip + isal_crc*）
+./third-party/isa-l/build.sh             # → install/lib/libisal.a（zlib_isal + isal_crc*）
 ./third-party/acl/build.sh               # → install/lib/libarm_compute-core.a（acl_gemm NEGEMM + fisttp_arm；NEON runtime core 目标，v23.02）
 # third-party/arm-opt/（Arm Optimized Routines）无需构建：随仓库直接携带
 #   include/mathlib.h + stringlib.h 与 lib/libmathlib.a + libstringlib.a
@@ -283,7 +283,7 @@ PR（`pr.yaml`，arm64-only）：lint（tabs/codespell/actionlint）→ 新增�
 | `third-party/openblas/` | OpenBLAS 0.3.29（TSV110 内核，单线程 + USE_LOCKING=1） | 静态 `libopenblas.a` | `openblas_dgemm` / `openblas_sgemm` / `openblas_zgemm` / `openblas_cgemm`（NEON FMA 微内核，每迭代 copy/compute/verify）+ `openblas_lu`（LAPACK dgesv 主元分解） |
 | `third-party/sleef/` | SLEEF 3.9.0（TLFLOAT=OFF） | 静态 `libsleef.a` | `sleef_neon`（NEON 多项式 FMA 链：sin/cos/exp/log double+float × u10/u35 双精度档 + asin/atan/cbrt/log10/sinh/tanh/pow 函数族，足迹旋钮 `-O sleef_neon.nelems=N`）；`sleef_sve`（SVE 变体，double+float × u10/u35，**需 SVE 硬件**——无 SVE 的机器如鲲鹏 920 干净 skip：`CpuNotSupported`） |
 | `third-party/pocketfft/` | pocketfft C 版（BSD-3，头文件+源码直接入库，无需 build.sh） | 编入测试库 | `pocketfft_fft`（位反转抽取重排 + 旋转因子 FMA 蝶形链） |
-| `third-party/isa-l/` | Intel isa-l 2.32.1（BSD-3，Makefile.unx 路径，aarch64 无需 autoconf/nasm） | 静态 `libisal.a` | `isal_igzip`（igzip deflate/inflate 往返，aarch64 汇编内核）；10 个 `isal_crc*`（NEON pmull CRC16/32/64）。`install/` 缺失时**回退系统 `libisal`**（openssl 式两级 gate） |
+| `third-party/isa-l/` | Intel isa-l 2.32.1（BSD-3，Makefile.unx 路径，aarch64 无需 autoconf/nasm） | 静态 `libisal.a` | `zlib_isal`（igzip deflate/inflate 往返，aarch64 汇编内核）；10 个 `isal_crc*`（NEON pmull CRC16/32/64）。`install/` 缺失时**回退系统 `libisal`**（openssl 式两级 gate） |
 
 OpenBLAS 单线程（`USE_THREAD=0`）是刻意设计：库内多线程引入非确定性归约顺序（假阳性）；`USE_LOCKING=1` 让"每核一 worker"并发调 `cblas_*gemm` 时内部 packing 缓冲池不互踩（实测无锁 8 线程即出错配、加锁后 128 核 30s 零错配），锁只保护缓冲表元数据、不改计算结果。
 
@@ -301,7 +301,7 @@ OpenBLAS 单线程（`USE_THREAD=0`）是刻意设计：库内多线程引入非
 **全核压测终验**（实测 8806/8806 迭代全 pass，2026-09-15，鲲鹏 920 128 核）：
 
 ```bash
-./builddir/sdcshield -e openblas_dgemm,openblas_sgemm,openblas_zgemm,sleef_neon,isal_igzip,pocketfft_fft,openssl_sha -t 30000
+./builddir/sdcshield -e openblas_dgemm,openblas_sgemm,openblas_zgemm,sleef_neon,zlib_isal,pocketfft_fft,openssl_sha -t 30000
 ```
 
 **GEMM 尺寸/形态扫谱**：`-O <testid>.mdim=N`（默认内存自适应，可扫 L1D→L2→LLC→DRAM→NUMA 工作集）+ `.transab=0..3`（NN/NT/TN/TT packing 相位）+ `.beta_permille`（β≠0 命中 C 读改写路径）——参数语义、合法域与两个易错点见「Test knob」总表。
@@ -339,7 +339,7 @@ for m in 64 256 512 1024; do
 done
 
 # 模式 B：混合套件（多样性 = 检出率；默认内存自适应档，与全部其他测试同跑）
-./builddir/sdcshield -e openblas_dgemm,openblas_sgemm,openblas_zgemm,zstd19,sleef_neon,isal_igzip,pocketfft_fft,openssl_sha -t 30m
+./builddir/sdcshield -e openblas_dgemm,openblas_sgemm,openblas_zgemm,zstd19,sleef_neon,zlib_isal,pocketfft_fft,openssl_sha -t 30m
 
 # 模式 C：大矩阵深压（大内存主机；4096 档单迭代分钟级，必要时 -n 限并发控内存）
 ./builddir/sdcshield -O openblas_dgemm.mdim=4096 -e openblas_dgemm -t 2h
@@ -347,9 +347,9 @@ done
 # 模式 E：单命令 knob 全谱（每个 -O 只作用于它前缀的测试，无前缀匹配的按默认参数跑
 #         ——多样性轮 + 参数扫谱二合一）
 ./builddir/sdcshield \
-    -e openblas_dgemm,openblas_sgemm,openblas_zgemm,openblas_lu,sleef_neon,pocketfft_fft,isal_igzip,eigen_svd_cdouble_sve,ipsec_aes128_cbc_hmac_sha1_sse \
+    -e openblas_dgemm,openblas_sgemm,openblas_zgemm,openblas_lu,sleef_neon,pocketfft_fft,zlib_isal,eigen_svd_cdouble_sve,ipsec_aes128_cbc_hmac_sha1_sse \
     -O openblas_dgemm.mdim=1024 -O openblas_dgemm.transab=1 -O openblas_dgemm.beta_permille=500 \
-    -O openblas_lu.n=1024 -O sleef_neon.nelems=16384 -O pocketfft_fft.n=6144 -O isal_igzip.level=2 \
+    -O openblas_lu.n=1024 -O sleef_neon.nelems=16384 -O pocketfft_fft.n=6144 -O zlib_isal.level=2 \
     -t 30m
 ```
 
@@ -454,7 +454,7 @@ sdc-fuzzing 曾根据本机的 panic 记录生成 5 个 BETA 用例，并全部�
 | FMA / 浮点 | `fma`、`fma_patterns_*`、`fma_tail*`、`fpu_special_values` | FMA 模式与尾数精度穷举、特殊值逐字节 golden 比对 |
 | 算术 / 大整数 | `adcx`、`adox`、`adcxlong`、`adcx_arm`、`bigint_mulx_arm`、`gmp_big*` | 进位/溢出链、GMP 大整数乘加、高汉明距离操作数压满加法器 |
 | CRC / 校验 | `crc32`、`isal_crc{32,64}_*`、`zpclmul*` | `crc32` 指令、isa-l CRC32/CRC64 各标准、zlib PCLMUL 折叠 |
-| 压缩 | `zlib*`、`zstd*`、`zfuzz`、`isal_igzip`、`zlib_check` | zlib/zstd 压缩-解压往返、各级别、fuzz、isa-l deflate/inflate 往返（`-O isal_igzip.level=0..3` 扫四套 match-finder 数据结构）；`zlib_check` = level-1 deflate 压缩流逐字节 golden（合成标识符文本载荷、默认 10 s 满窗、失败输出 xor/方向/offset-mod-8 指纹，源自 CPU 142 现场复现脚本） |
+| 压缩 | `zlib*`、`zstd*`、`zfuzz`、`zlib_isal`、`zlib_check` | zlib/zstd 压缩-解压往返、各级别、fuzz、isa-l deflate/inflate 往返（`-O zlib_isal.level=0..3` 扫四套 match-finder 数据结构）；`zlib_check` = level-1 deflate 压缩流逐字节 golden（合成标识符文本载荷、默认 10 s 满窗、失败输出 xor/方向/offset-mod-8 指纹，源自 CPU 142 现场复现脚本） |
 | 线性代数（Eigen） | `eigen_gemm_*`、`eigen_sparse`、`eigen_svd*`（含 `_cdouble_sve`；14 个 SVE 用例各有 `_sve2` 配套——armv8.2-a+sve2 编译目标（GCC 10+ 可编；march 切换与 objdump A/B 审计链原载 SVE2 配套审计 `docs/evidence/sve2-companion-objdump-audit.md`，已随 `fbb84c2b` 清理出库，git 历史 `fbb84c2b^` 可取回），门控 SVE2） | GEMM、稀疏 Cholesky、SVD（BDCSVD/Jacobi）施压 FMA/向量 |
 | 线性代数（OpenBLAS） | `openblas_dgemm`、`openblas_sgemm`、`openblas_zgemm`、`openblas_cgemm`、`openblas_lu` | NEON FMA 微内核 GEMM 四种 lane 组织，每迭代 copy/compute/verify；`openblas_lu` = LAPACK dgesv 主元分支 + 三重 golden 比对；knob 语义见「Test knob」总表 |
 | 超越函数（SLEEF） | `sleef_neon`、`sleef_sve` | 多项式 FMA 依赖链 × 宽向量，逐字节 golden 比对；u10 + u35 双精度档 + asin/atan/cbrt/log10/sinh/tanh/pow 函数族；`sleef_sve` 需 SVE 硬件（无则干净 skip），all-VL 128..1024-bit 真 VLA；足迹旋钮见「Test knob」总表 |
@@ -659,7 +659,7 @@ panic 记录达到 2 条（可以用 `generate_min_panics` 修改）时，FARRON
 ./builddir/sdcshield -e pocketfft_fft -O pocketfft_fft.n=4099 -t 15m
 ```
 
-**两个易错点**：① 必须带测试 ID 前缀——框架以 `<测试ID>.<参数名>` 为查找键（`framework/test_knobs.cpp`），裸 `-O mdim=4096` 会被**静默忽略**并回退默认值（`-v` 可核对实际生效值）；② 越界行为按测试分两种：openblas/sleef/eigen SVE 族**告警并 clamp**（非致命），`isal_igzip.level`、`pocketfft_fft.n` 等仍 **fail-loudly**（静默 clamp 会跑出操作员没要的 match-finder 相位）。
+**两个易错点**：① 必须带测试 ID 前缀——框架以 `<测试ID>.<参数名>` 为查找键（`framework/test_knobs.cpp`），裸 `-O mdim=4096` 会被**静默忽略**并回退默认值（`-v` 可核对实际生效值）；② 越界行为按测试分两种：openblas/sleef/eigen SVE 族**告警并 clamp**（非致命），`zlib_isal.level`、`pocketfft_fft.n` 等仍 **fail-loudly**（静默 clamp 会跑出操作员没要的 match-finder 相位）。
 
 当前支持 knob 的测试全集（越界行为：标注 clamp 的为告警取整/钳制，其余 fail-loudly）见 [docs/test-knobs.md](docs/test-knobs.md)——仍无 knob 的测试（`isal_crc*`×10 等）参数为编译期常量，其参数审查记录已随 31f6a99e 清理出库（git 历史 `31f6a99e^` 可取回）。
 

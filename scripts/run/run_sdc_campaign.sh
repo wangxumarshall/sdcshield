@@ -62,7 +62,7 @@ if [ "$SMOKE" = 1 ]; then
     SWEEP_TIME=3s; GEMM_SIZE_T=3s; GEMM_OTHER_T=3s; SOAK_TIME_S=3s
     CRYPTO_T=3s; COMPRESS_T=3s; MESH_T=3s; MIXED_T=3s
     DWELL_TIME=5s; CYCLE_DWELL_TIME=5s; TOPO_TIME=5s; CYCLES=1; MONITOR_INTERVAL=5
-    TEST_FILTER="${TEST_FILTER:-zstd19,openssl_sha,openblas_dgemm,sleef_neon,isal_igzip,pocketfft_fft,crc32,mesh_*}"
+    TEST_FILTER="${TEST_FILTER:-zstd19,openssl_sha,openblas_dgemm,sleef_neon,zlib_isal,pocketfft_fft,crc32,mesh_*}"
 fi
 
 # ---------------- 小工具 ----------------
@@ -262,7 +262,7 @@ phase_p2() { [ -f "$CAMPAIGN_DIR/.done_p2" ] && return 0
     done
     go "$LOG/p2_crypto.yaml" "$CRYPTO_T" "$(ncount "${CRYPTO}${IPSEC_SAMPLE:+,$IPSEC_SAMPLE}")" -e "${CRYPTO}${IPSEC_SAMPLE:+,$IPSEC_SAMPLE}" --ignore-unknown-tests
     for L in 0 1 2 3; do           # 2d 压缩 level 谱（四套 match-finder 数据结构）
-        go "$LOG/p2_igzip_L${L}.yaml" "$SOAK_TIME_S" 1 -e isal_igzip -O isal_igzip.level=$L --ignore-unknown-tests
+        go "$LOG/p2_igzip_L${L}.yaml" "$SOAK_TIME_S" 1 -e zlib_isal -O zlib_isal.level=$L --ignore-unknown-tests
     done
     [ -n "$COMPRESS" ] && go "$LOG/p2_compress.yaml" "$COMPRESS_T" "$(ncount "$COMPRESS")" -e "$COMPRESS" --ignore-unknown-tests
     for e in 1024 16384 262144; do # 2e SLEEF 足迹谱
@@ -276,7 +276,7 @@ phase_p2() { [ -f "$CAMPAIGN_DIR/.done_p2" ] && return 0
     [ -n "$MESH_FOCUS" ] && go "$LOG/p2_mesh.yaml" "$MESH_T" "$(ncount "$MESH_FOCUS")" -e "$MESH_FOCUS" --ignore-unknown-tests
     for eng in $RNG_ENGINES; do    # 2g 混合多样性轮 × RNG 引擎（MeRLiN 故障等价类）
         go "$LOG/p2_mixed_${eng}.yaml" "$MIXED_T" 6 \
-            -e openblas_dgemm,sleef_neon,pocketfft_fft,isal_igzip,openssl_sha3,zstd19 \
+            -e openblas_dgemm,sleef_neon,pocketfft_fft,zlib_isal,openssl_sha3,zstd19 \
             -s "${eng}:$(( (RANDOM<<15) ^ RANDOM ^ $$ ))" --ignore-unknown-tests
     done
     touch "$CAMPAIGN_DIR/.done_p2"
@@ -284,7 +284,7 @@ phase_p2() { [ -f "$CAMPAIGN_DIR/.done_p2" ] && return 0
 phase_p3() { [ -f "$CAMPAIGN_DIR/.done_p3" ] && return 0
     banner "P3 固定 seed 深驻留（--max-test-loop-count=0 关 fracturing，每负载 $DWELL_TIME）"
     local L i=0
-    for L in openblas_dgemm sleef_neon isal_igzip pocketfft_fft; do
+    for L in openblas_dgemm sleef_neon zlib_isal pocketfft_fft; do
         i=$((i+1))
         go "$LOG/p3_dwell_${i}_${L}.yaml" "$DWELL_TIME" 1 -e "$L" \
            --max-test-loop-count=0 --on-crash=context -vv --ignore-unknown-tests
@@ -292,7 +292,7 @@ phase_p3() { [ -f "$CAMPAIGN_DIR/.done_p3" ] && return 0
     touch "$CAMPAIGN_DIR/.done_p3"
 }
 phase_p4() { local c
-    local loads=(openblas_dgemm sleef_neon isal_igzip pocketfft_fft openssl_sha3 zstd19)
+    local loads=(openblas_dgemm sleef_neon zlib_isal pocketfft_fft openssl_sha3 zstd19)
     for c in $(seq 1 "$CYCLES"); do
         [ -f "$CAMPAIGN_DIR/.done_p4c${c}" ] && continue
         banner "P4 cycle $c/$CYCLES：随机序广域扫 + 拓扑/并发档 + 轮换驻留"
@@ -303,7 +303,7 @@ phase_p4() { local c
         for t in "${TOPO_SETS[@]}"; do   # 不同并发=不同电流拉载（无 cpufreq 板的 V/F 代理）
             i=$((i+1)); cs=""; [ -n "$t" ] && cs="--cpuset=$t"
             go "$LOG/p4c${c}_topo${i}.yaml" "$TOPO_TIME" 5 \
-               -e openblas_dgemm,sleef_neon,isal_igzip,openssl_sha3,zstd19 $cs --ignore-unknown-tests
+               -e openblas_dgemm,sleef_neon,zlib_isal,openssl_sha3,zstd19 $cs --ignore-unknown-tests
         done
         local L=${loads[$(( (c-1) % ${#loads[@]} ))]}
         go "$LOG/p4c${c}_dwell_${L}.yaml" "$CYCLE_DWELL_TIME" 1 -e "$L" \

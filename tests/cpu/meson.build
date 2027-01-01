@@ -1198,7 +1198,7 @@ tests_set_base.add(
 
 # isa-l (libisal) tests — 11 total.
 #  - crc/isal_*.cpp (10): CRC functions.
-#  - isa-l/igzip.cpp: igzip deflate/inflate round-trip SDC stress.
+#  - zlib/zlib_isal.cpp: igzip deflate/inflate round-trip SDC stress.
 # Prefer the vendored static isa-l under third-party/isa-l/install (built by
 # its build.sh from the committed v2.32.1 tarball — same provenance pattern
 # as openssl/openblas/sleef); fall back to the system package (hosts ship
@@ -1241,7 +1241,9 @@ tests_set_base.add(
         'crc/isal_crc64_iso_refl.cpp',
         'crc/isal_crc64_jones_norm.cpp',
         'crc/isal_crc64_jones_refl.cpp',
-        'isa-l/igzip.cpp',
+        # zlib_isal 归入 zlib/ 目录（deflate 家族命名），但实现链接 isa-l igzip，
+        # 故随 isal_lib 门控而非 zlib_dep。
+        'zlib/zlib_isal.cpp',
     )
 )
 

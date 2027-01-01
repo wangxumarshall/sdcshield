@@ -59,7 +59,7 @@ DISK_STOP_PCT=95
 MDIM_FULLCORE_MAX=$(max_mdim_for_threads "$nproc")
 STRESSNG_CPUS=${stress_cpus:-}
 L3_DISABLE=eigen_svd_double,eigen_sparse
-DWELL_DEFAULT=openblas_dgemm,sleef_neon,pocketfft_fft,isal_igzip,openssl_sha
+DWELL_DEFAULT=openblas_dgemm,sleef_neon,pocketfft_fft,zlib_isal,openssl_sha
 EOF
     log "campaign.env 生成: $(tr '\n' ' ' < "$EXCITE_REPRODUCE_DIR/campaign.env")"
 }
@@ -300,7 +300,7 @@ gov() { echo "$1" > "$CMD_DIR/governor.request"; sleep 35; }   # root 监控代�
 # ---------------- 阶段 ----------------
 phase_cold() {
     local reps
-    reps=$(resolve 'memcpy_rewr,cachebounce,lock*,atomic_simd_*,fma*,crc32,mul64,openblas_dgemm,sleef_neon,pocketfft_fft,isal_igzip,zstd19,openssl_sha,openssl_sm3sm4,acl_gemm')
+    reps=$(resolve 'memcpy_rewr,cachebounce,lock*,atomic_simd_*,fma*,crc32,mul64,openblas_dgemm,sleef_neon,pocketfft_fft,zlib_isal,zstd19,openssl_sha,openssl_sm3sm4,acl_gemm')
     if [ -z "$reps" ]; then log "冷机首轮：无匹配用例，跳过"; return; fi
     log "[cycle $CYCLE] 冷机首轮（L1 代表集）。基线温度: $(cpu_temp_now)"
     run_bounded "cold_c${CYCLE}" "$(DUR_S "$T_COLD")" 60 -e "$reps" "${FLAGS[@]}"

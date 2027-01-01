@@ -57,8 +57,8 @@ stdout 每镜像一行 `RESULT: PASS|FAIL <tag> (...)`,15 个全 PASS 才算通�
 | m26 | `-vv` 抽样 5 测试 |
 | m27 | ipsec 46 + openssl_sha(SSL 静态链接验证) |
 | m28 | `--1sec` 覆盖驱动模式 |
-| m29 | isal_igzip.level=3 压缩等级旋钮 |
-| m30 | openssl_sha3 + openssl_sm3sm4 + isal_igzip(coverage-max 新测试集) |
+| m29 | zlib_isal.level=3 压缩等级旋钮 |
+| m30 | openssl_sha3 + openssl_sm3sm4 + zlib_isal(coverage-max 新测试集) |
 
 判定(m 系):exit 0 + yaml 无 `result: fail` + 无工具级崩溃标志;
 x 系(预期注入失败):完成执行且不挂死即 PASS。

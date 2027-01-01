@@ -299,7 +299,7 @@ static int zlib_check_init(struct test *test)
 
 /* Per-worker reusable compression state and output buffer. test->data is
  * shared read-only; everything written during run must be thread-local
- * (isal_igzip precedent). Allocated lazily, intentionally not freed in
+ * (zlib_isal precedent). Allocated lazily, intentionally not freed in
  * cleanup: the forked child exits right after and the OS reclaims it. */
 static thread_local z_stream tls_stream;
 static thread_local bool tls_stream_ready = false;

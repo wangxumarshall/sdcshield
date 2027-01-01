@@ -79,7 +79,7 @@ done
 echo "========== 阶段 1e：压缩 level 谱（level 0..3） =========="
 for L in 0 1 2 3; do
   echo "[$(date +%H:%M:%S)] level=$L → $LOG_DIR/igzip_L${L}.yaml"
-  $SDC -O isal_igzip.level=$L -e isal_igzip -t "$SWEEP_TIME" -o "$LOG_DIR/igzip_L${L}.yaml"
+  $SDC -O zlib_isal.level=$L -e zlib_isal -t "$SWEEP_TIME" -o "$LOG_DIR/igzip_L${L}.yaml"
 done
 
 # ---------- 阶段 1f：加密/哈希全家族 + LU + 混合多样性轮 ----------
@@ -90,14 +90,14 @@ $SDC -e openssl_sha,openssl_sha3,openssl_sm3sm4,isal_crc32_gzip \
 echo "[$(date +%H:%M:%S)] lu → $LOG_DIR/lu.yaml"
 $SDC -e openblas_lu -t "$SWEEP_TIME" -o "$LOG_DIR/lu.yaml"
 echo "[$(date +%H:%M:%S)] mixed → $LOG_DIR/mixed.yaml"
-$SDC -e openblas_dgemm,sleef_neon,pocketfft_fft,isal_igzip,openssl_sha3,zstd19 \
+$SDC -e openblas_dgemm,sleef_neon,pocketfft_fft,zlib_isal,openssl_sha3,zstd19 \
      -t "$SWEEP_TIME" -o "$LOG_DIR/mixed.yaml"
 
 # ---------- 阶段 2：全绿档固定 seed 驻留 ----------
 # --max-test-loop-count=0 关 fracturing：单模式持续暴露（CORE179 判别条件）
 echo "========== 阶段 2：深驻留（$DWELL_TIME，fracturing 关闭） =========="
 echo "[$(date +%H:%M:%S)] dwell → $LOG_DIR/dwell.yaml"
-$SDC --max-test-loop-count=0 -e openblas_dgemm,sleef_neon,pocketfft_fft,isal_igzip \
+$SDC --max-test-loop-count=0 -e openblas_dgemm,sleef_neon,pocketfft_fft,zlib_isal \
      -t "$DWELL_TIME" -o "$LOG_DIR/dwell.yaml"
 
 # ---------- 汇总 ----------

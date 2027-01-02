@@ -178,16 +178,23 @@ WINDOW=${SDC_DETECT_WINDOW:-300}
 # SDC_DETECT_QUALIFY 仍可设置但已忽略（旧的"单用例达标"语义已废弃）。
 FAILS=${SDC_DETECT_FAILS:-5}
 LIMIT=${SDC_DETECT_LIMIT:-0}
+# MAX_ROUNDS 是轮数上限：0 表示一轮接一轮无限循环，直到累计报错达到 FAILS 或被 Ctrl-C 打断。
+# --once 与默认的计数口径完全相同，唯一区别是名单只走一遍，所以实现上就是上限 1，优先于环境变量。
+MAX_ROUNDS=${SDC_DETECT_MAX_ROUNDS:-0}
 SKIP_FUZZING=${SDC_DETECT_SKIP_FUZZING:-}
 if [ -n "${SDC_DETECT_FUZZ_CMD:-}" ]; then
     FUZZ_CMD=$SDC_DETECT_FUZZ_CMD
 else
     FUZZ_CMD="python3 sdc-fuzzing/sdc-fuzzing"
 fi
-for v in WINDOW FAILS LIMIT; do
-    [[ "${!v}" =~ ^[0-9]+$ ]] || die "WINDOW, FAILS and LIMIT must be non-negative integers"
+for v in WINDOW FAILS LIMIT MAX_ROUNDS; do
+    [[ "${!v}" =~ ^[0-9]+$ ]] || die "WINDOW, FAILS, LIMIT and MAX_ROUNDS must be non-negative integers"
 done
 [ "$WINDOW" -ge 1 ] && [ "$FAILS" -ge 1 ] || die "WINDOW and FAILS must each be at least 1"
+# 先校验环境变量再应用 --once：--once 不应让非法的 MAX_ROUNDS 蒙混过关
+if [ "$ONCE" = 1 ]; then
+    MAX_ROUNDS=1
+fi
 read -r -a EXTRA_ARGS <<< "${SDC_DETECT_EXTRA_ARGS:-}"
 
 # ---------------- 找 sdcshield 程序 ----------------
@@ -556,15 +563,16 @@ run_child() {
 
 IDX=0
 # FAILS_TOTAL 是全局累计报错次数：每个用例的每次 fail/crash 都加 1，达到 FAILS 就停止（STOPPED=1）。
-# ROUND 是当前轮次号，LAST_FAIL_TEST/LAST_FAIL_ROUND 记录最近一次报错的位置。
+# ROUND 是当前轮次号（主循环每轮加 1），LAST_FAIL_TEST/LAST_FAIL_ROUND 记录最近一次报错的位置。
 FAILS_TOTAL=0
 STOPPED=0
-ROUND=1
+ROUND=0
 LAST_FAIL_TEST=""
 LAST_FAIL_ROUND=1
 
 # 运行一个用例的时间窗，向 summary.txt 写一行。每次 fail/crash 都计入全局累计 FAILS_TOTAL 并立刻
 # 打印一行，累计达到 FAILS 时置 STOPPED=1 并停止重跑。返回 0 表示未达阈值、流程可以继续。
+# yaml 和 console 写在当前轮目录 RDIR 下，文件名前缀是本用例在本轮内的序号。
 run_window() {   # 级别 用例名 组合号
     local lvl=$1 name=$2 combo=$3
     local start=$SECONDS deadline=$(( SECONDS + WINDOW )) fails=0 verdict="" k=0 yaml rc r left incomplete=0
@@ -578,7 +586,7 @@ run_window() {   # 级别 用例名 组合号
         k=$(( k + 1 ))
         suffix=""
         [ "$combo" != "-" ] && suffix="_c$combo"
-        yaml="$OUT/$(printf '%03d' "$IDX")_${name}${suffix}.$k.yaml"
+        yaml="$RDIR/$(printf '%03d' "$IDX")_${name}${suffix}.$k.yaml"
         rc=0
         run_child env ${envv[@]+"${envv[@]}"} timeout -s INT "$(( left + 30 ))" "$BIN" \
             --quality=-1 -e "$name" -t "$(( left * 1000 ))" -Y -o "$yaml" \
@@ -666,16 +674,29 @@ echo "Rules     : max $WINDOW s per test; stop after $FAILS total failures"
 echo "Output dir: $OUT"
 echo "# round|level|test|combo|fails|seconds|verdict|total" > "$SUMMARY"
 
-while IFS='|' read -r lvl name combo; do
-    process "$lvl" "$name" "$combo"
+# 主循环：一轮接一轮按 list.txt 的顺序运行，直到累计报错达到 FAILS（STOPPED=1）、被 Ctrl-C 打断
+# （INTERRUPTED=1）或达到轮数上限 MAX_ROUNDS（0 表示不限）。每轮一个独立子目录 round-NNN/，
+# yaml 和 console 都落在里面；每轮开始打印轮次号、起点时间和当时的全局累计，time-to-fail 相对
+# 每轮起点计算。每轮重新读取 list.txt；full 模式的 sdc-fuzzing 兜底只在第 1 轮末尾运行一次。
+FUZZ_NOTE=""
+while :; do
+    ROUND=$(( ROUND + 1 ))
+    IDX=0
+    RDIR="$OUT/round-$(printf '%03d' "$ROUND")"
+    mkdir -p "$RDIR" || die "cannot create round directory $RDIR"
+    echo "== round $ROUND start $(date +%Y-%m-%dT%H:%M:%S%z) (fails_total=$FAILS_TOTAL)"
+    while IFS='|' read -r lvl name combo; do
+        process "$lvl" "$name" "$combo"
+        [ "$STOPPED" = 1 ] && break
+        [ "$INTERRUPTED" = 1 ] && break
+    done < "$LIST"
+    if [ "$MODE" = "full" ] && [ "$ROUND" -eq 1 ] && [ "$INTERRUPTED" != 1 ] && [ "$STOPPED" != 1 ] && [ "$SKIP_FUZZING" != 1 ]; then
+        run_fuzzing
+    fi
     [ "$STOPPED" = 1 ] && break
     [ "$INTERRUPTED" = 1 ] && break
-done < "$LIST"
-
-FUZZ_NOTE=""
-if [ "$MODE" = "full" ] && [ "$INTERRUPTED" != 1 ] && [ "$STOPPED" != 1 ] && [ "$SKIP_FUZZING" != 1 ]; then
-    run_fuzzing
-fi
+    [ "$MAX_ROUNDS" -gt 0 ] && [ "$ROUND" -ge "$MAX_ROUNDS" ] && break
+done
 
 if [ "$INTERRUPTED" = 1 ]; then
     FINAL="interrupted (fails_total=$FAILS_TOTAL, rounds=$ROUND)"

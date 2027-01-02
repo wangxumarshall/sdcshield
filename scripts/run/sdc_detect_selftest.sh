@@ -2,13 +2,17 @@
 # sdc_detect_selftest.sh — sdc_detect.sh 的自检
 #
 # 用一个假的 sdcshield 程序和一份夹具清单代替真实二进制，检查型号选择、类别过滤、
-# 源码/二进制双来源报告、回退路径、停止规则、Ctrl-C、adaptive 组合和 sdc-fuzzing。
+# 源码/二进制双来源报告、回退路径、停止规则、Ctrl-C、adaptive 组合、sdc-fuzzing，
+# 以及轮次循环（跨轮累计、轮目录、--once、SDC_DETECT_MAX_ROUNDS）。
 # 几秒钟跑完，不需要真的 sdcshield，也不改动仓库。
 #
 # 用法：bash scripts/run/sdc_detect_selftest.sh
 # 退出码：0 全部通过；1 有失败的用例。
 
 set -uo pipefail
+# 自检不受父进程环境里同名旋钮的影响：这些变量由各用例按需显式注入，没注入的一律取脚本默认值。
+# SDC_DETECT_WINDOW 也在其中：t_smoke_loops 验证的是 --smoke 自己注入的 3 秒窗口。
+unset SDC_DETECT_FAILS SDC_DETECT_QUALIFY SDC_DETECT_MAX_ROUNDS SDC_DETECT_WINDOW
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DETECT="$SCRIPT_DIR/sdc_detect.sh"
@@ -21,7 +25,9 @@ FAILED=0
 
 # 假的 sdcshield：行为由环境变量 STUB_LOG、STUB_LIST、STUB_ISA、STUB_ISA_FAIL、
 # STUB_ACT、STUB_DIR 决定。STUB_ACT 每行是“用例名 动作”，动作有
-# pass、fail、fail2pass、skip、killed、hang；没写的用例按 pass。
+# pass、fail、fail2pass、pass2fail、skip、killed、hang、pass2hang；没写的用例按 pass。
+# fail2pass / pass2fail / pass2hang 按调用次数切换，计数放在 $STUB_DIR/count.<用例名>：
+# fail2pass 前 2 次 fail 之后 pass；pass2fail 和 pass2hang 第 1 次 pass，之后分别 fail、hang。
 cat > "$TMP/sdcshield" <<'EOF'
 #!/bin/bash
 [ -n "${STUB_LOG:-}" ] && {
@@ -55,30 +61,38 @@ if [ "$isa" = 1 ]; then
 fi
 act=$(awk -v n="$name" '$1 == n { print $2 }' "${STUB_ACT:-/dev/null}" | head -1)
 act=${act:-pass}
+bump() {   # 该用例的调用计数加 1，输出新值
+    local f="$STUB_DIR/count.$name" c
+    c=$(cat "$f" 2>/dev/null || echo 0)
+    c=$((c + 1))
+    echo "$c" > "$f"
+    echo "$c"
+}
+hang_run() {   # 挂住，收到 INT 后结束
+    trap 'kill $p 2>/dev/null' INT
+    sleep 60 &
+    p=$!
+    wait "$p"
+    exit 0
+}
+write_fail() {
+    printf -- "- { test: %s, result: fail }\nexit: fail\n" "$name" > "$out"
+    exit 1
+}
 case "$act" in
-    fail)
-        printf -- "- { test: %s, result: fail }\nexit: fail\n" "$name" > "$out"
-        exit 1 ;;
+    fail) write_fail ;;
     fail2pass)
-        f="$STUB_DIR/count.$name"
-        c=$(cat "$f" 2>/dev/null || echo 0)
-        c=$((c + 1))
-        echo "$c" > "$f"
-        if [ "$c" -le 2 ]; then
-            printf -- "- { test: %s, result: fail }\nexit: fail\n" "$name" > "$out"
-            exit 1
-        fi ;;
+        [ "$(bump)" -le 2 ] && write_fail ;;
+    pass2fail)
+        [ "$(bump)" -ge 2 ] && write_fail ;;
+    pass2hang)
+        [ "$(bump)" -ge 2 ] && hang_run ;;
     skip)
         printf -- "- { test: %s, result: skip }\nexit: pass\n" "$name" > "$out"
         exit 0 ;;
     killed)
         exit 124 ;;
-    hang)
-        trap 'kill $p 2>/dev/null' INT
-        sleep 60 &
-        p=$!
-        wait "$p"
-        exit 0 ;;
+    hang) hang_run ;;
 esac
 printf -- "- { test: %s, result: pass }\nexit: pass\n" "$name" > "$out"
 exit 0
@@ -137,14 +151,15 @@ awk -F'\t' '$1 != "unrunnable_test" { print $1 }' "$TMP/isa.txt" > "$TMP/list.tx
 OUT=""
 RC=0
 LOG=""
-# 运行 sdc_detect.sh。W、F、LIMIT 是时间窗、全局报错阈值、每级上限；F 不设置时不注入
-# SDC_DETECT_FAILS，由脚本取默认值（默认 5 是否正确由 t_default_threshold_is_five 检查）。
+# 运行 sdc_detect.sh。W、F、LIMIT、MAX_ROUNDS 是时间窗、全局报错阈值、每级上限、轮数上限（0 = 无限）；
+# F 不设置时不注入 SDC_DETECT_FAILS，由脚本取默认值（默认 5 是否正确由 t_default_threshold_is_five 检查）。
 # FUZZ 设为 0 表示允许运行 sdc-fuzzing；FUZZ_CMD 是代替 sdc-fuzzing 的命令。
+# 默认无限循环，所以没有用 --once 或 MAX_ROUNDS 限定的用例必须靠报错阈值或 Ctrl-C 停下来。
 run_detect() {
     OUT=$(mktemp -d "$TMP/out.XXXXXX")
     LOG="$OUT/stub.log"
     : > "$LOG"
-    rm -f "$TMP"/count.*   # 假 sdcshield 的 fail2pass 计数放在 STUB_DIR 下，每次运行从 0 开始
+    rm -f "$TMP"/count.*   # 假 sdcshield 的按次数切换动作（fail2pass 等）计数放在 STUB_DIR 下，每次运行从 0 开始
     RC=0
     local ea=(
         "SDC_BIN=$TMP/sdcshield" "STUB_LOG=$LOG" "STUB_LIST=${LIST_FILE:-$TMP/list.txt}"
@@ -153,7 +168,7 @@ run_detect() {
         "SDC_DETECT_MANIFEST=${MANIFEST_FILE:-$TMP/manifest.tsv}"
         "SDC_DETECT_FEATURES=${DETECT_FEATURES:-asimd sve}"
         "SDC_DETECT_SKIP_FUZZING=${FUZZ:-1}" "SDC_DETECT_WINDOW=${W:-60}"
-        "SDC_DETECT_LIMIT=${LIMIT:-0}"
+        "SDC_DETECT_LIMIT=${LIMIT:-0}" "SDC_DETECT_MAX_ROUNDS=${MAX_ROUNDS:-0}"
         "SDC_DETECT_FUZZ_CMD=${FUZZ_CMD:-true}"
     )
     [ -n "${F:-}" ] && ea+=("SDC_DETECT_FAILS=$F")
@@ -267,7 +282,7 @@ t_report_counts() {
 t_unrunnable_tests_are_excluded() {
     run_detect 920b --dry-run
     grep -q '|unrunnable_test|' < <(dry_output) && err "dry-run 列出了不可运行的用例"
-    run_detect 920b
+    run_detect 920b --once
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     [ "$(called unrunnable_test)" = 0 ] || err "运行了本机不能运行的用例"
 }
@@ -372,9 +387,9 @@ t_stops_at_global_threshold() {
     [ "$(called sve_b)" = 0 ] || err "达标后不应跑下一用例"
     summary_lines | grep -qE '^1\|sve\|sve_a\|-\|3\|[0-9]+\|failed\|3$' || err "summary 行错"
     [ "$(final_line)" = "result|SDC detected: 3 failures in 1 rounds (last: sve_a round 1)" ] || err "结果行：$(final_line)"
-    # 每次报错立刻在控制台打印一行，带全局序号、轮次、用例和 yaml 路径
+    # 每次报错立刻在控制台打印一行，带全局序号、轮次、用例和 yaml 路径（yaml 在轮目录内）
     [ "$(grep -c '^FAIL #' "$OUT.stdout")" = 3 ] || err "FAIL 行数是 $(grep -c '^FAIL #' "$OUT.stdout")，应为 3"
-    grep -qF "FAIL #1 round=1 test=sve_a combo=- yaml=$OUT/001_sve_a.1.yaml" "$OUT.stdout" \
+    grep -qF "FAIL #1 round=1 test=sve_a combo=- yaml=$OUT/round-001/001_sve_a.1.yaml" "$OUT.stdout" \
         || err "缺少第一次报错的控制台行：$(grep '^FAIL #' "$OUT.stdout" | head -1)"
 }
 
@@ -415,27 +430,28 @@ t_reruns_until_fail_threshold() {
 t_fail_then_pass_is_recorded() {
     # 窗口内报错后转 pass：记 failed 行（fails=2、total=2），未达阈值所以继续下一个用例
     printf 'sve_a fail2pass\n' > "$TMP/act.txt"
-    F=3 run_detect 920b
+    F=3 run_detect 920b --once
     summary_lines | grep -qE '^1\|sve\|sve_a\|-\|2\|[0-9]+\|failed\|2$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_b)" = 1 ] || err "没有继续运行下一个用例"
 }
 
 t_skip_is_recorded() {
     printf 'sve_a skip\n' > "$TMP/act.txt"
-    run_detect 920b
+    run_detect 920b --once
     summary_lines | grep -qE '^1\|sve\|sve_a\|-\|0\|[0-9]+\|skipped\|0$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_a)" = 1 ] || err "被跳过的用例被调用了 $(called sve_a) 次"
 }
 
 t_killed_run_is_incomplete() {
     printf 'sve_a killed\n' > "$TMP/act.txt"
-    run_detect 920b
+    run_detect 920b --once
     summary_lines | grep -qE '^1\|sve\|sve_a\|-\|0\|[0-9]+\|incomplete\|0$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_b)" = 1 ] || err "没有继续运行下一个用例"
 }
 
 t_combo_env_is_passed() {
-    run_detect 920 full
+    : > "$TMP/act.txt"
+    run_detect 920 full --once
     grep -qx 'env ADAPTIVE_L3_SDC_COMBO=0' "$LOG" || err "没有收到组合号 0"
     grep -qx 'env ADAPTIVE_L3_SDC_COMBO=20' "$LOG" || err "没有收到组合号 20"
     [ "$(called adaptive_l3_sdc)" = 21 ] || err "adaptive_l3_sdc 被调用了 $(called adaptive_l3_sdc) 次，应为 21 次"
@@ -470,7 +486,7 @@ t_ctrl_c_writes_summary() {
 t_fuzzing_runs_when_not_detected() {
     : > "$TMP/act.txt"
     printf '#!/bin/bash\necho run >> "%s"\n' "$TMP/fuzz.log" > "$TMP/fake_fuzz.sh"
-    FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
+    FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full --once
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     [ "$(wc -l < "$TMP/fuzz.log" 2>/dev/null || echo 0)" = 1 ] || err "sdc-fuzzing 被调用的次数不对"
     final_line | grep -q 'sdc-fuzzing ran' || err "结果行是：$(final_line)"
@@ -488,7 +504,7 @@ t_fuzzing_skipped_when_detected() {
 t_fuzzing_failure_is_reported() {
     : > "$TMP/act.txt"
     printf '#!/bin/bash\nexit 3\n' > "$TMP/fail_fuzz.sh"
-    F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fail_fuzz.sh" run_detect 920b full
+    F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fail_fuzz.sh" run_detect 920b full --once
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     final_line | grep -q 'sdc-fuzzing failed (exit code 3)' || err "结果行是：$(final_line)"
     [ "$(summary_lines | wc -l)" -ge 1 ] || err "之前的检测结果丢了"
@@ -503,7 +519,7 @@ t_generated_tests_are_run() {
     printf 'sdc_fuzzing_selftest_stub\n' >> "$TMP/list.txt"
     printf '#!/bin/bash\n' > "$TMP/gen_fuzz.sh"
     local rc=0
-    FUZZ=0 FUZZ_CMD="bash $TMP/gen_fuzz.sh" run_detect 920b full || rc=$?
+    FUZZ=0 FUZZ_CMD="bash $TMP/gen_fuzz.sh" run_detect 920b full --once || rc=$?
     rm -f "$dir/selftest_stub.cpp"
     rmdir "$dir" 2>/dev/null
     [ ! -e "$dir/selftest_stub.cpp" ] || err "没有清理生成的文件"
@@ -527,10 +543,132 @@ t_fuzzing_skipped_in_package_layout() {
     env STUB_LOG="$LOG" STUB_LIST="$TMP/list.txt" STUB_ISA="$TMP/isa.txt" STUB_ISA_FAIL=0 \
         STUB_ACT="$TMP/act.txt" STUB_DIR="$TMP" SDC_DETECT_OUT="$OUT" \
         SDC_DETECT_FEATURES="asimd sve" SDC_DETECT_LIMIT=2 \
-        bash "$pkg/sdc_detect.sh" 920b full > "$OUT.stdout" 2>&1 || RC=$?
+        bash "$pkg/sdc_detect.sh" 920b full --once > "$OUT.stdout" 2>&1 || RC=$?
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     final_line | grep -q 'sdc-fuzzing not present in package, fallback skipped' || err "结果行是：$(final_line)"
     summary_lines | grep -qE '^1\|sdc-fuzzing\|sdc-fuzzing\|-\|0\|0\|skipped\|0$' || err "没有跳过说明的结果行"
+}
+
+# ---- 轮次循环（默认一轮接一轮直到累计报错达标；--once 或 SDC_DETECT_MAX_ROUNDS 限定轮数）----
+# 每个用例都自己重写 act.txt：前面用例留下的 fail/hang 动作会让这里"应跑 N 轮"的断言失真。
+# 轮首横幅：== round <N> start <ISO时间戳> (fails_total=<K>)
+
+t_cross_round_accumulation() {
+    # 第 1 轮 pass、第 2 轮才报错：报错跨轮累计，第 2 轮凑满阈值即停
+    printf 'sve_a pass2fail\n' > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    LIST_OVERRIDE="$TMP/one.txt" F=2 run_detect 920b
+    [ "$RC" -eq 0 ] || err "rc=$RC"
+    # 每轮开始打印轮次号、起点时间戳和当时的全局累计（time-to-fail 相对这个起点计算）
+    grep -qE '^== round 1 start [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{4} \(fails_total=0\)$' "$OUT.stdout" \
+        || err "第1轮横幅：$(grep '^== round' "$OUT.stdout" | tr '\n' ' ')"
+    grep -qE '^== round 2 start [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{4} \(fails_total=0\)$' "$OUT.stdout" \
+        || err "第2轮横幅：$(grep '^== round' "$OUT.stdout" | tr '\n' ' ')"
+    summary_lines | grep -qE '^1\|custom\|sve_a\|-\|0\|[0-9]+\|no-error\|0$' || err "第1轮行错"
+    summary_lines | grep -qE '^2\|custom\|sve_a\|-\|2\|[0-9]+\|failed\|2$' || err "第2轮行错"
+    [ "$(final_line)" = "result|SDC detected: 2 failures in 2 rounds (last: sve_a round 2)" ] || err "结果行：$(final_line)"
+    # 每轮一个独立子目录，yaml 和 console 都落在轮目录内，顶层不再放 yaml
+    [ -d "$OUT/round-001" ] && [ -d "$OUT/round-002" ] || err "轮目录缺失"
+    ls "$OUT/round-002/"*.yaml >/dev/null 2>&1 || err "第2轮 yaml 未落轮目录"
+    ls "$OUT/round-002/"*.yaml.console >/dev/null 2>&1 || err "第2轮 console 未落轮目录"
+    [ -z "$(ls "$OUT"/*.yaml 2>/dev/null)" ] || err "顶层目录不应再有 yaml"
+    [ ! -d "$OUT/round-003" ] || err "达标后不应开第 3 轮"
+}
+
+t_max_rounds_exhaustion() {
+    # 达到轮数上限仍未检出：正常收尾 rc=0，结果行注明轮数和累计
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=2 run_detect 920b
+    [ "$RC" -eq 0 ] || err "rc=$RC"
+    [ "$(called sve_a)" = 2 ] || err "应跑 2 轮，实际调用 $(called sve_a) 次"
+    [ "$(final_line)" = "result|no SDC in 2 rounds (fails_total=0)" ] || err "结果行：$(final_line)"
+    [ "$(summary_lines | wc -l)" = 2 ] || err "summary 应有 2 行用例结果"
+    [ ! -d "$OUT/round-003" ] || err "达到 MAX_ROUNDS 后不应开第 3 轮"
+}
+
+t_once_single_pass() {
+    # --once 只走一遍名单：计数口径和结果行格式与默认相同，只是不开始第 2 轮
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    LIST_OVERRIDE="$TMP/one.txt" run_detect 920b --once
+    [ "$RC" -eq 0 ] || err "rc=$RC"
+    [ "$(called sve_a)" = 1 ] || err "--once 应只跑 1 轮，实际调用 $(called sve_a) 次"
+    [ "$(final_line)" = "result|no SDC in 1 rounds (fails_total=0)" ] || err "结果行：$(final_line)"
+    [ ! -d "$OUT/round-002" ] || err "--once 不应开第 2 轮"
+}
+
+t_once_overrides_max_rounds() {
+    # --once 等价于轮数上限 1，优先于环境变量给的更大上限
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=5 run_detect 920b --once
+    [ "$RC" -eq 0 ] || err "rc=$RC"
+    [ "$(called sve_a)" = 1 ] || err "--once 应优先于 MAX_ROUNDS，实际调用 $(called sve_a) 次"
+}
+
+t_max_rounds_invalid() {
+    # 非法的 MAX_ROUNDS 按准备失败退出；--once 不能绕过校验
+    MAX_ROUNDS=abc run_detect 920b --once
+    [ "$RC" -eq 1 ] || err "非法 MAX_ROUNDS 应 rc=1，实际 $RC"
+    grep -q 'FATAL: .*MAX_ROUNDS must be non-negative integers' "$OUT.stdout" || err "缺少 MAX_ROUNDS 校验提示"
+    [ "$(grep -c 'call .* -e ' "$LOG")" = 0 ] || err "校验失败后不应运行用例"
+}
+
+t_smoke_loops() {
+    # --smoke 同样循环，快档注入不变（窗口 3 秒）。不经 run_detect：它固定注入 SDC_DETECT_WINDOW，
+    # 会盖掉 --smoke 自己的默认值，而这里要验证的正是 --smoke 的注入。
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    OUT=$(mktemp -d "$TMP/out.XXXXXX")
+    LOG="$OUT/stub.log"
+    : > "$LOG"
+    RC=0
+    env SDC_BIN="$TMP/sdcshield" STUB_LOG="$LOG" STUB_LIST="$TMP/list.txt" \
+        STUB_ISA="$TMP/isa.txt" STUB_ISA_FAIL=0 STUB_ACT="$TMP/act.txt" STUB_DIR="$TMP" \
+        SDC_DETECT_OUT="$OUT" SDC_DETECT_MANIFEST="$TMP/manifest.tsv" \
+        SDC_DETECT_FEATURES="asimd sve" SDC_DETECT_LIST_FILE="$TMP/one.txt" \
+        SDC_DETECT_MAX_ROUNDS=2 bash "$DETECT" 920b --smoke > "$OUT.stdout" 2>&1 || RC=$?
+    [ "$RC" -eq 0 ] || err "rc=$RC"
+    [ "$(called sve_a)" = 2 ] || err "--smoke 应跑 2 轮，实际调用 $(called sve_a) 次"
+    grep -qE 'call .* -e sve_a -t 3000 ' "$LOG" || err "--smoke 窗口应为 3s：$(grep -m1 'call ' "$LOG")"
+}
+
+t_ctrl_c_round2() {
+    # 第 1 轮 pass、第 2 轮 hang 时 Ctrl-C：rc=2，第 1 轮的结果保留，结果行带 fails_total 和 rounds=2
+    printf 'sve_a pass2hang\n' > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    rm -f "$TMP"/count.*   # pass2hang 按调用次数切换，计数必须从 0 开始（第 1 轮 pass、第 2 轮 hang）
+    OUT=$(mktemp -d "$TMP/out.XXXXXX")
+    LOG="$OUT/stub.log"
+    : > "$LOG"
+    ( trap - INT; exec env SDC_BIN="$TMP/sdcshield" STUB_LOG="$LOG" STUB_LIST="$TMP/list.txt" \
+        STUB_ISA="$TMP/isa.txt" STUB_ISA_FAIL=0 STUB_ACT="$TMP/act.txt" STUB_DIR="$TMP" \
+        SDC_DETECT_MANIFEST="$TMP/manifest.tsv" SDC_DETECT_FEATURES="asimd sve" \
+        SDC_DETECT_LIST_FILE="$TMP/one.txt" \
+        SDC_DETECT_OUT="$OUT" bash "$DETECT" 920b ) > "$OUT.stdout" 2>&1 &
+    local pid=$! i
+    # 等第 2 轮的调用真正开始再发 Ctrl-C（最多 10 秒），固定 sleep 在重负载下可能落在第 1 轮
+    for i in $(seq 1 100); do
+        [ "$(called sve_a)" -ge 2 ] && break
+        sleep 0.1
+    done
+    [ "$(called sve_a)" -ge 2 ] || {
+        # 失败路径也要收掉后台脚本：默认无限循环的它一旦成为孤儿，在 EXIT trap 删掉 stub 后会空转
+        kill -INT "$pid" 2>/dev/null; sleep 2; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+        err "10 秒内没有开始第 2 轮"
+    }
+    sleep 1
+    kill -INT "$pid"
+    RC=0
+    wait "$pid" || RC=$?
+    [ "$RC" = 2 ] || err "退出码是 $RC，应为 2"
+    summary_lines | grep -qE '^1\|custom\|sve_a\|-\|0\|[0-9]+\|no-error\|0$' || err "第1轮行是：$(summary_lines | grep '|sve_a|' | tr '\n' ' ')"
+    summary_lines | grep -qE '^2\|custom\|sve_a\|-\|0\|[0-9]+\|incomplete\|0$' || err "第2轮行是：$(summary_lines | grep '|sve_a|' | tr '\n' ' ')"
+    [ "$(final_line)" = "result|interrupted (fails_total=0, rounds=2)" ] || err "结果行是：$(final_line)"
+    sleep 1
+    pgrep -f "$TMP/sdcshield" > /dev/null && err "假的 sdcshield 还在运行"
+    return 0
 }
 
 t_manifest_matches_sources() {
@@ -582,6 +720,13 @@ check fuzzing_skipped_when_detected t_fuzzing_skipped_when_detected
 check fuzzing_failure_is_reported t_fuzzing_failure_is_reported
 check generated_tests_are_run t_generated_tests_are_run
 check fuzzing_skipped_in_package_layout t_fuzzing_skipped_in_package_layout
+check cross_round_accumulation t_cross_round_accumulation
+check max_rounds_exhaustion t_max_rounds_exhaustion
+check once_single_pass t_once_single_pass
+check once_overrides_max_rounds t_once_overrides_max_rounds
+check max_rounds_invalid t_max_rounds_invalid
+check smoke_loops t_smoke_loops
+check ctrl_c_round2 t_ctrl_c_round2
 check manifest_matches_sources t_manifest_matches_sources
 check manifest_families t_manifest_families
 

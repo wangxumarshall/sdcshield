@@ -328,7 +328,7 @@ OpenBLAS 单线程（`USE_THREAD=0`）是刻意设计：库内多线程引入非
 ./builddir/sdcshield -e openblas_dgemm,openblas_sgemm,openblas_zgemm,sleef_neon,zlib_isal,pocketfft_fft,openssl_sha -t 30000
 ```
 
-**GEMM 尺寸/形态扫谱**：`-O <testid>.mdim=N`（默认内存自适应，可扫 L1D→L2→LLC→DRAM→NUMA 工作集）+ `.transab=0..3`（NN/NT/TN/TT packing 相位）+ `.beta_permille`（β≠0 命中 C 读改写路径）——参数语义、合法域与两个易错点见「Test knob」总表。
+**GEMM 尺寸/形态扫谱**：`-O <testid>.mdim=N`（默认内存自适应，并受单次调用时间预算约束——全核下一次 GEMM/LU 不到 1 s，`-t` 窗口按次检查；显式 N 可扫 L1D→L2→LLC→DRAM→NUMA 工作集）+ `.transab=0..3`（NN/NT/TN/TT packing 相位）+ `.beta_permille`（β≠0 命中 C 读改写路径）——参数语义、合法域与两个易错点见「Test knob」总表。
 
 **每测试每档工作集足迹**（每线程 scratch = 3 矩阵；矩阵字节数 = mdim² × 元素宽度）：
 
@@ -362,7 +362,7 @@ for m in 64 256 512 1024; do
     -O openblas_zgemm.mdim=$m -e openblas_dgemm,openblas_sgemm,openblas_zgemm -t 15m
 done
 
-# 模式 B：混合套件（多样性 = 检出率；默认内存自适应档，与全部其他测试同跑）
+# 模式 B：混合套件（多样性 = 检出率；默认档 = 内存自适应 × 单次调用时间预算，与全部其他测试同跑）
 ./builddir/sdcshield -e openblas_dgemm,openblas_sgemm,openblas_zgemm,zstd19,sleef_neon,zlib_isal,pocketfft_fft,openssl_sha -t 30m
 
 # 模式 C：大矩阵深压（大内存主机；4096 档单迭代分钟级，必要时 -n 限并发控内存）

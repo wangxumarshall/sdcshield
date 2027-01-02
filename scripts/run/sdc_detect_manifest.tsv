@@ -1037,11 +1037,11 @@ neon_v82_isa_mut_32reg	neon	none	0	2	any	test	0	1	tests/cpu/arm64/neon_v82_isa_m
 numa_affinity_diff	nonsimd	none	0	0	any	test	0	1	tests/cpu/supplement/numa_affinity_diff.cpp	311
 ooo_dep_chain_arm	nonsimd	none	0	2	any	test	0	1	tests/cpu/arm64/ooo_dep_chain_arm.cpp	366
 ooo_dep_chain_sve	sve	sve	0	2	any	test	0	1	tests/cpu/sve/mem/ooo_dep_chain_sve.cpp	411
-openblas_cgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/cgemm.cpp	266
-openblas_dgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/dgemm.cpp	314
-openblas_lu	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/lu.cpp	239
-openblas_sgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/sgemm.cpp	238
-openblas_zgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/zgemm.cpp	253
+openblas_cgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/cgemm.cpp	279
+openblas_dgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/dgemm.cpp	327
+openblas_lu	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/lu.cpp	252
+openblas_sgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/sgemm.cpp	251
+openblas_zgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/zgemm.cpp	266
 openssl_sha	neon	none	0	2	any	test	0	1	tests/cpu/openssl/openssl_sha.cpp	230
 openssl_sha3	neon	none	0	2	any	test	0	1	tests/cpu/openssl/openssl_sha3.cpp	289
 openssl_sm3sm4	neon	none	0	2	any	test	0	2	tests/cpu/openssl/openssl_sm3sm4.cpp	314

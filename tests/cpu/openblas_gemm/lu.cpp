@@ -43,7 +43,10 @@
  * or a memory-adaptive default when neither is set (4 double matrices
  * per thread — the global a/lu and per-thread ac buffers are n^2 each
  * and b/ipiv/x/ipivc/xc are O(n) — at a 6.0x (eigen-GEMM) RSS ratio and 85% of
- * physical memory, clamped to 128..8192; explicit knob range 16..16384). The knob sweeps the
+ * physical memory, clamped to 128..8192; explicit knob range 16..16384). The
+ * memory-adaptive value is also capped by a per-call time budget — with all
+ * cores busy one LAPACKE_dgesv takes a fraction of a second — so that the -t
+ * window is checked at a fine granularity (see time_budget.h). The knob sweeps the
  * working set across L1D (64KB) / L2 (512KB) / LLC / DRAM on TSV110
  * (64: 32KB, 256: 512KB, 1024: 8MB, 2048: 32MB per matrix) at an O(n^3)
  * flop budget per iteration (2048^3 = 8.6e9 flops, matching the mdim 2048
@@ -61,6 +64,7 @@
 
 #include <sandstone.h>
 #include "sdc_stress_config.h"
+#include "time_budget.h"
 
 #include <lapacke.h>
 
@@ -113,7 +117,15 @@ static double random_bounded(void) {
  *   3. 自适应默认: 全局 a/lu (n²) + b/ipiv/x (O(n)) + 每线程 ac (n²) +
  *      ipivc/xc (O(n)) ≈ 4 个 double 方阵/线程, RSS 峰值 ≈ 矩阵体积
  *      6.0 倍(eigen 同模型), 合计占物理内存 85%, clamp [128, 8192] (显式配置下限
- *      16 兼容旧范围, 自适应下限 128 免得默认工作集缩进 L1)。 */
+ *      16 兼容旧范围, 自适应下限 128 免得默认工作集缩进 L1)。
+ *   自适应默认的上限 8192 再按单次调用时间预算收缩 (time_budget.h): TEST_LOOP
+ *   粒度是 1, 两次时限检查之间就是一次完整 LAPACKE_dgesv, 默认阶数必须让这一
+ *   次调用保持在 ~1 s 量级, 否则 -t 窗口形同虚设。 */
+/* 单次调用时间预算的参考阶数 (128 线程全核时的默认值): 修复前默认 n=1072,
+ * 一次 LAPACKE_dgesv 约 1.5–2.9 s, -t 5000 窗口 5.80 s 才结束 (2026-01-02 鲲鹏
+ * 920, 整机空闲); 取 576 后实测 4 次调用一段 ≈1.3 s, 一次调用 ≈0.32 s。 */
+#define LU_TIME_BUDGET_DIM_REF 576
+
 static int openblas_lu_n(struct test *test)
 {
     int64_t v = sdc_knob_int_clamped(test, "n", 0, 16, 16384);
@@ -121,7 +133,8 @@ static int openblas_lu_n(struct test *test)
         sdc_env_knob_int_clamped("openblas_lu", "n", &v, 16, 16384);
     if (v > 0)
         return (int)v;
-    return sdc_auto_square_dim(8, 4, 6.0, 850, thread_count(), 128, 8192, test->id, "n");
+    int hi = openblas_time_budget_hi(LU_TIME_BUDGET_DIM_REF, 128, test->id, "n");
+    return sdc_auto_square_dim(8, 4, 6.0, 850, thread_count(), 128, hi, test->id, "n");
 }
 
 static int openblas_lu_init(struct test *test) {

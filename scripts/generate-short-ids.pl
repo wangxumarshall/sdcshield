@@ -65,8 +65,17 @@ find(sub {
     return unless $_ =~ m/\.(c|cpp)$/;
     open F, "<", $_
         or die("Could not open $File::Find::name: $!");
+    # A DECLARE_TEST inside a "#define ... \" continuation is a macro template,
+    # not a test: its first argument is a macro parameter ("id") or a token
+    # paste ("name##n"), never a real test id. Skip the whole macro body.
+    my $in_define_body = 0;
     while (<F>) {
+        if ($in_define_body) {
+            $in_define_body = m/\\\s*$/ ? 1 : 0;
+            next;
+        }
         push @alltests, $1 if m/$declare_test_rx/;
+        $in_define_body = 1 if m/^\s*#\s*define\b/ && m/\\\s*$/;
     }
     close F;
 }, @test_subdirs);

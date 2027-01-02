@@ -47,15 +47,22 @@ endif
 # is added, so those builds are byte-identical to before. The compat header
 # itself is feature-macro guarded (__cpp_lib_barrier etc.), so even a false
 # positive cannot redefine symbols a newer library already provides.
+# The same flags are also handed to the native `unittests` executable below:
+# add_project_arguments() only reaches host targets, so without this the
+# unittests target failed on <barrier> at the first framework file it compiles.
+host_compat_cpp_args = []
 if not cpp.has_header('barrier', args: ['-std=gnu++20'])
     host_compat_dir = meson.current_source_dir() / 'framework' / 'compat'
     host_compat_polyfill = host_compat_dir / 'cpp23_polyfill.h'
     if run_command('test', '-f', host_compat_polyfill, check: false).returncode() == 0
-        add_project_arguments(
+        host_compat_cpp_args = [
             '-DSDCSHIELD_COMPAT_LIBSTDCXX',
             '-include', host_compat_polyfill,
             '-include', 'unistd.h',
             '-isystem', host_compat_dir,
+        ]
+        add_project_arguments(
+            host_compat_cpp_args,
             language: 'cpp',
         )
         message('libstdc++ has no <barrier>: injecting framework/compat C++23 polyfill (host-native old-toolchain build)')
@@ -389,6 +396,9 @@ executable(
         default_cpp_warn,
         '-USANDSTONE',
         unittests_flags,
+        # native: true targets do not inherit add_project_arguments(); on an
+        # old-toolchain host the polyfill must be passed explicitly (see top)
+        host_compat_cpp_args,
     ],
     build_by_default: false,
     native: true,

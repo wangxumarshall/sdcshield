@@ -814,7 +814,7 @@ neon_rot_1src	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_1src.cpp	120
 neon_rot_2src	neon	none	0	2	any	test	0	1	tests/cpu/arm64/neon_rot_2src.cpp	127
 neon_rot_2src_sve	sve	sve	0	2	any	test	0	1	tests/cpu/sve/case/neon_rot_2src_sve.cpp	218
 neon_rot_fwd_probe	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_fwd_probe.cpp	154
-neon_rot_ldp	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_ldp.cpp	282
+neon_rot_ldp	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_ldp.cpp	291
 neon_rot_ldr_at_top	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_ldr_at_top.cpp	143
 neon_rot_ldr_at_top_dump	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_ldr_at_top_dump.cpp	226
 neon_rot_ldr_at_top_ldr4	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_ldr_at_top_ldr4.cpp	154

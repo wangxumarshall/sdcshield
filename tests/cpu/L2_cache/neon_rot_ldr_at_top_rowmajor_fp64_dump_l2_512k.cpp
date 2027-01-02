@@ -26,7 +26,10 @@
  * rotating composition computed on the same NEON units at init (a
  * persistent NEON datapath fault is baked into both — the parent's
  * disclosed boundary; the integer rowmajor parent carries the scalar
- * golden instead).
+ * golden instead).  The four ops are inline asm with the operand order
+ * pinned (see fp64_rot): golden and hot loop execute the identical
+ * instruction for both-NaN lanes in every compiler, instead of relying
+ * on the compiler commuting fadd/fmul identically in both copies.
  *
  * Input-data method transplant (the effective slow detectors' method):
  * loop_check_m tier sizes (fixed block = tier) + memcpy_l2_cache_size
@@ -90,18 +93,25 @@ static inline uint64x2_t load_vec(const void *addr) {
 }
 
 /* FP64 rotation, slot order mirrors the integer parent: 0=fadd 1=fsub
- * 2=fmul 3=fmax. Reinterpretations are compile-time no-ops. */
+ * 2=fmul 3=fmax. All four ops are inline asm with the operand order
+ * PINNED (operand 1 = a), as in misc/neon_rot_ldp.cpp. The sources are
+ * raw memset_random words (~1/2048 of them are NaN); when both sources of
+ * a lane are NaNs of the same kind (both signalling or both quiet) the
+ * result carries the FIRST operand's payload, so the golden (init copy)
+ * and the hot loop (run copies) must execute the identical instruction:
+ * a compiler may legally commute fadd/fmul, and GCC 7.3, 10.3 and 12.3
+ * all emitted a*b at init but b*a in the run loop, turning every such
+ * lane into a false miscompare (Multi-OS Verify run 53129471953, 22.03-LTS
+ * image: golden = quiet(srcA) lane 0, actual = quiet(srcB)). */
 static inline uint64x2_t fp64_rot(int slot, uint64x2_t a, uint64x2_t b) {
-    const float64x2_t fa = vreinterpretq_f64_u64(a);
-    const float64x2_t fb = vreinterpretq_f64_u64(b);
-    float64x2_t fres;
+    uint64x2_t res;
     switch (slot) {
-        case 0: fres = vaddq_f64(fa, fb); break;
-        case 1: fres = vsubq_f64(fa, fb); break;
-        case 2: fres = vmulq_f64(fa, fb); break;
-        default: fres = vmaxq_f64(fa, fb); break;
+        case 0: __asm__ ("fadd %0.2d, %1.2d, %2.2d" : "=w"(res) : "w"(a), "w"(b)); break;
+        case 1: __asm__ ("fsub %0.2d, %1.2d, %2.2d" : "=w"(res) : "w"(a), "w"(b)); break;
+        case 2: __asm__ ("fmul %0.2d, %1.2d, %2.2d" : "=w"(res) : "w"(a), "w"(b)); break;
+        default: __asm__ ("fmax %0.2d, %1.2d, %2.2d" : "=w"(res) : "w"(a), "w"(b)); break;
     }
-    return vreinterpretq_u64_f64(fres);
+    return res;
 }
 
 #endif

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798810330804,
+  "lastUpdate": 1798868225785,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -7343,6 +7343,81 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 11.084,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "wangxumarshall",
+            "email": "wangxumarshall@qq.com"
+          },
+          "committer": {
+            "name": "wangxumarshall",
+            "email": "wangxumarshall@qq.com"
+          },
+          "id": "0f1c7633fd6d5f0ddaeb56683b30725d199720af",
+          "message": "tests: L2 fp64_dump tiers — fp64_rot comment: which NaN lanes are order-sensitive, and which compilers commute\n\nComment-only follow-up to 82dc3164, from the double-check of the\nroot cause.\n\n- The ARM rule for two NaN operands is: a signalling NaN wins over a\n  quiet NaN regardless of position, otherwise the first operand wins.\n  A pinned-asm probe on four cores (0/47/96/190, Kunpeng 920, FPCR=0)\n  showed 0 deviations from that rule in 64 executions per core, scalar\n  equal to vector. So only lanes whose two sources are both signalling\n  or both quiet NaNs depend on the operand order; a mixed pair returns\n  the signalling one either way. The comment said \"both NaN\".\n- The init A*B / run B*A split is not specific to GCC 10.3.1: the\n  built-* artifacts of run 53129471953 for 20.03-LTS-SP3 (GCC 7.3.0),\n  22.03-LTS and 22.03-LTS-SP1 (GCC 10.3.1), 24.03-LTS and\n  24.03-LTS-SP4 (GCC 12.3.1) all carry it, and all five binaries\n  reproduce the same miscompare at #26274 with the recorded seed on\n  the local host.\n\nNo code change. Verification after rebuild (scripts/build.sh, host\nGCC 12.3.1, no warnings): recorded seed pass on all three tiers at\n-n 4, `-e zstd19 -t 2000 -n 1` exit pass, check-randomization,\ncheck-arm64-requires and gen_sdc_detect_manifest --check pass; the\nmanifest is unchanged because the comment keeps its line count.\n\nSigned-off-by: wangxumarshall <wangxumarshall@qq.com>",
+          "timestamp": "2027-01-02T04:48:23Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/0f1c7633fd6d5f0ddaeb56683b30725d199720af"
+        },
+        "date": 1798868223628,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 84769.51,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 43688.319,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 14.611,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 24.686,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 2.165,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 2.257,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 3.192,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 4.206,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 21273.592,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 2.185,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 11.434,
             "unit": "s"
           }
         ]

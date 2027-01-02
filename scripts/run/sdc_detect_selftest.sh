@@ -137,12 +137,14 @@ awk -F'\t' '$1 != "unrunnable_test" { print $1 }' "$TMP/isa.txt" > "$TMP/list.tx
 OUT=""
 RC=0
 LOG=""
-# 运行 sdc_detect.sh。W、F、Q、LIMIT 是时间窗、达标报错数、停止用例数、每级上限；
+# 运行 sdc_detect.sh。W、F、LIMIT 是时间窗、全局报错阈值、每级上限；F 不设置时不注入
+# SDC_DETECT_FAILS，由脚本取默认值（默认 5 是否正确由 t_default_threshold_is_five 检查）。
 # FUZZ 设为 0 表示允许运行 sdc-fuzzing；FUZZ_CMD 是代替 sdc-fuzzing 的命令。
 run_detect() {
     OUT=$(mktemp -d "$TMP/out.XXXXXX")
     LOG="$OUT/stub.log"
     : > "$LOG"
+    rm -f "$TMP"/count.*   # 假 sdcshield 的 fail2pass 计数放在 STUB_DIR 下，每次运行从 0 开始
     RC=0
     local ea=(
         "SDC_BIN=$TMP/sdcshield" "STUB_LOG=$LOG" "STUB_LIST=${LIST_FILE:-$TMP/list.txt}"
@@ -151,10 +153,10 @@ run_detect() {
         "SDC_DETECT_MANIFEST=${MANIFEST_FILE:-$TMP/manifest.tsv}"
         "SDC_DETECT_FEATURES=${DETECT_FEATURES:-asimd sve}"
         "SDC_DETECT_SKIP_FUZZING=${FUZZ:-1}" "SDC_DETECT_WINDOW=${W:-60}"
-        "SDC_DETECT_FAILS=${F:-10}" "SDC_DETECT_QUALIFY=${Q:-5}"
         "SDC_DETECT_LIMIT=${LIMIT:-0}"
         "SDC_DETECT_FUZZ_CMD=${FUZZ_CMD:-true}"
     )
+    [ -n "${F:-}" ] && ea+=("SDC_DETECT_FAILS=$F")
     if [ -n "${LIST_OVERRIDE:-}" ]; then
         ea+=("SDC_DETECT_LIST_FILE=$LIST_OVERRIDE")
     fi
@@ -350,14 +352,53 @@ t_report_ids_empty_sections() {
     ' "$f" || err "空段存在多余空行：$(cat "$f")"
 }
 
-t_stops_after_five_qualifying() {
-    printf 'sve_a fail\nsve_b fail\nsve_c fail\nsve_d fail\nsve_e fail\n' > "$TMP/act.txt"
-    F=3 run_detect 920b
-    [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    [ "$(summary_lines | wc -l)" = 5 ] || err "结果有 $(summary_lines | wc -l) 行，应为 5 行"
-    [ "$(summary_lines | awk -F'|' '$6 == "qualified" && $4 == 3' | wc -l)" = 5 ] || err "不是 5 个达标且各报错 3 次的用例"
-    [ "$(final_line)" = "result|found 5 qualifying tests, stopped" ] || err "结果行是：$(final_line)"
-    [ "$(called sve_f)" = 0 ] && [ "$(called zlib1)" = 0 ] || err "停止之后还运行了后面的用例"
+t_empty_list_fails() {
+    # 名单里只有注释时没有任何可运行的用例，必须按准备失败退出，不能假装跑完
+    printf '# only comment\n' > "$TMP/empty.txt"
+    LIST_OVERRIDE="$TMP/empty.txt" run_detect 920b --once
+    [ "$RC" -eq 1 ] || err "空名单应 FATAL rc=1，实际 $RC"
+    grep -q 'execution list is empty' "$OUT.stdout" || err "缺少空名单提示"
+}
+
+# ---- 停止规则（全局口径：所有用例累计报错，达到 SDC_DETECT_FAILS 即停）----
+# summary 行格式：round|level|test|combo|fails|seconds|verdict|total
+#   fails=本窗口报错次数，total=写这一行时的全局累计；[0-9]+ 是用时秒数
+
+t_stops_at_global_threshold() {
+    printf 'sve_a fail\n' > "$TMP/act.txt"
+    F=3 run_detect 920b --once
+    [ "$RC" -eq 0 ] || err "rc=$RC"
+    [ "$(called sve_a)" = 3 ] || err "应重跑至全局 3 次"
+    [ "$(called sve_b)" = 0 ] || err "达标后不应跑下一用例"
+    summary_lines | grep -qE '^1\|sve\|sve_a\|-\|3\|[0-9]+\|failed\|3$' || err "summary 行错"
+    [ "$(final_line)" = "result|SDC detected: 3 failures in 1 rounds (last: sve_a round 1)" ] || err "结果行：$(final_line)"
+    # 每次报错立刻在控制台打印一行，带全局序号、轮次、用例和 yaml 路径
+    [ "$(grep -c '^FAIL #' "$OUT.stdout")" = 3 ] || err "FAIL 行数是 $(grep -c '^FAIL #' "$OUT.stdout")，应为 3"
+    grep -qF "FAIL #1 round=1 test=sve_a combo=- yaml=$OUT/001_sve_a.1.yaml" "$OUT.stdout" \
+        || err "缺少第一次报错的控制台行：$(grep '^FAIL #' "$OUT.stdout" | head -1)"
+}
+
+t_scattered_failures_accumulate() {
+    # 报错分散在不同用例上也要累计：sve_a 两次（之后 pass）、sve_b 一次，合计 3 次即停
+    printf 'sve_a fail2pass\nsve_b fail\n' > "$TMP/act.txt"
+    F=3 run_detect 920b --once
+    summary_lines | grep -qE '^1\|sve\|sve_a\|-\|2\|[0-9]+\|failed\|2$' || err "sve_a 行错"
+    summary_lines | grep -qE '^1\|sve\|sve_b\|-\|1\|[0-9]+\|failed\|3$' || err "sve_b 行错"
+    [ "$(final_line)" = "result|SDC detected: 3 failures in 1 rounds (last: sve_b round 1)" ] || err "结果行：$(final_line)"
+}
+
+t_default_threshold_is_five() {
+    printf 'sve_a fail\n' > "$TMP/act.txt"
+    run_detect 920b --once
+    [ "$(called sve_a)" = 5 ] || err "默认阈值应为 5，实际调用 $(called sve_a)"
+    [ "$(final_line)" = "result|SDC detected: 5 failures in 1 rounds (last: sve_a round 1)" ] || err "结果行：$(final_line)"
+}
+
+t_fails_one_stops_immediately() {
+    printf 'sve_a fail\n' > "$TMP/act.txt"
+    F=1 run_detect 920b --once
+    [ "$(called sve_a)" = 1 ] || err "FAILS=1 不应重跑"
+    [ "$(called sve_b)" = 0 ] || err "FAILS=1 不应跑下一用例"
 }
 
 t_reruns_until_fail_threshold() {
@@ -371,24 +412,25 @@ t_reruns_until_fail_threshold() {
     [ "$bad" = 0 ] || err "有一次运行的 -t 超过了时间窗"
 }
 
-t_fewer_fails_is_not_qualifying() {
+t_fail_then_pass_is_recorded() {
+    # 窗口内报错后转 pass：记 failed 行（fails=2、total=2），未达阈值所以继续下一个用例
     printf 'sve_a fail2pass\n' > "$TMP/act.txt"
     F=3 run_detect 920b
-    summary_lines | grep -qE '^sve\|sve_a\|-\|2\|[0-9]+\|failed-not-qualified$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    summary_lines | grep -qE '^1\|sve\|sve_a\|-\|2\|[0-9]+\|failed\|2$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_b)" = 1 ] || err "没有继续运行下一个用例"
 }
 
 t_skip_is_recorded() {
     printf 'sve_a skip\n' > "$TMP/act.txt"
     run_detect 920b
-    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|skipped$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    summary_lines | grep -qE '^1\|sve\|sve_a\|-\|0\|[0-9]+\|skipped\|0$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_a)" = 1 ] || err "被跳过的用例被调用了 $(called sve_a) 次"
 }
 
 t_killed_run_is_incomplete() {
     printf 'sve_a killed\n' > "$TMP/act.txt"
     run_detect 920b
-    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|incomplete$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    summary_lines | grep -qE '^1\|sve\|sve_a\|-\|0\|[0-9]+\|incomplete\|0$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_b)" = 1 ] || err "没有继续运行下一个用例"
 }
 
@@ -414,14 +456,19 @@ t_ctrl_c_writes_summary() {
     RC=0
     wait "$pid" || RC=$?
     [ "$RC" = 2 ] || err "退出码是 $RC，应为 2"
-    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|incomplete$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
-    [ "$(final_line)" = "result|interrupted" ] || err "结果行是：$(final_line)"
+    summary_lines | grep -qE '^1\|sve\|sve_a\|-\|0\|[0-9]+\|incomplete\|0$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    [ "$(final_line)" = "result|interrupted (fails_total=0, rounds=1)" ] || err "结果行是：$(final_line)"
     sleep 1
     pgrep -f "$TMP/sdcshield" > /dev/null && err "假的 sdcshield 还在运行"
     return 0
 }
 
-t_fuzzing_runs_when_not_qualifying() {
+# ---- sdc-fuzzing 兜底 ----
+# 全局口径下"未检出"= 名单全部 pass 跑完，所以这几项都把 act.txt 清空（没写的用例按 pass），
+# 避免前面用例留下的 fail 让流程在到达 sdc-fuzzing 之前就停止。
+
+t_fuzzing_runs_when_not_detected() {
+    : > "$TMP/act.txt"
     printf '#!/bin/bash\necho run >> "%s"\n' "$TMP/fuzz.log" > "$TMP/fake_fuzz.sh"
     FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
@@ -429,15 +476,17 @@ t_fuzzing_runs_when_not_qualifying() {
     final_line | grep -q 'sdc-fuzzing ran' || err "结果行是：$(final_line)"
 }
 
-t_fuzzing_skipped_when_qualifying() {
+t_fuzzing_skipped_when_detected() {
     rm -f "$TMP/fuzz.log"
     printf 'sve_a fail\nsve_b fail\nsve_c fail\nsve_d fail\nsve_e fail\n' > "$TMP/act.txt"
     F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
+    [ "$RC" -eq 0 ] || err "退出码是 $RC"
+    [ "$(final_line)" = "result|SDC detected: 2 failures in 1 rounds (last: sve_a round 1)" ] || err "结果行是：$(final_line)"
     [ ! -e "$TMP/fuzz.log" ] || err "达到停止条件之后还运行了 sdc-fuzzing"
 }
 
 t_fuzzing_failure_is_reported() {
-    printf 'sve_a fail\n' > "$TMP/act.txt"
+    : > "$TMP/act.txt"
     printf '#!/bin/bash\nexit 3\n' > "$TMP/fail_fuzz.sh"
     F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fail_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
@@ -446,6 +495,7 @@ t_fuzzing_failure_is_reported() {
 }
 
 t_generated_tests_are_run() {
+    : > "$TMP/act.txt"
     local dir="$ROOT/tests/cpu/sdc_fuzzing"
     mkdir -p "$dir"
     printf 'DECLARE_TEST(sdc_fuzzing_selftest_stub, "x")\n' > "$dir/selftest_stub.cpp"
@@ -459,7 +509,7 @@ t_generated_tests_are_run() {
     [ ! -e "$dir/selftest_stub.cpp" ] || err "没有清理生成的文件"
     [ "$rc" -eq 0 ] || err "退出码是 $rc"
     [ "$(called sdc_fuzzing_selftest_stub)" = 1 ] || err "生成的用例没有被运行"
-    summary_lines | grep -q '^sdc-fuzzing|sdc_fuzzing_selftest_stub|' || err "结果里没有生成的用例"
+    summary_lines | grep -qE '^1\|sdc-fuzzing\|sdc_fuzzing_selftest_stub\|-\|0\|[0-9]+\|no-error\|0$' || err "结果里没有生成的用例"
 }
 
 t_fuzzing_skipped_in_package_layout() {
@@ -480,7 +530,7 @@ t_fuzzing_skipped_in_package_layout() {
         bash "$pkg/sdc_detect.sh" 920b full > "$OUT.stdout" 2>&1 || RC=$?
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     final_line | grep -q 'sdc-fuzzing not present in package, fallback skipped' || err "结果行是：$(final_line)"
-    summary_lines | grep -q '^sdc-fuzzing|sdc-fuzzing|-|0|0|skipped$' || err "没有跳过说明的结果行"
+    summary_lines | grep -qE '^1\|sdc-fuzzing\|sdc-fuzzing\|-\|0\|0\|skipped\|0$' || err "没有跳过说明的结果行"
 }
 
 t_manifest_matches_sources() {
@@ -516,15 +566,19 @@ check default_vs_full_adaptive t_default_vs_full_adaptive
 check custom_list_file t_custom_list_file
 check custom_list_uppercase_ids t_custom_list_uppercase_ids
 check report_ids_empty_sections t_report_ids_empty_sections
-check stops_after_five_qualifying t_stops_after_five_qualifying
+check empty_list_fails t_empty_list_fails
+check stops_at_global_threshold t_stops_at_global_threshold
 check reruns_until_fail_threshold t_reruns_until_fail_threshold
-check fewer_fails_is_not_qualifying t_fewer_fails_is_not_qualifying
+check fail_then_pass_is_recorded t_fail_then_pass_is_recorded
+check scattered_failures_accumulate t_scattered_failures_accumulate
+check default_threshold_is_five t_default_threshold_is_five
+check fails_one_stops_immediately t_fails_one_stops_immediately
 check skip_is_recorded t_skip_is_recorded
 check killed_run_is_incomplete t_killed_run_is_incomplete
 check combo_env_is_passed t_combo_env_is_passed
 check ctrl_c_writes_summary t_ctrl_c_writes_summary
-check fuzzing_runs_when_not_qualifying t_fuzzing_runs_when_not_qualifying
-check fuzzing_skipped_when_qualifying t_fuzzing_skipped_when_qualifying
+check fuzzing_runs_when_not_detected t_fuzzing_runs_when_not_detected
+check fuzzing_skipped_when_detected t_fuzzing_skipped_when_detected
 check fuzzing_failure_is_reported t_fuzzing_failure_is_reported
 check generated_tests_are_run t_generated_tests_are_run
 check fuzzing_skipped_in_package_layout t_fuzzing_skipped_in_package_layout

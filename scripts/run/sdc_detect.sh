@@ -151,11 +151,13 @@ MODEL=""
 MODE="default"
 SMOKE=0
 DRY=0
+ONCE=0
 PASSTHROUGH=()
 for a in "$@"; do
     case "$a" in
         --smoke) SMOKE=1 ;;
         --dry-run) DRY=1 ;;
+        --once) ONCE=1 ;;
         -h|--help) usage; exit 0 ;;
         full|--full) MODE="full" ;;
         auto) MODEL="" ;;
@@ -168,12 +170,13 @@ for a in "$@"; do
 done
 
 if [ "$SMOKE" = 1 ]; then
-    : "${SDC_DETECT_WINDOW:=3}" "${SDC_DETECT_FAILS:=2}" "${SDC_DETECT_QUALIFY:=2}"
+    : "${SDC_DETECT_WINDOW:=3}" "${SDC_DETECT_FAILS:=2}"
     : "${SDC_DETECT_LIMIT:=2}" "${SDC_DETECT_SKIP_FUZZING:=1}"
 fi
 WINDOW=${SDC_DETECT_WINDOW:-300}
-FAILS=${SDC_DETECT_FAILS:-10}
-QUALIFY=${SDC_DETECT_QUALIFY:-5}
+# FAILS 是全局累计阈值：所有用例的每次报错都累加，达到这么多次就停止整个流程。
+# SDC_DETECT_QUALIFY 仍可设置但已忽略（旧的"单用例达标"语义已废弃）。
+FAILS=${SDC_DETECT_FAILS:-5}
 LIMIT=${SDC_DETECT_LIMIT:-0}
 SKIP_FUZZING=${SDC_DETECT_SKIP_FUZZING:-}
 if [ -n "${SDC_DETECT_FUZZ_CMD:-}" ]; then
@@ -181,10 +184,10 @@ if [ -n "${SDC_DETECT_FUZZ_CMD:-}" ]; then
 else
     FUZZ_CMD="python3 sdc-fuzzing/sdc-fuzzing"
 fi
-for v in WINDOW FAILS QUALIFY LIMIT; do
-    [[ "${!v}" =~ ^[0-9]+$ ]] || die "WINDOW, FAILS, QUALIFY and LIMIT must be non-negative integers"
+for v in WINDOW FAILS LIMIT; do
+    [[ "${!v}" =~ ^[0-9]+$ ]] || die "WINDOW, FAILS and LIMIT must be non-negative integers"
 done
-[ "$WINDOW" -ge 1 ] && [ "$FAILS" -ge 1 ] && [ "$QUALIFY" -ge 1 ] || die "WINDOW, FAILS and QUALIFY must each be at least 1"
+[ "$WINDOW" -ge 1 ] && [ "$FAILS" -ge 1 ] || die "WINDOW and FAILS must each be at least 1"
 read -r -a EXTRA_ARGS <<< "${SDC_DETECT_EXTRA_ARGS:-}"
 
 # ---------------- 找 sdcshield 程序 ----------------
@@ -505,9 +508,12 @@ write_report() {
 
 write_report
 
+# 名单里没有任何可运行的用例时按准备失败退出，不能当作"跑完未检出"正常结束；--dry-run 仍照常打印
+[ "$EXEC_COUNT" -gt 0 ] || [ "$DRY" = 1 ] || die "execution list is empty (no runnable tests selected)"
+
 if [ "$DRY" = 1 ]; then
     echo "sdcshield : $BIN"
-    echo "Will run  : $EXEC_COUNT tests (max $WINDOW s each; $FAILS failures to qualify; stop after $QUALIFY qualifying tests)"
+    echo "Will run  : $EXEC_COUNT tests (max $WINDOW s each; stop after $FAILS total failures)"
     awk -F'|' '{ printf "%s\t%s\t%s\n", $1, $2, $3 }' "$LIST"
     exit 0
 fi
@@ -549,10 +555,16 @@ run_child() {
 }
 
 IDX=0
-QUAL=0
+# FAILS_TOTAL 是全局累计报错次数：每个用例的每次 fail/crash 都加 1，达到 FAILS 就停止（STOPPED=1）。
+# ROUND 是当前轮次号，LAST_FAIL_TEST/LAST_FAIL_ROUND 记录最近一次报错的位置。
+FAILS_TOTAL=0
 STOPPED=0
+ROUND=1
+LAST_FAIL_TEST=""
+LAST_FAIL_ROUND=1
 
-# 运行一个用例的时间窗，向 summary.txt 写一行；达标（verdict=qualified）时返回 0
+# 运行一个用例的时间窗，向 summary.txt 写一行。每次 fail/crash 都计入全局累计 FAILS_TOTAL 并立刻
+# 打印一行，累计达到 FAILS 时置 STOPPED=1 并停止重跑。返回 0 表示未达阈值、流程可以继续。
 run_window() {   # 级别 用例名 组合号
     local lvl=$1 name=$2 combo=$3
     local start=$SECONDS deadline=$(( SECONDS + WINDOW )) fails=0 verdict="" k=0 yaml rc r left incomplete=0
@@ -576,12 +588,17 @@ run_window() {   # 级别 用例名 组合号
         case "$r" in
             fail)
                 fails=$(( fails + 1 ))
-                if [ "$fails" -ge "$FAILS" ]; then
-                    verdict="qualified"
+                FAILS_TOTAL=$(( FAILS_TOTAL + 1 ))
+                LAST_FAIL_TEST=$name
+                LAST_FAIL_ROUND=$ROUND
+                echo "FAIL #$FAILS_TOTAL round=$ROUND test=$name combo=$combo yaml=$yaml"
+                if [ "$FAILS_TOTAL" -ge "$FAILS" ]; then
+                    verdict="failed"
+                    STOPPED=1
                     break
                 fi ;;
             pass)
-                if [ "$fails" -gt 0 ]; then verdict="failed-not-qualified"; else verdict="no-error"; fi
+                if [ "$fails" -gt 0 ]; then verdict="failed"; else verdict="no-error"; fi
                 break ;;
             skip) verdict="skipped"; break ;;
             *)    incomplete=1; break ;;
@@ -592,25 +609,21 @@ run_window() {   # 级别 用例名 组合号
         if [ "$INTERRUPTED" = 1 ] || [ "$incomplete" = 1 ]; then
             verdict="incomplete"
         elif [ "$fails" -gt 0 ]; then
-            verdict="failed-not-qualified"
+            verdict="failed"
         else
             verdict="no-error"
         fi
     fi
-    local line="$lvl|$name|$combo|$fails|$(( SECONDS - start ))|$verdict"
+    # 列：轮次|级别|用例名|组合号|本窗口报错次数|用时秒数|结论|写入时的全局累计
+    local line="$ROUND|$lvl|$name|$combo|$fails|$(( SECONDS - start ))|$verdict|$FAILS_TOTAL"
     echo "$line" >> "$SUMMARY"
     echo "  $line"
-    [ "$verdict" = "qualified" ]
+    [ "$STOPPED" != 1 ]
 }
 
-process() {   # 级别 用例名 组合号
+process() {   # 级别 用例名 组合号；返回值同 run_window（0 = 未达全局阈值）
     IDX=$(( IDX + 1 ))
-    if run_window "$@"; then
-        QUAL=$(( QUAL + 1 ))
-    fi
-    if [ "$QUAL" -ge "$QUALIFY" ]; then
-        STOPPED=1
-    fi
+    run_window "$@"
 }
 
 fuzz_available() {
@@ -622,7 +635,7 @@ run_fuzzing() {
     if ! fuzz_available; then
         FUZZ_NOTE="; sdc-fuzzing not present in package, fallback skipped"
         echo "== sdc-fuzzing not present in package, fallback skipped"
-        echo "sdc-fuzzing|sdc-fuzzing|-|0|0|skipped" >> "$SUMMARY"
+        echo "$ROUND|sdc-fuzzing|sdc-fuzzing|-|0|0|skipped|$FAILS_TOTAL" >> "$SUMMARY"
         return 0
     fi
     echo "== running sdc-fuzzing: $FUZZ_CMD"
@@ -649,9 +662,9 @@ run_fuzzing() {
 
 echo "sdcshield : $BIN"
 echo "List      : $EXEC_COUNT tests ($LIST)"
-echo "Rules     : max $WINDOW s per test; $FAILS failures to qualify; stop after $QUALIFY qualifying tests"
+echo "Rules     : max $WINDOW s per test; stop after $FAILS total failures"
 echo "Output dir: $OUT"
-echo "# level|test|combo|fails|seconds|verdict" > "$SUMMARY"
+echo "# round|level|test|combo|fails|seconds|verdict|total" > "$SUMMARY"
 
 while IFS='|' read -r lvl name combo; do
     process "$lvl" "$name" "$combo"
@@ -665,13 +678,13 @@ if [ "$MODE" = "full" ] && [ "$INTERRUPTED" != 1 ] && [ "$STOPPED" != 1 ] && [ "
 fi
 
 if [ "$INTERRUPTED" = 1 ]; then
-    FINAL="interrupted"
+    FINAL="interrupted (fails_total=$FAILS_TOTAL, rounds=$ROUND)"
     RC=2
 elif [ "$STOPPED" = 1 ]; then
-    FINAL="found $QUAL qualifying tests, stopped"
+    FINAL="SDC detected: $FAILS failures in $ROUND rounds (last: $LAST_FAIL_TEST round $LAST_FAIL_ROUND)"
     RC=0
 else
-    FINAL="did not reach $QUALIFY qualifying tests (found $QUAL)$FUZZ_NOTE"
+    FINAL="no SDC in $ROUND rounds (fails_total=$FAILS_TOTAL)$FUZZ_NOTE"
     RC=0
 fi
 echo "result|$FINAL" >> "$SUMMARY"

@@ -118,7 +118,7 @@ static int k5inter_rand_l2_512k_run(struct test *test, int cpu) {
     uint64x2_t *dst  = static_cast<uint64x2_t *>(aligned_alloc(64, NRK5I512_WIN * sizeof(uint64x2_t)));
 
     uint64_t sweep = 0;
-    TEST_LOOP(test, 1 << 13) {
+    TEST_LOOP(test, 1 << 5) {
         const int off = (int)(4 * (random32() % (NRK5I512_LEN / 4)));
 
         memset(dst + off, 0x5A, NRK5I512_LEN * sizeof(uint64x2_t));

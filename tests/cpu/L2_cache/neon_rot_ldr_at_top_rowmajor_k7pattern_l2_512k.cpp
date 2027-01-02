@@ -152,7 +152,7 @@ static int nrk7p128_run_common(struct test *test, int cpu, const char *cell) {
     uint64x2_t *dst  = static_cast<uint64x2_t *>(aligned_alloc(64, NRK7P512_WIN * sizeof(uint64x2_t)));
 
     uint64_t sweep = 0;
-    TEST_LOOP(test, 1 << 13) {
+    TEST_LOOP(test, 1 << 5) {
         const int off = (int)(4 * (random32() % (NRK7P512_LEN / 4)));
 
         memset(dst + off, 0x5A, NRK7P512_LEN * sizeof(uint64x2_t));

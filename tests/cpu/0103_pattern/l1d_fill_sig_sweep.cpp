@@ -120,7 +120,7 @@ static int l1d_fill_sig_sweep_run(struct test *test, int cpu)
     uint64_t *g = align64(gstore);
 
     size_t round = 0;
-    TEST_LOOP(test, 1 << 12)   /* heavy rounds (~1ms): batch granularity ~4s */ {
+    TEST_LOOP(test, 1 << 4)    /* heavy rounds (~1ms single-thread, ~15ms at 126 threads): batch granularity ~16ms / ~0.25s at full core */ {
         /* 1. fill: fresh random data into window AND golden mirror */
         for (size_t i = 0; i < TOTAL_WORDS; i += 2) {
             const uint64_t lo = rand_u64(), hi = rand_u64();

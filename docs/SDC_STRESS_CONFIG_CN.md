@@ -211,7 +211,7 @@ knob/env 可申请更大足迹（其超时语义见 #357）。quick 模式 16 Mi
 |---|---|---|---|
 | `openssl_sha.arena_bytes` | 每线程工作 arena 字节 | 1MiB~4GiB | 物理内存 60%÷线程 |
 | `openssl_sha3.arena_bytes` | 同上 | 1MiB~4GiB | 同上 |
-| `openssl_sm3sm4.data_size` | SM4/SM3 数据字节（16B 对齐） | 1024~16M | 自适应 60% |
+| `openssl_sm3sm4.data_size` | SM4/SM3 数据字节（16B 对齐） | 1024~16M | 自适应 60%（`-n 1` 钳到 ≤8 MiB 单线程时间预算，显式配置不钳） |
 
 ### openblas_gemm（5 个文件，已迁移统一链）
 | knob | 含义 | 范围 | 缺省 |

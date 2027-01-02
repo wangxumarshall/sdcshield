@@ -1,13 +1,12 @@
 #include <sandstone.h>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <atomic>
 #ifdef __aarch64__
 #include <arm_neon.h>
+#include "sdc_stress_config.h"
 #include <unistd.h>
 #include <cstdlib>
-#include <sys/sysinfo.h>
 
 #define VECTOR_SIZE 4                     // NEON 可容纳 4 个 float
 #define BLOCK_ELEMENTS 8192               // 每块元素数(加大块以降低原子争用)
@@ -33,10 +32,24 @@ struct TestData {
 };
 }
 
-// 内存消耗目标: 环境变量 SDC_MESH_BUFFER_BYTES 显式指定(字节)；
-// 未指定时按物理内存的 ~90% 在 2 路 mesh 战役间均摊(FP 用例是唯一大内存消费者)。
+// 目标字节数: -O mesh_upi_sse_sym.buffer_bytes=N /
+// SDC_MESH_UPI_SSE_SYM_BUFFER_BYTES 环境变量 / 旧脚本兼容
+// SDC_MESH_BUFFER_BYTES / 自适应默认(下)。与 mesh_upi_avx{,512}_sym.cpp、
+// mesh_upi_avx512_symm_f64.cpp 的同名 knob 语义一致(issue #325 修复引入)。
+//
+// 采用 #325 分摊口径的原因:本文件此前保留旧默认「物理内存 × 90% ÷ 2
+// (2 路战役均摊)」——那是每个 fork 子进程的大小,不含线程数与切片数
+// 因子。框架按核组切片并行 fork(本机 8 slice × 24 线程),合计需求
+// 8 × 45% = 360% 物理内存:每个子进程都在 test_init 里 aligned_alloc 并
+// 同步清零整块(framework/sysdeps/linux/malloc.cpp checked_allocation →
+// bzero_block),init 线程困在清零缺页/直接回收中永远做不完,主线程在
+// pthread_join 等待,表现为第 0 轮挂起 → 外部 timeout(rc=124),子进程
+// 成为孤儿继续占内存。改为总内存的 1/5(fix/mesh-buffer-budget-fork-slices,
+// 70ab6432)只在 ≤ 4 slice 主机够用(8 slice 仍为 160%),故与三个孪生
+// 文件同款按「预算 ÷ (2 × 线程数 × slice 数)」分摊。
 // 边界声明(R5,#308 意见20/21/22 实测推翻 R4 版本;根治跟踪 #357,空过
-// PASS 记账语义另见 #358):本目标默认取物理内存 45%(或 env 显式指定)。
+// PASS 记账语义另见 #358):本目标旧默认取物理内存 45%(或 env 显式指定),
+// 现为下方按 slice/线程分摊的自适应默认(显式 knob/env 仍不受 clamp 约束)。
 // 本用例全线程并行认领填充(while(true),循环体无任何
 // test_time_condition)——整轮时长既不受 -t 约束也不受迭代预算约束;
 // 唯一硬界是父进程宽限 max(5×-t+30s, 300s)。R6 勘误(意见25):R5 版
@@ -56,20 +69,97 @@ struct TestData {
 // exit: invalid——两态结局的该轮均零校验。
 // merge-base 既有(旧 0xFFFFFFFF 块封顶同样不按耐心收口),非本 PR
 // 引入。
-static size_t mesh_target_bytes() {
-    const char *e = getenv("SDC_MESH_BUFFER_BYTES");
-    if (e) {
-        char *end = nullptr;
-        unsigned long long v = strtoull(e, &end, 10);
-        if (end && *end == '\0' && v > 0)
-            return (size_t)v;
+/* 孪生同步:本函数与 mesh_upi_avx{,512}_sym.cpp、mesh_upi_avx512_symm_f64.cpp
+ * 三文件逐字节同款(全部日志/env 名/knob 均由 test->id 派生)——改此函数
+ * 必须四文件同步(sse_sym 原为 45% 旧默认,后补齐;#414/#323 当时只覆盖
+ * sym 对与 symm_f64);#357 族级四源迁移时应合并进 sdc_target_workset_bytes
+ * 体系(届时连 SVE mesh 18 文件的同名函数一并收口)。 */
+static size_t mesh_target_bytes(struct test *test) {
+    int64_t v = sdc_knob_int_clamped(test, "buffer_bytes", 0,
+                                     1 << 20, 1ll << 44);
+    if (v == 0)
+        sdc_env_knob_int_clamped(test->id, "buffer_bytes", &v, 1 << 20, 1ll << 44);
+    /* 旧脚本兼容: SDC_MESH_BUFFER_BYTES 直接指定字节——套与 knob/env 同款
+     * [1MiB,16TiB] clamp 与值日志(检视意见:裸通道下荒谬值会静默缩到
+     * num_blocks<1 兜底的 1 块 32 KiB,mesh 压力归零仍报 pass)。负值经
+     * strtoull 会模 2^64 回绕成巨量再被向上 clamp 到 16 TiB(检视轮 2),
+     * 故用 strtoll 解析并以 >0 为有效;畸形串告警后走自适应,不再静默。 */
+    if (v == 0) {
+        if (const char *e = getenv("SDC_MESH_BUFFER_BYTES")) {
+            char *end = nullptr;
+            long long b = strtoll(e, &end, 10);
+            if (end && *end == '\0' && b > 0) {
+                if (b < (1 << 20)) {
+                    log_warning("%s: SDC_MESH_BUFFER_BYTES=%lld 越界 (有效 %d..%lld), 已 clamp 为 %d",
+                                test ? test->id : "(global)", b,
+                                1 << 20, 1ll << 44, 1 << 20);
+                    b = 1 << 20;
+                } else if (b > (1ll << 44)) {
+                    log_warning("%s: SDC_MESH_BUFFER_BYTES=%lld 越界 (有效 %d..%lld), 已 clamp 为 %lld",
+                                test ? test->id : "(global)", b,
+                                1 << 20, 1ll << 44, 1ll << 44);
+                    b = 1ll << 44;
+                }
+                log_warning("[压力映射] %s.buffer_bytes = %lld 字节 (来源: 旧脚本兼容 env SDC_MESH_BUFFER_BYTES)",
+                            test ? test->id : "(global)", b);
+                return (size_t)b;
+            }
+            log_warning("%s: SDC_MESH_BUFFER_BYTES='%s' 无法解析为正整数, 已忽略, 走自适应默认",
+                        test ? test->id : "(global)", e);
+        }
     }
-    struct sysinfo si;
-    if (sysinfo(&si) == 0 && si.totalram > 0) {
-        size_t total = (size_t)si.totalram * si.mem_unit;
-        return total / 10 * 9 / 2;
+    if (v > 0)
+        return (size_t)v;
+    /* quick 模式(CI 冒烟): 与 sdc_target_workset_bytes 的 quick 契约一致
+     * 收缩到 16 MiB,不套下方 clamp。 */
+    if (sdc_quick_run())
+        return 16ull << 20;
+    /* 读流量总量恒定: 四源安全预算(物存/MemAvailable×0.9/cgroup 限额/
+     * 承诺余量,sdc_budget_bytes,#310 OOM 前科)的 45% ÷(2 路战役均摊 ×
+     * 线程数 × 并发 slice 数)。下限 64 MiB: 默认工作集达 LLC 量级(跨核
+     * 共享行的 snoop/mesh 流量正是本用例的互连压力语义,原始设计即
+     * L1D-to-L1D)——下限同时不超过本实例的战役份额 budget÷(2×slices),
+     * 紧预算环境里让位于不超分(检视轮 2:抬到整份预算会在 2×slices 个
+     * 并发实例间合计超四源安全预算);budget==0(限额/承诺耗尽)返回 0,
+     * 由 init 诚实 SKIP;上限 1 GiB: 低线程/超大内存主机的轮时长收口。 */
+    /* sdc_total_threads(): total 不可见语境下的框架兜底(裸
+     * total_thread_count() 会使 slices 退化 1、consumers 低估向超分偏)。 */
+    int total = sdc_total_threads();
+    int cur = thread_count();
+    int slices = (cur > 0 && total > cur) ? (total + cur - 1) / cur : 1;
+    int consumers = 2 * cur * slices;
+    if (consumers < 1)
+        consumers = 1;
+    uint64_t budget = sdc_budget_bytes(900);
+    uint64_t lo = 64ull << 20;
+    uint64_t share = budget / (uint64_t)(2 * slices);
+    if (lo > share)
+        lo = share;
+    uint64_t b = budget / (uint64_t)consumers;
+    if (b < lo)
+        b = lo;
+    if (b > (1ull << 30))
+        b = 1ull << 30;
+    if (b == 0)
+        /* budget==0(或 < consumers 的极限小额):交 init 诚实 SKIP——勿落进
+         * 下方 [欠压力] 分支打「仍按 PROD 记账」的自相矛盾日志(检视轮 2)。 */
+        return b;
+    if (b < (64ull << 20)) {
+        /* 64 MiB 下限被战役份额截断:紧预算下工作集缩进 LLC 深内,mesh
+         * 互连压力语义退化——按框架惯例打 [欠压力] 档位警告(检视轮 3),
+         * 不静默降档。 */
+        log_warning("[欠压力] %s.buffer_bytes = %.1f MiB: 四源安全预算 %.1f MiB 撑不住 64 MiB 下限(本实例战役份额 %.1f MiB),默认工作集缩至 LLC 量级以内,mesh 互连压力语义退化,仍按 PROD 记账",
+                    test ? test->id : "(global)", (double)b / 1048576.0,
+                    (double)budget / 1048576.0,
+                    (double)share / 1048576.0);
     }
-    return (size_t)1 << 30;   // 1 GiB 兜底
+    /* 注意口径: b = budget(=90% 源) ÷ 2(战役) ÷ 线程 ÷ slice,即源预算
+     * 的 45%÷线程÷slice——日志按实际除法链书写,勿再把 45% 与 ÷2 并写
+     * (检视轮 3:双重计入与实打值自相矛盾)。 */
+    log_warning("[压力映射] %s.buffer_bytes = %llu 字节 (来源: 读流量总量恒定 90%%安全预算 ÷ 2(战役)×%d(线程)×%d(slice), clamp [64MiB..1GiB]) = %.1f MiB",
+                test ? test->id : "(global)", (unsigned long long)b,
+                cur, slices, (double)b / 1048576.0);
+    return b;
 }
 
 static int mesh_upi_sse_sym_init(struct test *test) {
@@ -80,7 +170,17 @@ static int mesh_upi_sse_sym_init(struct test *test) {
 
     const size_t elem_bytes = sizeof(float);
     const size_t block_bytes = BLOCK_ELEMENTS * elem_bytes;
-    size_t target = mesh_target_bytes();
+    size_t target = mesh_target_bytes(test);
+    if (target == 0) {
+        /* 四源安全预算为 0(cgroup 限额/承诺余量耗尽)——任何缓冲分配都是
+         * 超分,诚实 SKIP 而非缩到 1 块兜底空转(检视轮 2 意见)。 */
+        log_skip(TestResourceIssueSkipCategory,
+                 "%s: four-source memory budget is zero (cgroup limit / "
+                 "commit headroom exhausted); cannot size a meaningful "
+                 "mesh buffer", test->id);
+        delete td;
+        return EXIT_SKIP;
+    }
     td->num_blocks = target / block_bytes;
     if (td->num_blocks < 1) td->num_blocks = 1;
     /* 块索引空间 64 位(R2):num_blocks 不再封顶(target 经 floor 除法而来,
@@ -105,7 +205,10 @@ static int mesh_upi_sse_sym_init(struct test *test) {
         delete td;
         return EXIT_FAILURE;
     }
-    memset(td->data, 0, total_bytes);
+    /* 不再 memset:框架的 aligned_alloc 覆盖(framework/sysdeps/linux/malloc.cpp
+     * checked_allocation → bzero_block)已同步清零整块,再清一遍是对整块
+     * 缓冲的第二次全量触碰(旧默认 45% 物理内存下正是这两遍把 init 拖进
+     * 缺页/直接回收)。 */
 
     td->next_block.store(0, std::memory_order_relaxed);
     td->global_sum.store(0.0, std::memory_order_relaxed);

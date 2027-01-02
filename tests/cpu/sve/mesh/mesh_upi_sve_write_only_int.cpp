@@ -21,8 +21,10 @@ struct TestData {
 
 // 每线程目标字节数: -O mesh_upi_sve_write_only_int.buffer_bytes=N /
 // SDC_MESH_UPI_SVE_WRITE_ONLY_INT_BUFFER_BYTES 环境变量 /
-// 自适应 = 物理内存 90% 在 2 路 mesh 战役间均摊后, 再按线程数均摊
-// (每线程独立缓冲, 总占用 = buffer_bytes * nthreads)
+// 自适应 = sdc_budget_bytes(900) ÷ (2 路战役 × 线程数 × 并发切片数),
+// clamp [64 MiB, 1 GiB] (与 mesh_upi_avx_sym 等 #325 文件同口径;
+// 每线程独立缓冲, 总占用 = buffer_bytes * nthreads,
+// 同口径每线程份额使全线程合计 ≤ 预算÷(2×slices))
 static size_t mesh_target_bytes(struct test *test)
 {
     int64_t v = sdc_knob_int_clamped(test, "buffer_bytes", 0,
@@ -38,9 +40,30 @@ static size_t mesh_target_bytes(struct test *test)
         if (end && *end == '\0' && b > 0)
             return (size_t)b;
     }
-    int threads = thread_count();
-    if (threads < 1) threads = 1;
-    return sdc_target_workset_bytes(900, 2, nullptr) / (size_t)threads;
+    if (sdc_quick_run())
+        return 16ull << 20;
+    /* 每线程目标与其余 17 个 SVE mesh 文件同口径: 四源安全预算
+     * sdc_budget_bytes(900) 的 90% ÷ (2 路战役均摊 × 线程数 × 并发 slice
+     * 数), clamp [64 MiB, 1 GiB](下限不超过本实例战役份额
+     * budget÷(2×slices), 紧预算下让位于不超分; 上限 1 GiB 收口 -n 1 的
+     * 初始化/单轮时长)。每线程一份缓冲, 全线程合计 = 预算÷(2×slices)。 */
+    int total = sdc_total_threads();
+    int cur = thread_count();
+    int slices = (cur > 0 && total > cur) ? (total + cur - 1) / cur : 1;
+    int consumers = 2 * cur * slices;
+    if (consumers < 1)
+        consumers = 1;
+    uint64_t budget = sdc_budget_bytes(900);
+    uint64_t lo = 64ull << 20;
+    uint64_t share = budget / (uint64_t)(2 * slices);
+    if (lo > share)
+        lo = share;
+    uint64_t b = budget / (uint64_t)consumers;
+    if (b < lo)
+        b = lo;
+    if (b > (1ull << 30))
+        b = 1ull << 30;
+    return (size_t)b;
 }
 
 static int mesh_upi_sve_write_only_int_init(struct test *test) {

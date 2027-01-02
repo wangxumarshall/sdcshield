@@ -47,16 +47,24 @@ struct acl_gemm_sve_data {
 
 static void naive_gemm(const float *A, const float *B, float *C, int n)
 {
-    for (int i = 0; i < n; ++i)
-        for (int j = 0; j < n; ++j) {
-            float acc = 0.0f;
-            for (int k = 0; k < n; ++k) {
+    /* i-k-j 遍历: B 按行连续访问, 避免旧 i-j-k 的列跨步访问在默认
+     * dim=3101 下让单线程 init golden 超过 60 s 外部窗口(run 还没
+     * 开始就被打断)。每个 C[i,j] 仍从 0.0f 起按 k=0..n-1 升序做 fmaf,
+     * 与旧顺序逐位等价。 */
+    for (int i = 0; i < n; ++i) {
+        float *crow = C + (size_t)i * n;
+        for (int j = 0; j < n; ++j)
+            crow[j] = 0.0f;
+        for (int k = 0; k < n; ++k) {
+            const float a = A[(size_t)i * n + k];
+            const float *brow = B + (size_t)k * n;
+            for (int j = 0; j < n; ++j) {
                 /* fmaf: 单次舍入 fused 乘加, 与 SVE svmla(FMLA)舍入序
                  * 一致 -> 有限值输入下位级可比较。 */
-                acc = std::fmaf(A[(size_t)i * n + k], B[(size_t)k * n + j], acc);
+                crow[j] = std::fmaf(a, brow[j], crow[j]);
             }
-            C[(size_t)i * n + j] = acc;
         }
+    }
 }
 
 static int acl_gemm_sve_init(struct test *test)

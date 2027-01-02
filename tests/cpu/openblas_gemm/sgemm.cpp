@@ -25,7 +25,10 @@
  * environment variable, or a memory-adaptive default when neither is
  * set (6 float matrices per thread — 3 shared (a/b/golden) + 3
  * per-thread scratch (a_copy/b_copy/c) — at a 6.0x (eigen-GEMM) RSS ratio and 85%
- * of physical memory, clamped to 128..8192; explicit knob range 16..16384). It sweeps the working
+ * of physical memory, clamped to 128..8192; explicit knob range 16..16384).
+ * The memory-adaptive value is also capped by a per-call time budget — with
+ * all cores busy one cblas_sgemm takes a fraction of a second — so that the
+ * -t window is checked at a fine granularity (see time_budget.h). It sweeps the working
  * set across L1D (mdim=64: 16KB) / L2 (256: 256KB) / LLC (512: 1MB) /
  * DRAM (1024: 4MB, 2048: 16MB, 4096: 64MB) — the CORE179 probes
  * showed the store->reload cache-domain pattern is a triggering
@@ -53,6 +56,7 @@
 
 #include <sandstone.h>
 #include "sdc_stress_config.h"
+#include "time_budget.h"
 
 #include <cblas.h>
 
@@ -114,7 +118,15 @@ static float random_bounded(void) {
  *   3. 自适应默认: 全局 a/b/golden 3 个 + 每线程 a_copy/b_copy/c 3 个
  *      = 6 个 float 方阵/线程, RSS 峰值 ≈ 矩阵体积 6.0 倍(与 eigen GEMM 同模型), 合计占
  *      物理内存 85%, clamp [128, 8192] (显式配置范围 16..16384 兼容旧范围,
- *      自适应下限 128 免得默认工作集缩进 L1)。 */
+ *      自适应下限 128 免得默认工作集缩进 L1)。
+ *   自适应默认的上限 8192 再按单次调用时间预算收缩 (time_budget.h): TEST_LOOP
+ *   粒度是 1, 两次时限检查之间就是一次完整 cblas_sgemm, 默认阶数必须让这一
+ *   次调用保持在 ~1 s 量级, 否则 -t 窗口形同虚设。 */
+/* 单次调用时间预算的参考阶数 (128 线程全核时的默认值): 修复前默认 mdim=1238,
+ * 一次 cblas_sgemm 约 1.7–3.3 s, -t 5000 窗口 6.65 s 才结束 (2026-01-02 鲲鹏
+ * 920, 整机空闲); 取 640 后实测 4 次调用一段 ≈2.5–2.7 s, 一次调用 ≈0.65 s。 */
+#define SGEMM_TIME_BUDGET_DIM_REF 640
+
 static int openblas_sgemm_mdim(struct test *test)
 {
     int64_t v = sdc_knob_int_clamped(test, "mdim", 0, 16, 16384);
@@ -122,7 +134,8 @@ static int openblas_sgemm_mdim(struct test *test)
         sdc_env_knob_int_clamped("openblas_sgemm", "mdim", &v, 16, 16384);
     if (v > 0)
         return (int)v;
-    return sdc_auto_square_dim(4, 6, 6.0, 850, thread_count(), 128, 8192, test->id, "mdim");
+    int hi = openblas_time_budget_hi(SGEMM_TIME_BUDGET_DIM_REF, 128, test->id, "mdim");
+    return sdc_auto_square_dim(4, 6, 6.0, 850, thread_count(), 128, hi, test->id, "mdim");
 }
 
 static int openblas_sgemm_init(struct test *test) {

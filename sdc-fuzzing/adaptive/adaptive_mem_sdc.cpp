@@ -738,7 +738,12 @@ static inline uint64x2_t neon_chase2(uint64x2_t start, struct NeonCtx *ctx)
 /* ---- 底盘宏: 父版热循环骨架 + 模块孔 (u64 两型 / u32 一型) ----
  * ALT 型 sweep/ascending/i 三行 = fp64 父版逐字 (编码保真);
  * MONO 型无 sweep (mla/sub 父版单调扫, 亦免 set-but-unused 警告).
- * CHKB 孔 = 每扫后的全链逐字校验 (2026-11-25 拷贝链). */
+ * CHKB 孔 = 每扫后的全链逐字校验 (2026-11-25 拷贝链).
+ * TEST_LOOP N = 1 << 1: 一次循环体扫完整个容量档 (64K..512K 元素) 并做
+ * 全链校验, 全核 (126 线程, 单 NUMA 节点) 下约 0.1-0.6 s/次; 原来的
+ * N = 1 << 8 让一次检查间隔达 32-120 s+, 远超 -t 窗口 (截止时间只能在
+ * 批次之间被读到), 全核只能以外置 TIMEOUT 收场。N = 2 把检查间隔压到
+ * 2 s 以内; 单线程下单次循环体为毫秒级, 更频繁的时钟读取开销可忽略。 */
 #define ADAPT_CHASSIS_ALT_U64(FN, DECLB, LDRB, LOADB, STRB, CHKB)           \
 static void __attribute__((noinline)) FN(struct test *test, struct NeonCtx *ctx) \
 {                                                                          \
@@ -746,7 +751,7 @@ static void __attribute__((noinline)) FN(struct test *test, struct NeonCtx *ctx)
     uint64x2_t *dst   = S64(ctx->dst);                                     \
     DECLB()                                                                \
     uint64_t sweep = 0;                                                    \
-    TEST_LOOP(test, 1 << 8) {                                              \
+    TEST_LOOP(test, 1 << 1) {                                              \
         const bool ascending = (sweep & 1) == 0;                           \
         for (int n = 0; n < ctx->count; n++) {\
             const int i = ascending ? n : (ctx->count - 1 - n);           \
@@ -768,7 +773,7 @@ static void __attribute__((noinline)) FN(struct test *test, struct NeonCtx *ctx)
     uint64x2_t *temp  = S64(ctx->temp);                                    \
     uint64x2_t *dst   = S64(ctx->dst);                                     \
     DECLB()                                                                \
-    TEST_LOOP(test, 1 << 8) {                                              \
+    TEST_LOOP(test, 1 << 1) {                                              \
         for (int n = 0; n < ctx->count; n++) {\
             const int i = n;                                               \
             uint64x2_t unused_x = load_vec(&S64(ctx->scratch)[i]);         \
@@ -788,7 +793,7 @@ static void __attribute__((noinline)) FN(struct test *test, struct NeonCtx *ctx)
     uint32x4_t *temp  = S32(ctx->temp);                                    \
     uint32x4_t *dst   = S32(ctx->dst);                                     \
     DECLB()                                                                \
-    TEST_LOOP(test, 1 << 8) {                                              \
+    TEST_LOOP(test, 1 << 1) {                                              \
         for (int n = 0; n < ctx->count; n++) {\
             const int i = n;   /* mla 父版单调扫 */                         \
             uint32x4_t unused_x = load_vec_u32(&S32(ctx->scratch)[i]);     \

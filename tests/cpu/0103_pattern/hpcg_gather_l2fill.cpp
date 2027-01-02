@@ -124,7 +124,7 @@ static int hpcg_gather_l2fill_run(struct test *test, int cpu)
     std::vector<double> ygot(ROWS);          /* NEON compute result */
 
     size_t round = 0;
-    TEST_LOOP(test, 1 << 12)   /* heavy rounds (~1ms): batch granularity ~4s */ {
+    TEST_LOOP(test, 1 << 9)   /* heavy rounds (~1ms): batch granularity ~0.5s (1 << 12 gave ~5s at 126 threads) */ {
         const int phase = (int)(round & 1);   /* operand-order parity */
 
         /* 1. refresh the WHOLE gather domain every round (full-random

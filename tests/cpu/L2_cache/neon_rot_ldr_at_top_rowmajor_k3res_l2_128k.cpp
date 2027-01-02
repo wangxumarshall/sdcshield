@@ -157,7 +157,7 @@ static int k3res_l2_128k_run(struct test *test, int cpu) {
     uint64x2_t *dst  = static_cast<uint64x2_t *>(aligned_alloc(64, NRK3128_WIN * sizeof(uint64x2_t)));
 
     uint64_t sweep = 0;
-    TEST_LOOP(test, 1 << 13) {
+    TEST_LOOP(test, 1 << 5) {
         /* one random 64B-aligned offset per sweep, SHARED by every
          * buffer: the absolute index i = off + j keeps the rot4 slot,
          * the golden phase and the compare semantics unchanged */

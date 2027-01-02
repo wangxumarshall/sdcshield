@@ -204,7 +204,12 @@ tap_negative_check() {
         echo line 2: $line
         [[ "$line" = "version: "* ]]
 
-        read line
+        # In quiet mode the "tests:" document key may still be emitted with
+        # no entries under it (YamlLogger::print_tests_header writes it to the
+        # log fd, which is stdout when there is no -o). Skip it.
+        while read line && [[ "$line" = "tests:" ]]; do
+            echo "line 3: $line (empty document key, skipped)"
+        done
         echo line 3: $line
 
         [[ "$line" = "exit: pass" ]]
@@ -2087,8 +2092,22 @@ crash_code_dump_common() {
     declare -A yamldump
     selftest_crash_context_common -n1 --timeout=5m -e selftest_sigsegv --on-crash=backtrace
 
-    test_yaml_regexp "/tests/0/threads/0/messages/0/level" "info"
-    test_yaml_regexp "/tests/0/threads/0/messages/0/text" "Backtrace:.*"
+    # The main thread's message order is not fixed: on aarch64 the
+    # "Received signal" error can be logged ahead of the backtrace, so scan
+    # for the first info message carrying it instead of assuming index 0.
+    local msgcount=${yamldump[/tests/0/threads/0/messages@len]}
+    local btidx=-1
+    local i
+    for ((i = 0; i < msgcount; ++i)); do
+        if [[ "${yamldump[/tests/0/threads/0/messages/$i/level]}" = info &&
+              "${yamldump[/tests/0/threads/0/messages/$i/text]}" = *Backtrace:* ]]; then
+            btidx=$i
+            break
+        fi
+    done
+    (( btidx >= 0 ))
+    test_yaml_regexp "/tests/0/threads/0/messages/$btidx/level" "info"
+    test_yaml_regexp "/tests/0/threads/0/messages/$btidx/text" "Backtrace:.*"
     test_yaml_regexp "/tests/0/threads/1/messages/1/level" "warning"
 
     # The crashing instruction varies with the target architecture

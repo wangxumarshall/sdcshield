@@ -1119,7 +1119,7 @@ sched_storm_thread	nonsimd	none	0	0	any	test	0	1	tests/cpu/misc/sched_storm_thre
 sfence	nonsimd	none	0	2	any	test	0	1	tests/cpu/cache/sfence.cpp	148
 sfence_neon	neon	none	0	2	any	test	0	1	tests/cpu/neon_memcpy_cache/sfence_neon.cpp	121
 sfence_neon_fp64	neon	none	0	2	any	test	0	1	tests/cpu/fp64/sfence_neon_fp64.cpp	126
-sleef_neon	neon	none	0	2	any	test	0	1	tests/cpu/sleef/sleef_neon.cpp	892
+sleef_neon	neon	none	0	2	any	test	0	1	tests/cpu/sleef/sleef_neon.cpp	933
 sleef_sve	sve	sve	0	2	any	test	0	1	tests/cpu/sleef/sleef_sve.cpp	608
 sleep_arm	neon	none	0	0	any	test	0	1	tests/cpu/instr_cover/power_family.cpp	303
 sme_fmopa_stress_arm	sme	sme	0	2	any	test	0	1	tests/cpu/arm64/sme_fmopa_stress_arm.cpp	293

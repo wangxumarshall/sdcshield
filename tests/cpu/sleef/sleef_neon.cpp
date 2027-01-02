@@ -36,7 +36,11 @@
  * and round down; the test-id prefix is required — a bare "nelems=N"
  * is silently ignored), the SDC_SLEEF_NEON_NELEMS environment
  * variable, or a memory-adaptive default (~32 double-equivalent linear
- * buffers per thread at 60% of physical memory) when neither is set.
+ * buffers per thread at 60% of physical memory) when neither is set. The
+ * memory-adaptive value is also capped by a per-call time budget — with
+ * all cores busy one pass over every family takes a fraction of a second —
+ * so that the -t window is checked at a fine granularity (see
+ * sleef_neon_time_budget_hi below).
  * It sweeps the replay working set across the cache hierarchy (1024:
  * a double segment's input+golden+scratch = 24KB stays L1D-resident;
  * 16384: ~384KB -> L2; 262144: 2MB per double buffer -> LLC/DRAM; see
@@ -135,8 +139,44 @@ struct sleef_test_data {
  *      double 当量) + 每线程 od/of scratch, 按 double 8B/元素 × 32 个
  *      线性缓冲/线程计, 占物理内存 60%, clamp [128, 64M]。线性缓冲用
  *      sdc_auto_linear_count (误用方阵版会把压力欠缩放 sqrt(n) 倍)。
+ *      自适应默认的上限 64M 再按单次调用时间预算收缩
+ *      (sleef_neon_time_budget_hi, 见下)。
  * 任何显式值必须是 4 的倍数 (float32x4_t 步进, 见上), 非 4 倍数
  * log_warning 并向下对齐; 自适应值静默对齐 (下限 128 是 4 的倍数)。 */
+/* 单次调用时间预算: TEST_LOOP 粒度是 1 且 fracture_loop_count=4, 两次时限
+ * 检查之间就是对全部函数族的一次完整遍历, 耗时 ∝ nelems; 内存自适应默认
+ * 只约束 RSS, 不约束这一次遍历的时长 — 修复前全核默认 608866 元素时一次
+ * 遍历 ≥4.2 s, -t 5000 窗口 9.3 s 才结束; -n 1 时默认触 64M 上限, 60 s 内
+ * 一段都跑不完。sleef_neon_time_budget_hi() 把预算换算成传给
+ * sdc_auto_linear_count 的安全上限 hi (显式 -O/配置文件/env 值不经此处):
+ *   hi(T) = NELEMS_REF * min(4, 128 / T)
+ * NELEMS_REF 是 128 线程全核时的默认值: 实测全核下一次遍历 ≈0.31 s (4 次
+ * 一段 ≈1.2 s)。全核争抢使每线程吞吐随 1/T 下降 (608866 元素时全核 ≥7 µs/
+ * 元素 vs 单线程 1.7 µs), 工作量线性时要保持一次遍历时长不变需 nelems ∝ 1/T;
+ * 低线程数的放大上限取 4, 实测单线程 262144 元素时一次遍历 ≈0.49 s。
+ * (2026-01-02 鲲鹏 920 128 核, 整机空闲) */
+#define SLEEF_NEON_TIME_BUDGET_NELEMS_REF 65536  /* multiple of 4, see ELEMS_MIN */
+static constexpr int SLEEF_NEON_TIME_BUDGET_REF_THREADS = 128;
+static constexpr double SLEEF_NEON_TIME_BUDGET_MAX_GROWTH = 4.0;
+
+static int64_t sleef_neon_time_budget_hi(const char *test_id)
+{
+    int threads = sdc_total_threads();
+    if (threads < 1)
+        threads = 1;
+    double growth = (double)SLEEF_NEON_TIME_BUDGET_REF_THREADS / (double)threads;
+    if (growth > SLEEF_NEON_TIME_BUDGET_MAX_GROWTH)
+        growth = SLEEF_NEON_TIME_BUDGET_MAX_GROWTH;
+    int64_t hi = (int64_t)(SLEEF_NEON_TIME_BUDGET_NELEMS_REF * growth) & ~(int64_t)3;
+    if (hi < ELEMS_MIN)
+        hi = ELEMS_MIN;
+    log_warning("[时限粒度] %s.nelems: 单次调用时间预算 → 默认元素数上限 %ld "
+                "(%d 线程全核时默认 %ld, 单次遍历 <1 s; 全机 %d 线程, 放大 %.2fx)",
+                test_id, (long)hi, SLEEF_NEON_TIME_BUDGET_REF_THREADS,
+                (long)SLEEF_NEON_TIME_BUDGET_NELEMS_REF, threads, growth);
+    return hi;
+}
+
 static size_t sleef_neon_nelems(struct test *test)
 {
     int64_t v = sdc_knob_int_clamped(test, "nelems", 0, ELEMS_MIN, ELEMS_MAX);
@@ -153,8 +193,9 @@ static size_t sleef_neon_nelems(struct test *test)
             v = ELEMS_MIN;
         return (size_t)v;
     }
+    int64_t hi = sleef_neon_time_budget_hi(test->id);
     return (size_t)(sdc_auto_linear_count(8, 32, 1.0, 600, thread_count(),
-                                          ELEMS_MIN, ELEMS_MAX, test->id, "nelems") & ~(int64_t)3);
+                                          ELEMS_MIN, hi, test->id, "nelems") & ~(int64_t)3);
 }
 
 /* Scratch output buffers are per-thread: the framework runs one worker
@@ -889,7 +930,7 @@ static int sleef_neon_cleanup(struct test *test)
     return EXIT_SUCCESS;
 }
 
-DECLARE_TEST(sleef_neon, "SLEEF vectorized transcendentals (NEON polynomial FMA chains, sin/cos/exp/log + u35 tier (exp2) + asin/atan/cbrt/log10/sinh/tanh/pow, double+float; footprint knob -O sleef_neon.nelems=N, 128..64M, default memory-adaptive)")
+DECLARE_TEST(sleef_neon, "SLEEF vectorized transcendentals (NEON polynomial FMA chains, sin/cos/exp/log + u35 tier (exp2) + asin/atan/cbrt/log10/sinh/tanh/pow, double+float; footprint knob -O sleef_neon.nelems=N, 128..64M, default memory-adaptive capped by a per-call time budget)")
   .groups = DECLARE_TEST_GROUPS(&group_math),
   .test_init = sleef_neon_init,
   .test_run = sleef_neon_run,

@@ -44,6 +44,10 @@
 #define SM4_KEY_SIZE  (16)
 #define SM4_IV_SIZE   (16)
 #define SM4_BLOCK     (16)
+/* EVP_*Update take an int length, so feed buffers larger than 2 GiB in
+ * chunks of at most 1 GiB (a multiple of SM4_BLOCK; CBC with padding
+ * disabled can continue across Update calls). */
+#define SM4_EVP_CHUNK ((size_t)1 << 30)
 
 /* 数据字节 — 统一配置链:
  *   1. -O openssl_sm3sm4.data_size=N / 配置文件同名条目
@@ -80,31 +84,49 @@ struct sm_test_data {
 };
 
 static void sm4_cbc_encrypt(const uint8_t *key, const uint8_t *iv, const uint8_t *in,
-                            uint8_t *out, size_t len, int *total_outlen)
+                            uint8_t *out, size_t len, size_t *total_outlen)
 {
     EVP_CIPHER_CTX *ctx = s_EVP_CIPHER_CTX_new();
     s_EVP_EncryptInit_ex(ctx, s_EVP_sm4_cbc(), NULL, key, iv);
     s_EVP_CIPHER_CTX_set_padding(ctx, 0);
-    int outlen = 0;
+    size_t total = 0;
+    for (size_t off = 0; off < len; ) {
+        size_t chunk = len - off;
+        if (chunk > SM4_EVP_CHUNK)
+            chunk = SM4_EVP_CHUNK;
+        int outlen = 0;
+        s_EVP_EncryptUpdate(ctx, out + total, &outlen, in + off, (int)chunk);
+        total += (size_t)outlen;
+        off += chunk;
+    }
     int outlen2 = 0;
-    s_EVP_EncryptUpdate(ctx, out, &outlen, in, len);
-    s_EVP_EncryptFinal_ex(ctx, out + outlen, &outlen2);
+    s_EVP_EncryptFinal_ex(ctx, out + total, &outlen2);
+    total += (size_t)outlen2;
     s_EVP_CIPHER_CTX_free(ctx);
-    *total_outlen = outlen + outlen2;
+    *total_outlen = total;
 }
 
 static void sm4_cbc_decrypt(const uint8_t *key, const uint8_t *iv, const uint8_t *in,
-                            uint8_t *out, size_t len, int *total_outlen)
+                            uint8_t *out, size_t len, size_t *total_outlen)
 {
     EVP_CIPHER_CTX *ctx = s_EVP_CIPHER_CTX_new();
     s_EVP_DecryptInit_ex(ctx, s_EVP_sm4_cbc(), NULL, key, iv);
     s_EVP_CIPHER_CTX_set_padding(ctx, 0);
-    int outlen = 0;
+    size_t total = 0;
+    for (size_t off = 0; off < len; ) {
+        size_t chunk = len - off;
+        if (chunk > SM4_EVP_CHUNK)
+            chunk = SM4_EVP_CHUNK;
+        int outlen = 0;
+        s_EVP_DecryptUpdate(ctx, out + total, &outlen, in + off, (int)chunk);
+        total += (size_t)outlen;
+        off += chunk;
+    }
     int outlen2 = 0;
-    s_EVP_DecryptUpdate(ctx, out, &outlen, in, len);
-    s_EVP_DecryptFinal_ex(ctx, out + outlen, &outlen2);
+    s_EVP_DecryptFinal_ex(ctx, out + total, &outlen2);
+    total += (size_t)outlen2;
     s_EVP_CIPHER_CTX_free(ctx);
-    *total_outlen = outlen + outlen2;
+    *total_outlen = total;
 }
 
 static void sm3_digest(const uint8_t *msg, size_t len, uint8_t out[SM3_DIGEST_SIZE])
@@ -147,11 +169,11 @@ static int ssl_sm3sm4_init(struct test *test)
          * block, so the output must be exactly data_size bytes. Any other
          * length means padding kicked in — a surprise that would silently
          * shift the golden comparison. */
-        int enc_len = 0;
+        size_t enc_len = 0;
         sm4_cbc_encrypt(d->sm4_key, d->sm4_iv, d->plaintext, d->golden_ciphertext,
                         d->data_size, &enc_len);
-        if (enc_len != (int)d->data_size) {
-            log_error("SM4-CBC encryption produced %d bytes, expected %zu (padding surprise)",
+        if (enc_len != d->data_size) {
+            log_error("SM4-CBC encryption produced %zu bytes, expected %zu (padding surprise)",
                       enc_len, d->data_size);
             free(d->plaintext);
             free(d->golden_ciphertext);
@@ -197,7 +219,7 @@ static int ssl_sm3sm4_run(struct test *test, int cpu)
     uint8_t *decrypted = (uint8_t *)malloc(SM_DATA_SIZE);
     uint8_t *digest = (uint8_t *)malloc(SM3_DIGEST_SIZE);
 
-    int outlen = 0;
+    size_t outlen = 0;
 
     /* Loop granularity: the body moves ~13x data_size of memory per thread
      * (re-roll write + 2x SM4 encrypt + 1x SM4 decrypt + 2x SM3 + 2x golden
@@ -216,19 +238,19 @@ static int ssl_sm3sm4_run(struct test *test, int cpu)
         /* Re-roll: fresh plaintext + same-iteration golden through the
          * same EVP path for this thread's data. */
         memset_random(local_d.plaintext, SM_DATA_SIZE);
-        int g_len = 0;
+        size_t g_len = 0;
         sm4_cbc_encrypt(local_d.sm4_key, local_d.sm4_iv, local_d.plaintext,
                         local_d.golden_ciphertext, SM_DATA_SIZE, &g_len);
-        if (g_len != (int)SM_DATA_SIZE)
-            report_fail_msg("golden SM4-CBC encryption produced %d bytes, expected %zu (padding surprise)",
+        if (g_len != SM_DATA_SIZE)
+            report_fail_msg("golden SM4-CBC encryption produced %zu bytes, expected %zu (padding surprise)",
                             g_len, SM_DATA_SIZE);
         sm3_digest(local_d.plaintext, SM_DATA_SIZE, local_d.golden_sm3);
 
         /* 1. Re-encrypt the plaintext and compare against golden */
         sm4_cbc_encrypt(local_d.sm4_key, local_d.sm4_iv, local_d.plaintext, ciphertext,
                         SM_DATA_SIZE, &outlen);
-        if (outlen != (int)SM_DATA_SIZE)
-            report_fail_msg("SM4-CBC encryption produced %d bytes, expected %zu (padding surprise)",
+        if (outlen != SM_DATA_SIZE)
+            report_fail_msg("SM4-CBC encryption produced %zu bytes, expected %zu (padding surprise)",
                             outlen, SM_DATA_SIZE);
         memcmp_or_fail(ciphertext, local_d.golden_ciphertext, SM_DATA_SIZE,
                        "sm4-cbc ciphertext mismatch");
@@ -236,8 +258,8 @@ static int ssl_sm3sm4_run(struct test *test, int cpu)
         /* 2. Decrypt the golden ciphertext, verify roundtrip */
         sm4_cbc_decrypt(local_d.sm4_key, local_d.sm4_iv, local_d.golden_ciphertext, decrypted,
                         SM_DATA_SIZE, &outlen);
-        if (outlen != (int)SM_DATA_SIZE)
-            report_fail_msg("SM4-CBC decryption produced %d bytes, expected %zu (padding surprise)",
+        if (outlen != SM_DATA_SIZE)
+            report_fail_msg("SM4-CBC decryption produced %zu bytes, expected %zu (padding surprise)",
                             outlen, SM_DATA_SIZE);
         memcmp_or_fail(decrypted, local_d.plaintext, SM_DATA_SIZE,
                        "sm4-cbc roundtrip mismatch");

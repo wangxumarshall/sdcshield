@@ -1044,7 +1044,7 @@ openblas_sgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/sgemm.cpp	251
 openblas_zgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/zgemm.cpp	266
 openssl_sha	neon	none	0	2	any	test	0	1	tests/cpu/openssl/openssl_sha.cpp	230
 openssl_sha3	neon	none	0	2	any	test	0	1	tests/cpu/openssl/openssl_sha3.cpp	289
-openssl_sm3sm4	neon	none	0	2	any	test	0	2	tests/cpu/openssl/openssl_sm3sm4.cpp	314
+openssl_sm3sm4	neon	none	0	2	any	test	0	2	tests/cpu/openssl/openssl_sm3sm4.cpp	311
 operand_space_arm	nonsimd	none	0	2	any	test	0	1	tests/cpu/arithmetic_arm/operand_space_arm.cpp	386
 operand_space_sve	sve	sve	0	2	any	test	0	1	tests/cpu/sve/arithmetic/operand_space_sve.cpp	276
 pagefault_arm	nonsimd	none	0	0	any	test	0	1	tests/cpu/instr_cover/excpt_family.cpp	360
@@ -1151,8 +1151,8 @@ spinlock_rmw_xchg_pause_neon_fp64	neon	none	0	2	any	test	0	1	tests/cpu/fp64/spin
 spinlock_same_core	nonsimd	none	0	2	any	test	0	1	tests/cpu/spinlock/spinlock_same_core.cpp	117
 spinlock_same_core_real	nonsimd	none	0	0	any	test	0	1	tests/cpu/supplement/spinlock_same_core_real.cpp	201
 spinlock_socket_contention	nonsimd	none	0	0	any	test	0	1	tests/cpu/supplement/spinlock_socket_contention.cpp	264
-spinlock_stale_read	nonsimd	none	0	2	any	test	0	1	tests/cpu/spinlock_add/spinlock_stale_read.cpp	204
-spinlock_stale_read_xchg	nonsimd	none	0	2	any	test	0	1	tests/cpu/spinlock_add/spinlock_stale_read_xchg.cpp	185
+spinlock_stale_read	nonsimd	none	0	2	any	test	0	1	tests/cpu/spinlock_add/spinlock_stale_read.cpp	223
+spinlock_stale_read_xchg	nonsimd	none	0	2	any	test	0	1	tests/cpu/spinlock_add/spinlock_stale_read_xchg.cpp	198
 spinlock_stress	nonsimd	none	0	2	any	test	0	1	tests/cpu/spinlock/spinlock_stress.cpp	126
 spinlock_stress_bts	nonsimd	none	0	2	any	test	0	1	tests/cpu/spinlock/spinlock_stress_bts.cpp	117
 spinlock_stress_bts_neon	neon	none	0	2	any	test	0	1	tests/cpu/neon_lock/spinlock_stress_bts_neon.cpp	173

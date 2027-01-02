@@ -42,35 +42,49 @@ bash scripts/run/sdc_detect.sh 920
 | `920f` | SVE2 + SVE + SME | 同上 |
 | `950` | SVE2 + SVE + zlib | 同上 |
 
-`bash scripts/run/sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run | --smoke] [透传参数…]`（不传参数或 `-h` 打印英文帮助，列出全部参数和用法）：
+`bash scripts/run/sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run] [--smoke] [--once] [透传参数…]`（不传参数或 `-h` 打印英文帮助，列出全部参数和用法）：
 
 | 项 | 说明 |
 |---|---|
 | `<型号>` | 920 / 920b / 920f / 950 / auto；省略或写 `auto` 时自动识别（需至少带一个其他参数；完全不传参数打印帮助） |
-| `full` | 该型号支持的全部编译用例（含 SKIP 质量级别）+ adaptive 318 组合展开 + sdc-fuzzing 兜底 |
+| `full` | 该型号支持的全部编译用例（含 SKIP 质量级别）+ adaptive 318 组合展开 + sdc-fuzzing（第 1 轮末尾生成一次，生成的用例并入名单） |
 | 不带 full | 只跑该型号默认类别，`quality != SKIP`，不展开 adaptive |
 | `--dry-run` | 只打印报告（源码/二进制来源计数与差集）和将要运行的用例，不运行 |
-| `--smoke` | 快速自检：每个类别最多 2 个用例，每个最多 3 秒 |
+| `--smoke` | 快速自检：每个类别最多 2 个用例，每个最多 3 秒，全局阈值 2 次，跳过 sdc-fuzzing；同样循环，只跑一遍要再加 `--once` |
+| `--once` | 名单只跑一遍就退出，计数规则与默认相同（等同于 `SDC_DETECT_MAX_ROUNDS=1`，优先于该环境变量） |
 | 透传参数 | 原样交给 sdcshield（如 `--cpuset 0-47`） |
 | `SDC_BIN` | 显式指定二进制；默认依次发现随包 `sdcshield`、`./builddir/sdcshield`、`./builddir-gcc/sdcshield`，找不到即报错并给出构建提示 |
-| 产物 | 结果目录 `sdc-detect-<日期时间>/`，其中 `summary.txt` 每个用例一行；`report.txt` 记录型号/模式与来源计数，`report-ids.txt` 记录差集完整列表 |
-| 停止 | 找到 5 个达标的用例时自动停止；Ctrl-C 随时停止，已经得到的结果保留 |
+| 产物 | 结果目录 `sdc-detect-<日期时间>/`：每轮一个子目录 `round-NNNN/`，放该轮的 yaml 和控制台输出；顶层 `summary.txt` 每个用例每轮一行，`report.txt` 记录型号/模式与来源计数，`report-ids.txt` 记录差集完整列表 |
+| 停止 | 全部用例累计报错 5 次即自动停止并保留现场；否则一轮接一轮循环，默认不限轮数。Ctrl-C 随时停止，已经得到的结果保留 |
 
 **用例来源**：源码全量来自 `scripts/run/sdc_detect_manifest.tsv`（由 `scripts/run/gen_sdc_detect_manifest.py` 扫描 `DECLARE_TEST` 生成；新增用例后构建/打包会自动刷新，脚本按清单动态选例，无需改脚本）；二进制全量来自 `sdcshield --list-tests-isa`。执行集取两者交集，再按型号能力、类别和 `--list-tests` 本机可运行性筛选。报告会列出 “Source-only”（源码有/二进制无）、“Binary-only”（二进制有/源码无）和 “Requires-mismatch”（requires 不一致）的用例。
 
-**停止规则**：每个用例最多运行 300 秒。用例一报错，这次运行就结束，记 1 次报错，然后立刻重新运行它。
-300 秒内累计报错 10 次，这个用例算达标；有报错但不到 10 次的用例跳过，继续下一个。
-找到 5 个达标的用例，整个流程停止；`full` 模式全部跑完仍不足 5 个时，若源码树存在 sdc-fuzzing 则运行它并按同样规则运行生成用例，随包环境自动跳过并说明。
+**停止规则**（所有模式相同）：按名单顺序跑完一遍算一轮，没有达到停止条件就一轮接一轮循环，默认不限轮数。
+每个用例最多运行 300 秒；用例一报错，这次运行就结束，记 1 次报错，然后立刻重新运行它，直到它不再报错或 300 秒用完，再按名单前进。
+每次报错都计入同一个全局累计（跨用例、跨轮次相加，`skipped` 和 `incomplete` 不计）；累计到 5 次时整个流程立刻停止，现场全部保留。
+`full` 模式在第 1 轮末尾运行一次 sdc-fuzzing，生成的用例立即运行一遍并并入名单参加后续轮次；随包环境没有 sdc-fuzzing 时自动跳过并说明。
 
-**结果判读**（`summary.txt` 的最后一列）：
+> **注意：旧的“单用例达标”判据已经废弃。** 以前是“单个用例 300 秒内报错 10 次算达标，找到 5 个达标用例才停”，现在是“全部用例累计报错 5 次即停，否则无限循环”。
+> `SDC_DETECT_FAILS` 的含义已经变成全局阈值，`SDC_DETECT_QUALIFY` 仍可设置但被忽略，没有任何参数能恢复旧判据；依赖“跑完一遍就退出”的脚本请改用 `--once`。
+
+**结果判读**：顶层 `summary.txt` 跨轮累计追加，每个用例每轮一行，列依次是 `round|level|test|combo|fails|seconds|verdict|total`（轮次、级别、用例名、组合号、本窗口报错次数、用时秒数、结论、写入时的全局累计）。结论（verdict）：
 
 | 结论（verdict） | 含义 |
 |---|---|
-| `qualified` | 达标：5 分钟内报错 10 次或更多。找到的 5 个达标用例，就是这台机器上检出 SDC 最快的一批用例 |
-| `failed-not-qualified` | 有报错但未达标：5 分钟内不到 10 次 |
+| `failed` | 这个用例在本轮窗口内报过错（`fails` 是报错次数），已经计入全局累计 |
 | `no-error` | 运行期间没有报错 |
 | `skipped` | 用例在这台机器上不能运行 |
 | `incomplete` | 运行被中途结束，没有得出结论 |
+
+`summary.txt` 最后一行 `result|…` 是整个流程的总结，有三种：
+
+- `result|SDC detected: <N> failures in <R> rounds (last: <用例> round <轮次>)`：全局累计达到阈值（默认 5 次），流程停止。
+- `result|no SDC in <R> rounds (fails_total=<K>)`：`--once` 或 `SDC_DETECT_MAX_ROUNDS` 走完，累计报错 `<K>` 次，没有达到阈值。
+- `result|interrupted (fails_total=<K>, rounds=<R>)`：被 Ctrl-C 中断，已有结果保留。
+
+`no SDC` 只表示全局累计没有达到阈值：`fails_total` 可能大于 0，退出码 0 不代表没有报错，要看控制台的 `FAIL #` 行和 `total` 列。
+
+长期驻留时结果目录会随轮数持续增长（每次运行各留一份 yaml 和控制台输出，用例报错后重跑会多出份数），需要自己留意磁盘占用。
 
 报错说明用例的结果与对照值不一致。它是不是处理器的问题，还要进一步确认，方法见 `docs/deliverable/test-report.md`。
 检出后的定位可以用 `bash scripts/run/run_sdc_campaign.sh`（自动失败分类和逐核定位）。
@@ -128,7 +142,7 @@ SDC 激励/复现战役（M0–M5）的机侧运维细分脚本同在 `scripts/s
 
 | 场景 | 命令 |
 |---|---|
-| 离线检测（按芯片型号 920/920b/920f/950 选类别；full 含 adaptive 组合与 sdc-fuzzing；找到 5 个在 5 分钟内报错 10 次以上的用例即停） | `bash scripts/run/sdc_detect.sh <型号> [full]` |
+| 离线检测（按芯片型号 920/920b/920f/950 选类别；full 含 adaptive 组合与 sdc-fuzzing；全部用例累计报错 5 次即停，否则按轮循环，`--once` 只跑一遍） | `bash scripts/run/sdc_detect.sh <型号> [full]` |
 | 逐核定位扫描（core×test 矩阵 + 失败确认复测） | `bash scripts/run/sdc-run.sh scan [--cores all\|0-31\|…] [--tests …] [--t 10s] [--par 32]` |
 | 24h 自包含定位（自动失败分类 + 逐核二分） | `bash scripts/run/run_sdc_campaign.sh` |
 | 7×24 最大激发（工程化战役 + 事件闭环） | `sudo bash scripts/sdc-excite-reproduce/excite.sh` |
@@ -546,14 +560,16 @@ ARM64 专属（`tests/cpu/neon_memcpy_cache/`），怀疑面 LSU + MMU：大窗�
 
 ## 压测的整体运行方法
 
-离线检测用 `scripts/run/sdc_detect.sh` 运行，型号、类别和停止规则都写在脚本里：
+离线检测用 `scripts/run/sdc_detect.sh` 运行，型号、类别和停止规则都写在脚本里。默认一轮接一轮循环运行，
+直到全部用例累计报错达到阈值；`--once` 只跑一遍：
 
 ```console
 bash scripts/run/sdc_detect.sh 920 --dry-run        # 先看报告和将要运行的用例，不运行
-bash scripts/run/sdc_detect.sh 920                  # 920 默认：NEON + eigen
+bash scripts/run/sdc_detect.sh 920                  # 920 默认：NEON + eigen，循环运行直到累计报错 5 次
 bash scripts/run/sdc_detect.sh 920b                 # 920b 默认：SVE + zlib
-bash scripts/run/sdc_detect.sh 920f --smoke         # 快速自检（每类最多 2 个用例，每个 3 秒）
-bash scripts/run/sdc_detect.sh 950 full             # 950 支持的全部用例 + adaptive 组合
+bash scripts/run/sdc_detect.sh 920b --once          # 名单只跑一遍
+bash scripts/run/sdc_detect.sh 920f --smoke --once  # 快速自检单遍（每类最多 2 个用例，每个 3 秒）
+bash scripts/run/sdc_detect.sh 950 full             # 950 支持的全部用例 + adaptive 组合 + sdc-fuzzing
 ```
 
 ### 运行顺序
@@ -562,9 +578,12 @@ bash scripts/run/sdc_detect.sh 950 full             # 950 支持的全部用例 
    只收 `quality != SKIP` 的非 adaptive 用例，不展开 adaptive 组合。
 2. **full 模式**：先按清单顺序运行该型号支持的全部非 adaptive 编译用例（所有 quality 级别，含 SKIP），
    再展开 adaptive 行（6 个用例共 318 个组合，组合数来自源码 `*_COMBO_COUNT`，已写入清单）。
-3. **sdc-fuzzing**（仅 full）：跑完仍未找到足够的达标用例时，若源码树存在 `sdc-fuzzing/sdc-fuzzing`，
-   运行 `python3 sdc-fuzzing/sdc-fuzzing --no-detect`，生成的用例按同样的时间窗规则运行；
+3. **sdc-fuzzing**（仅 full）：第 1 轮名单跑完、且没有因累计报错停止时，若源码树存在 `sdc-fuzzing/sdc-fuzzing`，
+   运行 `python3 sdc-fuzzing/sdc-fuzzing --no-detect`；生成的用例里本机可运行的立即按同样的时间窗规则运行一遍，
+   并以 `sdc-fuzzing` 级别追加进名单参加后续轮次。生成失败只在结果行记一句备注，不计入报错；
    随包环境没有 sdc-fuzzing 时自动跳过并在结果中说明。
+4. **循环**：一轮跑完没有达到停止条件就开下一轮，每轮一个子目录 `round-NNNN/`；用了 `--once` 或达到
+   `SDC_DETECT_MAX_ROUNDS`（默认不限）时不再开下一轮。
 
 本机不能运行的用例（不在 `sdcshield --list-tests` 输出里的）不会运行。自动识别型号按
 `/proc/cpuinfo` Features 的 `sme`/`sve2`/`sve` 判定；显式型号优先。型号能力高于本机时会打印提示，但不静默替换。
@@ -583,28 +602,48 @@ bash scripts/run/sdc_detect.sh 950 full             # 950 支持的全部用例 
 
 ### 停止规则
 
-每个用例最多运行 300 秒。用例一报错，这次运行就结束，记 1 次报错，然后立刻重新运行它。
-300 秒内累计报错 10 次，这个用例算达标。有报错但不到 10 次的用例跳过，继续下一个。
-找到 5 个达标的用例，整个流程停止；全部跑完仍不足 5 个时，流程自然结束。
+所有模式的停止规则相同。每个用例最多运行 300 秒。用例一报错，这次运行就结束，记 1 次报错，然后立刻重新运行它，
+直到它不再报错或 300 秒用完，再按名单前进。
+每次报错都计入同一个全局累计，跨用例、跨轮次相加（`skipped` 和 `incomplete` 不计）。累计到 5 次
+（`SDC_DETECT_FAILS`）时整个流程立刻停止，现场全部保留；否则一轮接一轮循环，默认不限轮数，
+用了 `--once` 或达到 `SDC_DETECT_MAX_ROUNDS` 时正常收尾。
+某一轮跑完没有任何用例得出结论（全是 `skipped` 或 `incomplete`）时按准备失败退出（退出码 1），不再开下一轮。
 
-全部用例都不达标时，每个用例都要跑满 300 秒；总时长按报告里的 “selected”（本次执行）数估算。
+> **旧的“单用例达标”判据已经废弃。** 以前是“单个用例 300 秒内报错 10 次算达标，找到 5 个达标用例才停”。
+> `SDC_DETECT_FAILS` 现在是全局阈值，`SDC_DETECT_QUALIFY` 被忽略，没有参数能恢复旧判据；只要跑一遍请用 `--once`。
+
+全部用例都不报错时，每一轮都要把每个用例跑满 300 秒；一轮的时长按报告里的 “selected”（本次执行）数估算，
+总时长由轮数决定（默认不限）。
 
 ### 结果
 
-结果目录默认是当前目录下的 `sdc-detect-<日期时间>`。其中的 `summary.txt` 每个用例一行
-（列名 `level|test|combo|fails|seconds|verdict`）：级别（family 名，adaptive 组合为 `adaptive`，
-fuzzing 为 `sdc-fuzzing`，自定义名单为 `custom`）、用例名、组合号、报错次数、用时秒数、结论。
-结论是 `qualified`（达标）、`failed-not-qualified`（有报错未达标）、`no-error`（无报错）、
-`skipped`（跳过）、`incomplete`（未完成）之一；最后一行是 `result|<说明>`。
-每次运行的结果文件、报告和控制台输出也在这个目录里。
+结果目录默认是当前目录下的 `sdc-detect-<日期时间>`。每轮一个子目录 `round-NNNN/`，这一轮每次运行的结果文件
+（yaml）和控制台输出（`*.yaml.console`）都在里面；`summary.txt`、`report.txt`、`report-ids.txt` 和 `list.txt`
+在顶层。`summary.txt` 跨轮累计追加，每个用例每轮一行（列名 `round|level|test|combo|fails|seconds|verdict|total`）：
+轮次、级别（family 名，adaptive 组合为 `adaptive`，sdc-fuzzing 生成的用例为 `sdc-fuzzing`，自定义名单为
+`custom`）、用例名、组合号、本窗口报错次数、用时秒数、结论、写入这一行时的全局累计。
+结论是 `failed`（本窗口有报错，已计入全局累计）、`no-error`（无报错）、`skipped`（跳过）、
+`incomplete`（未完成）之一。最后一行 `result|…` 是整个流程的总结，有三种：
+
+- `SDC detected: <N> failures in <R> rounds (last: <用例> round <轮次>)`：全局累计达到阈值，流程停止。
+- `no SDC in <R> rounds (fails_total=<K>)`：`--once` 或轮数上限走完，累计报错 `<K>` 次，没有达到阈值。
+  `full` 模式下这一行后面可能带一句 `; sdc-fuzzing …` 的备注。
+- `interrupted (fails_total=<K>, rounds=<R>)`：被 Ctrl-C 中断，已有结果保留。
+
+`no SDC` 只表示全局累计没有达到阈值：`fails_total` 可能大于 0，退出码 0 不代表没有报错，要看控制台的 `FAIL #` 行和 `total` 列。
+
+每轮开始时控制台打印 `== round <N> start <时间戳> (fails_total=<K>)`；脚本本身不计算 time-to-fail，
+事后计算时以这个时间戳为参考点。长期驻留时结果目录随轮数持续增长（每次运行各留一份 yaml 和控制台输出，
+用例报错后重跑会多出份数），需要自己留意磁盘占用。
 
 ### 可以调整的参数
 
 | 环境变量 | 默认值 | 含义 |
 |---|---|---|
 | `SDC_DETECT_WINDOW` | `300` | 每个用例最长运行的秒数 |
-| `SDC_DETECT_FAILS` | `10` | 达标需要的报错次数 |
-| `SDC_DETECT_QUALIFY` | `5` | 停止整个流程需要的达标用例数 |
+| `SDC_DETECT_FAILS` | `5` | 全局累计报错多少次就停止整个流程 |
+| `SDC_DETECT_MAX_ROUNDS` | `0` | 轮数上限，0 表示无限循环；`--once` 等同于 1，并优先于此变量 |
+| `SDC_DETECT_QUALIFY` | — | 已废弃、被忽略（旧的“单用例达标”规则用） |
 | `SDC_DETECT_LIMIT` | `0` | 每个类别最多运行几个用例，0 表示不限 |
 | `SDC_DETECT_OUT` | `./sdc-detect-<日期时间>` | 结果目录 |
 | `SDC_DETECT_MANIFEST` | 随脚本/仓库清单 | 源码清单路径覆盖 |

@@ -875,7 +875,7 @@ neon_rot_ldr_at_top_rowmajor_dump_l2_256k_real	neon	none	0	0	any	test	0	1	tests/
 neon_rot_ldr_at_top_rowmajor_dump_l2_512k	neon	none	0	2	any	test	0	1	tests/cpu/L2_cache/neon_rot_ldr_at_top_rowmajor_dump_l2_512k.cpp	260
 neon_rot_ldr_at_top_rowmajor_dump_l2_512k_real	neon	none	0	0	any	test	0	1	tests/cpu/supplement/l2_real.cpp	586
 neon_rot_ldr_at_top_rowmajor_dump_sve	sve	sve	0	2	any	test	0	1	tests/cpu/sve/case/neon_rot_ldr_at_top_rowmajor_dump_sve.cpp	278
-neon_rot_ldr_at_top_rowmajor_fp64_dump	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_ldr_at_top_rowmajor_fp64_dump.cpp	333
+neon_rot_ldr_at_top_rowmajor_fp64_dump	neon	none	0	2	any	test	0	1	tests/cpu/misc/neon_rot_ldr_at_top_rowmajor_fp64_dump.cpp	378
 neon_rot_ldr_at_top_rowmajor_fp64_dump_l2_128k	neon	none	0	2	any	test	0	1	tests/cpu/L2_cache/neon_rot_ldr_at_top_rowmajor_fp64_dump_l2_128k.cpp	265
 neon_rot_ldr_at_top_rowmajor_fp64_dump_l2_128k_real	neon	none	0	0	any	test	0	1	tests/cpu/supplement/l2_real.cpp	601
 neon_rot_ldr_at_top_rowmajor_fp64_dump_l2_256k	neon	none	0	2	any	test	0	1	tests/cpu/L2_cache/neon_rot_ldr_at_top_rowmajor_fp64_dump_l2_256k.cpp	265

@@ -1231,7 +1231,7 @@ tls_neon_fp64_vortex_intr	neon	none	0	0	any	test	0	1	tests/cpu/0203_pattern/tls_
 tls_neon_vortex	neon	none	0	0	any	test	0	1	tests/cpu/0203_pattern/tls_neon_vortex.cpp	142
 tls_neon_vortex_intr	neon	none	0	0	any	test	0	1	tests/cpu/0203_pattern/tls_neon_vortex_intr.cpp	201
 tls_str_flood	neon	none	0	0	any	test	0	2	tests/cpu/0203_pattern_str/multi_str_variants.cpp	578
-trampoline_flood	neon	none	0	0	any	test	0	1	tests/cpu/0203_pattern/trampoline_flood.cpp	236
+trampoline_flood	neon	none	0	0	any	test	0	1	tests/cpu/0203_pattern/trampoline_flood.cpp	244
 trampoline_flood_ext	neon	none	0	0	any	test	0	1	tests/cpu/0203_pattern/trampoline_flood_ext.cpp	286
 uncore_power_v1_arm	neon	none	0	0	any	test	0	1	tests/cpu/instr_cover/power_family.cpp	337
 vdiv_family_arm	neon	none	0	0	any	test	0	1	tests/cpu/instr_cover/fp_div_sqrt_family.cpp	238

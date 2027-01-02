@@ -123,7 +123,15 @@ static int trampoline_flood_run(struct test *test, int cpu)
     std::vector<uint64_t> results(2);  /* stage-2 double-store: second twin */
 
     size_t round = 0;
-    TEST_LOOP(test, 1 << 16) {
+    /* Time-check granularity: this body is syscall-bound (mmap + 2x mprotect
+     * + munmap + 8 demand-paging faults per round), and those kernel paths
+     * serialise across threads (mmap_sem, TLB shootdown IPIs). Measured on
+     * Kunpeng 920, 96 threads: ~0.74 ms/round, so the family's usual 1 << 16
+     * made the first -t deadline check ~48 s away (issue: -t 5000 ran 48 s,
+     * and under load past the 60 s external timeout). 1 << 10 keeps the check
+     * interval ~0.75 s at full core (~20 ms single-threaded) while the check
+     * itself costs ~100 ns per 1024 rounds. */
+    TEST_LOOP(test, 1 << 10) {
         const int phase = (int)(round & 3);      /* rotating-ALU phase */
 
         /* 1. mmap the round's batch — every page absent, every first

@@ -30,6 +30,7 @@ struct ProgramOptions {
         WithDescription,
         RawTestIds,
         RawTests,
+        RawTestsIsa,
         RawGroups,
     } list_test_mode = {};
     const char* on_hang_arg = nullptr;

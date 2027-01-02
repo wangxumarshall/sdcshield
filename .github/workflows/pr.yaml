@@ -31,6 +31,10 @@ jobs:
       run: .github/scripts/check-no-tabs.sh origin/${{ github.base_ref }} HEAD
     - name: Check randomization of new test code
       run: python3 scripts/gha/check-randomization.py origin/${{ github.base_ref }} HEAD
+    - name: Check sdc_detect manifest is up to date
+      run: python3 scripts/run/gen_sdc_detect_manifest.py --check
+    - name: Run sdc_detect selftest
+      run: bash scripts/run/sdc_detect_selftest.sh
     - name: Run codespell
       run: |
         pipx install codespell

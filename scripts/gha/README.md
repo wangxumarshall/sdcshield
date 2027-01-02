@@ -88,8 +88,10 @@ bash scripts/gha/package-built.sh builddir dist/openEuler-24.03LTS_SP3 24.03 SP3
 # → dist/openEuler-24.03LTS_SP3/sdcshield-openEuler-24.03LTS_SP3-<sha8>.tar.gz (~4MB)
 ```
 
-产物结构：`sdcshield`（stripped）+ `libs/` + `run-sdcshield.sh` + `MANIFEST.tsv` +
-`VERSION` + `BUILD-HASH`。
+产物结构：`sdcshield`（stripped）+ `libs/` + `run-sdcshield.sh` + `sdc_detect.sh` +
+`sdc_detect_manifest.tsv` + `MANIFEST.tsv` + `VERSION` + `BUILD-HASH`。
+`sdc_detect.sh` 按芯片型号一键检测，清单在打包时由 `gen_sdc_detect_manifest.py` 现场生成
+（新增用例自动纳入）。
 
 **libs 收集规则**（与本地 `package-built-artifacts.sh` 判定对齐）：
 - 20.03：ldd 输出的 `/opt/openEuler/*` toolset 库全拷（`cp -L` 解引用，soname 与

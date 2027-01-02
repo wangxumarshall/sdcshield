@@ -106,6 +106,9 @@ Two consumers sit on top of this layer (design
   default set when the probed chip spec cannot run them, so `--list-tests`
   shows what this machine can actually execute. Explicit `-e` /
   `--test-list-file` selections bypass the filter and skip at run time.
+  `SandstoneTestSet::include_unsupported` skips this selection filter for
+  `--list-tests-isa`, which exports every compiled test's
+  `id/requires/min_vl_bits/quality` metadata (used by `sdc_detect.sh`).
 - **Control-thread pin before `test_init`** and **per-worker verification**
   (`framework/device/cpu/arm64/arm64_spec_prepare.h`, called from
   `sandstone_run.cpp`): both `test_init`'s aux thread and the per-CPU workers

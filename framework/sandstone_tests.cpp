@@ -101,8 +101,9 @@ SandstoneTestSet::SandstoneTestSet(struct test_set_cfg cfg, unsigned int flags)
            Explicit requests (-e / --test-list-file) never reach this branch
            (they construct the set with enable_all_tests clear), so naming an
            unsupported test by hand still registers it and lets it skip
-           honestly at run time. */
-        {
+           honestly at run time. include_unsupported bypasses this filter so
+           --list-tests-isa can export every compiled test's ISA metadata. */
+        if (!(flags & include_unsupported)) {
             const struct arm64_spec *spec = arm64_spec_get();
             if ((test.arm64_requires & ARM64_REQUIRES_SVE) && !spec->has_sve)
                 continue;

@@ -239,6 +239,21 @@ jobs:
             cat /tmp/pristine-zstd19.log
             exit 1
           fi
+          # 一键检测入口闸门: 脚本/清单必须随包, --list-tests-isa 与 detect dry-run 可用
+          for f in sdc_detect.sh sdc_detect_manifest.tsv; do
+            [ -f "$PKG/$f" ] || { echo "::error::missing $f in package"; exit 1; }
+          done
+          ISA_N=$($PKG/sdcshield --quality=-1 --list-tests-isa | wc -l)
+          echo "pristine list-tests-isa: $ISA_N"
+          [ "$ISA_N" -gt 100 ] || { echo "::error::pristine too few isa rows ($ISA_N)"; exit 1; }
+          rc=0
+          $PKG/run-sdcshield.sh detect 920 --dry-run > /tmp/pristine-detect.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ] || ! grep -q '型号      : 920' /tmp/pristine-detect.log; then
+            echo "::error::pristine detect 920 --dry-run failed (rc=$rc); output:"
+            cat /tmp/pristine-detect.log
+            exit 1
+          fi
+          echo "pristine detect 920 --dry-run: ok"
 
       # ---- 全量参数功能验证(脚本见 scripts/gha/verify-params.py) ----
       # 注意: shell: bash 展开为 bash -e -o pipefail, 失败行会即刻终止 step,
@@ -484,6 +499,6 @@ jobs:
             --notes "Multi-OS Verify 构建产物(15 个 openEuler SP 自包含包)。
           源 commit: ${GITHUB_SHA}
           验证 run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
-          每个包含 stripped 二进制 + libs/ + run-sdcshield.sh + MANIFEST.tsv + VERSION + BUILD-HASH。
+          每个包含 stripped 二进制 + libs/ + run-sdcshield.sh + sdc_detect.sh + sdc_detect_manifest.tsv + MANIFEST.tsv + VERSION + BUILD-HASH。
           保留策略:Release 资产永久;同源 artifact 另有 90 天滚动副本。"
           echo "==> release created: $TAG"

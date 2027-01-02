@@ -72,6 +72,7 @@ enum {
     quick_run_option,
     raw_list_test_ids,
     raw_list_tests,
+    raw_list_tests_isa,
     raw_list_group_members,
     raw_list_groups,
     retest_on_failure_option,
@@ -145,6 +146,7 @@ static struct option long_options[]  = {
     { "list", no_argument, nullptr, 'l' },
     { "list-test-ids", no_argument, nullptr, raw_list_test_ids },
     { "list-tests", no_argument, nullptr, raw_list_tests },
+    { "list-tests-isa", no_argument, nullptr, raw_list_tests_isa },
     { "list-group-members", required_argument, nullptr, raw_list_group_members },
     { "list-groups", no_argument, nullptr, raw_list_groups },
     { "longer-runtime", required_argument, nullptr, longer_runtime_option },
@@ -297,6 +299,11 @@ Common command-line options are:
      Lists the tests and groups, with their descriptions, and exits.
  --list-tests
      Lists the test names.
+ --list-tests-isa
+     Lists every compiled test with its ARM64 ISA metadata, one per line:
+     id<TAB>requires<TAB>min_vl_bits<TAB>quality. Unlike --list-tests this
+     includes tests the current chip cannot run (requires is none or a
+     '+' joined list of sve/sve2/sme/sme2).
  --list-groups
      Lists the test groups.
  --max-messages <NUMBER>
@@ -590,6 +597,7 @@ struct ProgramOptionsParser {
             case 'l':
             case raw_list_test_ids:
             case raw_list_tests:
+            case raw_list_tests_isa:
             case raw_list_groups:
             case dump_cpu_info_option:
             case version_option:
@@ -782,6 +790,10 @@ struct ProgramOptionsParser {
                 return EXIT_SUCCESS;
             case raw_list_tests:
                 opts.list_test_mode = ProgramOptions::ListMode::RawTests;
+                opts.action = Action::list_tests;
+                return EXIT_SUCCESS;
+            case raw_list_tests_isa:
+                opts.list_test_mode = ProgramOptions::ListMode::RawTestsIsa;
                 opts.action = Action::list_tests;
                 return EXIT_SUCCESS;
             case raw_list_groups:

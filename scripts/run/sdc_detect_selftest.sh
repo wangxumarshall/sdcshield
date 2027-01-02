@@ -1,8 +1,9 @@
 #!/bin/bash
 # sdc_detect_selftest.sh — sdc_detect.sh 的自检
 #
-# 用一个假的 sdcshield 程序代替真的，检查 sdc_detect.sh 的名单顺序、报错计数、停止规则、
-# Ctrl-C 处理和 sdc-fuzzing 步骤。几秒钟跑完，不需要真的 sdcshield，也不改动仓库。
+# 用一个假的 sdcshield 程序和一份夹具清单代替真实二进制，检查型号选择、类别过滤、
+# 源码/二进制双来源报告、回退路径、停止规则、Ctrl-C、adaptive 组合和 sdc-fuzzing。
+# 几秒钟跑完，不需要真的 sdcshield，也不改动仓库。
 #
 # 用法：bash scripts/run/sdc_detect_selftest.sh
 # 退出码：0 全部通过；1 有失败的用例。
@@ -18,8 +19,9 @@ trap 'rm -rf "$TMP"' EXIT
 PASS=0
 FAILED=0
 
-# 假的 sdcshield：行为由环境变量 STUB_LOG、STUB_LIST、STUB_ACT、STUB_DIR 决定。
-# STUB_ACT 每行是“用例名 动作”，动作有 pass、fail、fail2pass、skip、killed、hang；没写的用例按 pass。
+# 假的 sdcshield：行为由环境变量 STUB_LOG、STUB_LIST、STUB_ISA、STUB_ISA_FAIL、
+# STUB_ACT、STUB_DIR 决定。STUB_ACT 每行是“用例名 动作”，动作有
+# pass、fail、fail2pass、skip、killed、hang；没写的用例按 pass。
 cat > "$TMP/sdcshield" <<'EOF'
 #!/bin/bash
 [ -n "${STUB_LOG:-}" ] && {
@@ -27,11 +29,13 @@ cat > "$TMP/sdcshield" <<'EOF'
     env | grep -E '^ADAPTIVE_[A-Z0-9_]+_COMBO=' | sed 's/^/env /' >> "$STUB_LOG"
 }
 list=0
+isa=0
 name=""
 out=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --list-tests) list=1 ;;
+        --list-tests-isa) isa=1 ;;
         -e) shift; name=$1 ;;
         -o) shift; out=$1 ;;
     esac
@@ -39,6 +43,14 @@ while [ $# -gt 0 ]; do
 done
 if [ "$list" = 1 ]; then
     cat "${STUB_LIST:-/dev/null}"
+    exit 0
+fi
+if [ "$isa" = 1 ]; then
+    if [ "${STUB_ISA_FAIL:-0}" = 1 ]; then
+        echo "sdcshield: unrecognized option '--list-tests-isa'" >&2
+        exit 64
+    fi
+    cat "${STUB_ISA:-/dev/null}"
     exit 0
 fi
 act=$(awk -v n="$name" '$1 == n { print $2 }' "${STUB_ACT:-/dev/null}" | head -1)
@@ -73,25 +85,60 @@ exit 0
 EOF
 chmod +x "$TMP/sdcshield"
 
-# 假的 sdcshield 认为本机可以运行的用例
-cat > "$TMP/list.txt" <<'EOF'
-movbe
-movbe_dump
-movbe_l1d
-movbe_dump_golden
-movbe_dump_probe_x
-movbe_dump_probe_xn
-mrn_rmw
-adaptive_l3_sdc
-mrn_nuke_sve
+case "$(uname -m)" in
+    aarch64|arm64) OTHER_ARCH=x86_64 ;;
+    *) OTHER_ARCH=aarch64 ;;
+esac
+
+# 夹具清单（列：id family requires min_vl_bits quality arch kind combos decls file line）
+cat > "$TMP/manifest.tsv" <<'EOF'
+# id	family	requires	min_vl_bits	quality	arch	kind	combos	decls	file	line
+movbe	nonsimd	none	0	2	any	test	0	1	tests/x.cpp	1
+movbe_dump	nonsimd	none	0	2	any	test	0	1	tests/x.cpp	1
+movbe_l1d	nonsimd	none	0	2	any	test	0	1	tests/x.cpp	1
+movbe_dump_golden	nonsimd	none	0	2	any	test	0	1	tests/x.cpp	1
+movbe_dump_probe_x	nonsimd	none	0	2	any	test	0	1	tests/x.cpp	1
+movbe_dump_probe_xn	nonsimd	none	0	2	any	test	0	1	tests/x.cpp	1
+neon_a	neon	none	0	2	any	test	0	1	tests/x.cpp	1
+neon_b	neon	none	0	0	any	test	0	1	tests/x.cpp	1
+skip_quality	neon	none	0	-1	any	test	0	1	tests/x.cpp	1
+eigen_a	eigen	none	0	2	any	test	0	1	tests/x.cpp	1
+zlib1	zlib	none	0	2	any	test	0	1	tests/x.cpp	1
+zstd19	zlib	none	0	2	any	test	0	1	tests/x.cpp	1
+sve_a	sve	sve	0	2	any	test	0	1	tests/x.cpp	1
+sve_b	sve	sve	0	2	any	test	0	1	tests/x.cpp	1
+sve_c	sve	sve	0	2	any	test	0	1	tests/x.cpp	1
+sve_d	sve	sve	0	2	any	test	0	1	tests/x.cpp	1
+sve_e	sve	sve	0	2	any	test	0	1	tests/x.cpp	1
+sve_f	sve	sve	0	2	any	test	0	1	tests/x.cpp	1
+sve2_a	sve2	sve2	0	2	any	test	0	1	tests/x.cpp	1
+sme_a	sme	sme	0	2	any	test	0	1	tests/x.cpp	1
+adaptive_l3_sdc	neon	none	0	2	any	test	21	1	tests/x.cpp	1
+adaptive_mem_sdc	neon	none	0	2	any	test	54	1	tests/x.cpp	1
+adaptive_ldp_stp	neon	none	0	2	any	test	54	1	tests/x.cpp	1
+adaptive_ldp_stp_intr	neon	none	0	2	any	test	27	1	tests/x.cpp	1
+adaptive_ldp_stp_intr_l2	neon	none	0	2	any	test	27	1	tests/x.cpp	1
+adaptive_ldp_stp_0203	neon	none	0	2	any	test	135	1	tests/x.cpp	1
+unrunnable_test	nonsimd	none	0	2	any	test	0	1	tests/x.cpp	1
+other_arch_only	nonsimd	none	0	2	@OTHER_ARCH@	test	0	1	tests/x.cpp	1
+manual_test	nonsimd	none	0	2	any	manual	0	1	tests/x.cpp	1
+macro_test	nonsimd	none	0	2	any	macro	0	1	tests/x.cpp	1
 EOF
+sed -i "s/@OTHER_ARCH@/$OTHER_ARCH/" "$TMP/manifest.tsv"
+
+# 二进制全量（--list-tests-isa）：本架构的已编译测试（含 unrunnable_test）
+awk -F'\t' -v other="$OTHER_ARCH" '!/^#/ && $6 != other && $7 == "test" {
+    print $1 "\t" $3 "\t" $4 "\t" $5
+}' "$TMP/manifest.tsv" > "$TMP/isa.txt"
+# 本机可运行（--list-tests）：去掉 unrunnable_test
+awk -F'\t' '$1 != "unrunnable_test" { print $1 }' "$TMP/isa.txt" > "$TMP/list.txt"
 : > "$TMP/act.txt"
 
 OUT=""
 RC=0
 LOG=""
-# 运行 sdc_detect.sh。W、F、Q 是时间窗、达标报错数、停止用例数；
-# FUZZ 设为 0 表示允许运行 sdc-fuzzing；FUZZ_CMD 是代替 sdc-fuzzing 的命令；其余参数透传。
+# 运行 sdc_detect.sh。W、F、Q、LIMIT 是时间窗、达标报错数、停止用例数、每级上限；
+# FUZZ 设为 0 表示允许运行 sdc-fuzzing；FUZZ_CMD 是代替 sdc-fuzzing 的命令。
 run_detect() {
     OUT=$(mktemp -d "$TMP/out.XXXXXX")
     LOG="$OUT/stub.log"
@@ -99,14 +146,15 @@ run_detect() {
     RC=0
     local ea=(
         "SDC_BIN=$TMP/sdcshield" "STUB_LOG=$LOG" "STUB_LIST=${LIST_FILE:-$TMP/list.txt}"
+        "STUB_ISA=${ISA_FILE:-$TMP/isa.txt}" "STUB_ISA_FAIL=${ISA_FAIL:-0}"
         "STUB_ACT=$TMP/act.txt" "STUB_DIR=$TMP" "SDC_DETECT_OUT=$OUT"
+        "SDC_DETECT_MANIFEST=${MANIFEST_FILE:-$TMP/manifest.tsv}"
+        "SDC_DETECT_FEATURES=${DETECT_FEATURES:-asimd sve}"
         "SDC_DETECT_SKIP_FUZZING=${FUZZ:-1}" "SDC_DETECT_WINDOW=${W:-60}"
         "SDC_DETECT_FAILS=${F:-10}" "SDC_DETECT_QUALIFY=${Q:-5}"
+        "SDC_DETECT_LIMIT=${LIMIT:-0}"
         "SDC_DETECT_FUZZ_CMD=${FUZZ_CMD:-true}"
     )
-    if [ -n "${POOL_FILE:-}" ]; then
-        ea+=("SDC_DETECT_POOL=$POOL_FILE")
-    fi
     if [ -n "${LIST_OVERRIDE:-}" ]; then
         ea+=("SDC_DETECT_LIST_FILE=$LIST_OVERRIDE")
     fi
@@ -118,8 +166,9 @@ summary_lines() {   # summary.txt 里除列名和结果行以外的行
 }
 final_line() { grep '^结果|' "$OUT/summary.txt" 2>/dev/null | tail -1; }
 called() { grep -cE "call .* -e $1( |\$)" "$LOG"; }
+report_line() { grep -m1 "^$1" "$OUT.stdout" 2>/dev/null; }
+dry_output() { awk 'f { print $1"|"$2"|"$3 } /^将要运行/ { f=1 }' "$OUT.stdout"; }
 
-# 每个自检用例是一个函数，不满足条件时输出原因并以非 0 退出
 check() {   # 用例名 函数名
     local name=$1 fn=$2
     if ( set +e; "$fn" ); then
@@ -132,85 +181,122 @@ check() {   # 用例名 函数名
 }
 err() { echo "      $*"; exit 1; }
 
-dry_output() { awk -F'\t' 'NR > 2 { print $1"|"$2"|"$3 }' "$OUT.stdout"; }
-
-t_adapt_test_without_combos_runs_once() {
-    # adapt 名单里不在组合数表里的用例（sdc-fuzzing 生成并证明有效的用例）按单个用例运行，组合号一栏是 -
-    local pool="$TMP/pool.md"
-    cp "$TMP/list.txt" "$TMP/list.bak"                  # 这个用例会改写假的 sdcshield 的名单，结束后恢复
-    trap 'cp "$TMP/list.bak" "$TMP/list.txt"' EXIT
-    printf '## 附一：活跃级\n\n```\nmovbe nonsimd\n```\n\n## 附二：adapt 系列\n\n```\nadaptive_l3_sdc\nsdc_fuzzing_selftest_stub\n```\n\n## 二、基础级\n\n```\n```\n' > "$pool"
-    printf 'movbe\nadaptive_l3_sdc\nsdc_fuzzing_selftest_stub\n' > "$TMP/list.txt"
-    POOL_FILE="$pool" run_detect --dry-run
-    [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    [ "$(dry_output | awk -F'|' '$1 == "adaptive" && $2 == "sdc_fuzzing_selftest_stub"')" = "adaptive|sdc_fuzzing_selftest_stub|-" ] \
-        || err "这一行是：$(dry_output | grep sdc_fuzzing_selftest_stub)"
-    [ "$(dry_output | awk -F'|' '$1 == "adaptive" && $2 == "adaptive_l3_sdc"' | wc -l)" = 21 ] || err "adaptive_l3_sdc 的组合数不对"
-    POOL_FILE="$pool" run_detect
-    [ "$(grep -c 'call .* -e sdc_fuzzing_selftest_stub' "$LOG")" = 1 ] || err "sdc_fuzzing_selftest_stub 被调用的次数不对"
-}
-
 t_dry_run_lists_order() {
-    run_detect --dry-run
+    run_detect 920b --dry-run
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    local a b c
-    a=$(dry_output | awk -F'|' '$1 == "活跃级"' | wc -l)
-    b=$(dry_output | awk -F'|' '$1 == "adaptive"' | wc -l)
-    c=$(dry_output | awk -F'|' '$1 == "基础级"' | wc -l)
-    [ "$a" = 7 ] && [ "$b" = 21 ] && [ "$c" = 1 ] || err "各级用例数是 $a、$b、$c（应为 7、21、1）"
-    dry_output | awk -F'|' '{ print $1 }' | uniq | tr '\n' ' ' | grep -qx '活跃级 adaptive 基础级 ' \
-        || err "级别顺序不对：$(dry_output | awk -F'|' '{ print $1 }' | uniq | tr '\n' ' ')"
-    dry_output | awk -F'|' '$1 == "adaptive" { print $3 }' | tr '\n' ' ' \
-        | grep -qx '0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 ' || err "组合号不是 0 到 20"
+    local out
+    out=$(dry_output | awk -F'|' '{ print $2 }' | tr '\n' ' ')
+    [ "$out" = "sve_a sve_b sve_c sve_d sve_e sve_f zlib1 zstd19 " ] || err "执行集是：$out"
+    local levels
+    levels=$(dry_output | awk -F'|' '{ print $1 }' | uniq | tr '\n' ' ')
+    [ "$levels" = "sve zlib " ] || err "级别顺序不对：$levels"
     [ "$(grep -c 'call .* -e ' "$LOG")" = 0 ] || err "--dry-run 不应该运行用例"
 }
 
-t_active_follows_isa_order() {
-    run_detect --dry-run
-    # 活跃级的用例必须都属于本机支持的类别，并按类别先后排列
-    local line name cls bad=0
-    while IFS='|' read -r lvl name combo; do
-        [ "$lvl" = "活跃级" ] || continue
-        cls=$(awk -v n="$name" '$1 == n { print $2 }' "$POOL" | head -1)
-        case "$cls" in
-            sve) [ "$HAS_SVE" = 1 ] || bad=1 ;;
-            sve2) [ "$HAS_SVE2" = 1 ] || bad=1 ;;
-            neon) [ "$HAS_NEON" = 1 ] || bad=1 ;;
-        esac
-        echo "$cls"
-    done < <(dry_output) > "$TMP/classes.txt"
-    [ "$bad" = 0 ] || err "活跃级里出现了本机不支持的类别"
-    # 类别序列必须是支持的类别按先后排列的拼接
-    local sig
-    sig=$(uniq < "$TMP/classes.txt" | tr '\n' ' ')
-    local want=""
-    [ "$HAS_SVE2" = 1 ] && want="${want}sve2 "
-    [ "$HAS_SVE" = 1 ] && want="${want}sve "
-    [ "$HAS_NEON" = 1 ] && want="${want}neon "
-    want="${want}nonsimd "
-    [ "$sig" = "$want" ] || err "类别顺序是 [$sig]，应为 [$want]"
+t_default_families_per_model() {
+    local m want
+    while IFS='|' read -r m want; do
+        run_detect "$m" --dry-run
+        [ "$RC" -eq 0 ] || err "$m 退出码是 $RC"
+        local got
+        got=$(dry_output | awk -F'|' '{ print $2 }' | tr '\n' ' ')
+        [ "$got" = "$want " ] || err "$m 默认执行集是 [$got]，应为 [$want ]"
+    done <<'EOF'
+920|neon_a neon_b eigen_a
+920b|sve_a sve_b sve_c sve_d sve_e sve_f zlib1 zstd19
+920f|sve2_a sve_a sve_b sve_c sve_d sve_e sve_f sme_a
+950|sve2_a sve_a sve_b sve_c sve_d sve_e sve_f zlib1 zstd19
+EOF
+}
+
+t_model_autodetect() {
+    local f m
+    while IFS='|' read -r f m; do
+        DETECT_FEATURES="$f" run_detect --dry-run
+        [ "$RC" -eq 0 ] || err "Features=[$f] 退出码是 $RC"
+        report_line "型号" | grep -q "型号      : $m（自动识别" \
+            || err "Features=[$f] 识别结果不是 $m：$(report_line 型号)"
+    done <<'EOF'
+asimd|920
+asimd sve|920b
+asimd sve sve2|950
+asimd sve sve2 sme|920f
+EOF
+}
+
+t_model_explicit_override() {
+    DETECT_FEATURES="asimd sve sve2 sme" run_detect 920b --dry-run
+    [ "$RC" -eq 0 ] || err "退出码是 $RC"
+    report_line "型号" | grep -q "型号      : 920b（显式指定" || err "型号行是：$(report_line 型号)"
+    local got
+    got=$(dry_output | awk -F'|' '{ print $2 }' | tr '\n' ' ')
+    [ "$got" = "sve_a sve_b sve_c sve_d sve_e sve_f zlib1 zstd19 " ] || err "执行集是：$got"
+    # 型号能力高于本机的提示必须进入 report.txt
+    DETECT_FEATURES="asimd sve" run_detect 950 --dry-run
+    report_line "提示" | grep -q '950 需要 SVE2' || err "报告里没有 950 的 SVE2 提示：$(report_line 提示)"
+}
+
+t_report_counts() {
+    run_detect 920b --dry-run
+    [ "$RC" -eq 0 ] || err "退出码是 $RC"
+    report_line "清单" | grep -q '源码声明 30，本架构适用 29，manual 1' || err "清单行是：$(report_line 清单)"
+    report_line "二进制" | grep -q -- '--list-tests-isa 收录 27' || err "二进制行是：$(report_line 二进制)"
+    report_line "源码有/二进制无" | grep -q '源码有/二进制无: 1（非本架构 1、未收录 0）' || err "差集行是：$(report_line 源码有/二进制无)"
+    report_line "二进制有/源码无" | grep -q '二进制有/源码无: 0' || err "差集行是：$(report_line 二进制有/源码无)"
+    report_line "requires" | grep -q 'requires 不一致: 0' || err "requires 行是：$(report_line requires)"
+    report_line "型号支持" | grep -q '型号支持/本机可运行/本次执行: 25 / 24 / 8' || err "计数行是：$(report_line 型号支持)"
 }
 
 t_unrunnable_tests_are_excluded() {
-    # movbe_sve 在名单里，但假的 sdcshield 说本机不能运行它
-    run_detect --dry-run
-    grep -q '|movbe_sve|' < <(dry_output) && return 1
-    run_detect
+    run_detect 920b --dry-run
+    grep -q '|unrunnable_test|' < <(dry_output) && err "dry-run 列出了不可运行的用例"
+    run_detect 920b
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    [ "$(called movbe_sve)" = 0 ] || err "运行了本机不能运行的用例 movbe_sve"
+    [ "$(called unrunnable_test)" = 0 ] || err "运行了本机不能运行的用例"
+}
+
+t_fallback_without_list_tests_isa() {
+    ISA_FAIL=1 run_detect 920b --dry-run
+    [ "$RC" -eq 0 ] || err "回退路径退出码是 $RC"
+    report_line "二进制" | grep -q '不支持 --list-tests-isa' || err "二进制行是：$(report_line 二进制)"
+    [ "$(dry_output | wc -l)" = 8 ] || err "回退后的执行集是 $(dry_output | wc -l) 个用例"
+}
+
+t_report_bin_only_and_mismatch() {
+    cp "$TMP/isa.txt" "$TMP/isa-bonly.txt"
+    printf 'bin_only_test\tnone\t0\t2\n' >> "$TMP/isa-bonly.txt"
+    ISA_FILE="$TMP/isa-bonly.txt" run_detect 920b --dry-run
+    report_line "二进制有/源码无" | grep -q '二进制有/源码无: 1：bin_only_test' \
+        || err "差集行是：$(report_line 二进制有/源码无)"
+    awk -F'\t' 'BEGIN{OFS="\t"} $1=="sve_a"{$2="none"} {print}' "$TMP/isa.txt" > "$TMP/isa-mismatch.txt"
+    ISA_FILE="$TMP/isa-mismatch.txt" run_detect 920b --dry-run
+    report_line "requires" | grep -q 'requires 不一致: 1：sve_a' || err "requires 行是：$(report_line requires)"
 }
 
 t_combo_table_matches_readme() {
-    local all="$TMP/all-adaptive.txt"
-    cp "$TMP/list.txt" "$all"
-    printf 'adaptive_mem_sdc\nadaptive_ldp_stp\n' >> "$all"
-    printf 'adaptive_ldp_stp_intr\nadaptive_ldp_stp_intr_l2\nadaptive_ldp_stp_0203\n' >> "$all"
-    LIST_FILE="$all" run_detect --dry-run
     local name n m
     while read -r name n; do
-        m=$(dry_output | awk -F'|' -v n="$name" '$2 == n' | wc -l)
-        [ "$m" = "$n" ] || err "$name 列出了 $m 个组合，README 写的是 $n"
+        m=$(awk -F'\t' -v n="$name" '$1 == n { print $8 }' "$ROOT/scripts/run/sdc_detect_manifest.tsv")
+        [ "$m" = "$n" ] || err "$name 在清单里是 $m 个组合，README 写的是 $n"
     done < <(awk -F'|' '/^\| `adaptive_[a-z0-9_]+` \| [0-9]+ \|/ { gsub(/`| /, "", $2); gsub(/ /, "", $3); print $2, $3 }' "$ROOT/README.md")
+}
+
+t_default_vs_full_adaptive() {
+    run_detect 920 --dry-run
+    grep -q '|adaptive_l3_sdc|' < <(dry_output) && err "默认模式不应展开 adaptive"
+    grep -q '|skip_quality|' < <(dry_output) && err "默认模式不应包含 SKIP 质量用例"
+    run_detect 920 full --dry-run
+    [ "$RC" -eq 0 ] || err "full 退出码是 $RC"
+    local a n
+    a=$(dry_output | awk -F'|' '$1 == "adaptive"' | wc -l)
+    n=$(dry_output | wc -l)
+    [ "$a" = 318 ] || err "full 的 adaptive 组合数是 $a，应为 318"
+    [ "$n" = 330 ] || err "920 full 执行集是 $n，应为 330（12 非 adaptive + 318 组合）"
+    grep -q '|skip_quality|' < <(dry_output) || err "full 应包含 SKIP 质量用例"
+    local combos
+    combos=$(dry_output | awk -F'|' '$1 == "adaptive" && $2 == "adaptive_l3_sdc" { print $3 }' | tr '\n' ' ')
+    [ "$combos" = "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 " ] \
+        || err "adaptive_l3_sdc 的组合号不对：$combos"
 }
 
 t_custom_list_file() {
@@ -222,70 +308,70 @@ t_custom_list_file() {
 }
 
 t_stops_after_five_qualifying() {
-    printf 'movbe_dump_probe_x fail\nmovbe_dump fail\nmovbe_l1d fail\nmovbe_dump_golden fail\nmovbe_dump_probe_xn fail\n' > "$TMP/act.txt"
-    F=3 run_detect
+    printf 'sve_a fail\nsve_b fail\nsve_c fail\nsve_d fail\nsve_e fail\n' > "$TMP/act.txt"
+    F=3 run_detect 920b
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     [ "$(summary_lines | wc -l)" = 5 ] || err "结果有 $(summary_lines | wc -l) 行，应为 5 行"
     [ "$(summary_lines | awk -F'|' '$6 == "达标" && $4 == 3' | wc -l)" = 5 ] || err "不是 5 个达标且各报错 3 次的用例"
     [ "$(final_line)" = "结果|已找到 5 个达标的用例，停止" ] || err "结果行是：$(final_line)"
-    [ "$(called adaptive_l3_sdc)" = 0 ] && [ "$(called mrn_nuke_sve)" = 0 ] || err "停止之后还运行了后面的用例"
+    [ "$(called sve_f)" = 0 ] && [ "$(called zlib1)" = 0 ] || err "停止之后还运行了后面的用例"
 }
 
 t_reruns_until_fail_threshold() {
-    printf 'movbe fail\n' > "$TMP/act.txt"
-    F=3 run_detect
-    [ "$(called movbe)" = 3 ] || err "movbe 被调用了 $(called movbe) 次，应为 3 次"
+    printf 'sve_a fail\n' > "$TMP/act.txt"
+    F=3 run_detect 920b
+    [ "$(called sve_a)" = 3 ] || err "sve_a 被调用了 $(called sve_a) 次，应为 3 次"
     local t bad=0
-    for t in $(grep -E 'call .* -e movbe( |$)' "$LOG" | sed -E 's/.* -t ([0-9]+).*/\1/'); do
+    for t in $(grep -E 'call .* -e sve_a( |$)' "$LOG" | sed -E 's/.* -t ([0-9]+).*/\1/'); do
         [ "$t" -le 60000 ] || bad=1
     done
     [ "$bad" = 0 ] || err "有一次运行的 -t 超过了时间窗"
-    [ "$(tail -1 "$OUT.stdout" 2>/dev/null; echo)" != "" ]
 }
 
 t_fewer_fails_is_not_qualifying() {
-    printf 'movbe fail2pass\n' > "$TMP/act.txt"
-    F=3 run_detect
-    summary_lines | grep -qx '活跃级|movbe|-|2|[0-9]*|有报错未达标' || err "这一行是：$(summary_lines | grep '|movbe|')"
-    [ "$(called movbe_dump)" = 1 ] || err "没有继续运行下一个用例"
+    printf 'sve_a fail2pass\n' > "$TMP/act.txt"
+    F=3 run_detect 920b
+    summary_lines | grep -qE '^sve\|sve_a\|-\|2\|[0-9]+\|有报错未达标$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    [ "$(called sve_b)" = 1 ] || err "没有继续运行下一个用例"
 }
 
 t_skip_is_recorded() {
-    printf 'movbe skip\n' > "$TMP/act.txt"
-    run_detect
-    summary_lines | grep -qx '活跃级|movbe|-|0|[0-9]*|跳过' || err "这一行是：$(summary_lines | grep '|movbe|')"
-    [ "$(called movbe)" = 1 ] || err "被跳过的用例被调用了 $(called movbe) 次"
+    printf 'sve_a skip\n' > "$TMP/act.txt"
+    run_detect 920b
+    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|跳过$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    [ "$(called sve_a)" = 1 ] || err "被跳过的用例被调用了 $(called sve_a) 次"
 }
 
 t_killed_run_is_incomplete() {
-    printf 'movbe killed\n' > "$TMP/act.txt"
-    run_detect
-    summary_lines | grep -qx '活跃级|movbe|-|0|[0-9]*|未完成' || err "这一行是：$(summary_lines | grep '|movbe|')"
-    [ "$(called movbe_dump)" = 1 ] || err "没有继续运行下一个用例"
+    printf 'sve_a killed\n' > "$TMP/act.txt"
+    run_detect 920b
+    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|未完成$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    [ "$(called sve_b)" = 1 ] || err "没有继续运行下一个用例"
 }
 
 t_combo_env_is_passed() {
-    run_detect
+    run_detect 920 full
     grep -qx 'env ADAPTIVE_L3_SDC_COMBO=0' "$LOG" || err "没有收到组合号 0"
     grep -qx 'env ADAPTIVE_L3_SDC_COMBO=20' "$LOG" || err "没有收到组合号 20"
     [ "$(called adaptive_l3_sdc)" = 21 ] || err "adaptive_l3_sdc 被调用了 $(called adaptive_l3_sdc) 次，应为 21 次"
 }
 
 t_ctrl_c_writes_summary() {
-    printf 'movbe hang\n' > "$TMP/act.txt"
+    printf 'sve_a hang\n' > "$TMP/act.txt"
     OUT=$(mktemp -d "$TMP/out.XXXXXX")
     LOG="$OUT/stub.log"
     : > "$LOG"
     ( trap - INT; exec env SDC_BIN="$TMP/sdcshield" STUB_LOG="$LOG" STUB_LIST="$TMP/list.txt" \
-        STUB_ACT="$TMP/act.txt" STUB_DIR="$TMP" SDC_DETECT_OUT="$OUT" SDC_DETECT_SKIP_FUZZING=1 \
-        bash "$DETECT" ) > "$OUT.stdout" 2>&1 &
+        STUB_ISA="$TMP/isa.txt" STUB_ISA_FAIL=0 STUB_ACT="$TMP/act.txt" STUB_DIR="$TMP" \
+        SDC_DETECT_MANIFEST="$TMP/manifest.tsv" SDC_DETECT_FEATURES="asimd sve" \
+        SDC_DETECT_OUT="$OUT" SDC_DETECT_SKIP_FUZZING=1 bash "$DETECT" 920b ) > "$OUT.stdout" 2>&1 &
     local pid=$!
     sleep 2
     kill -INT "$pid"
     RC=0
     wait "$pid" || RC=$?
     [ "$RC" = 2 ] || err "退出码是 $RC，应为 2"
-    summary_lines | grep -qx '活跃级|movbe|-|0|[0-9]*|未完成' || err "这一行是：$(summary_lines | grep '|movbe|')"
+    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|未完成$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(final_line)" = "结果|被中断" ] || err "结果行是：$(final_line)"
     sleep 1
     pgrep -f "$TMP/sdcshield" > /dev/null && err "假的 sdcshield 还在运行"
@@ -294,24 +380,23 @@ t_ctrl_c_writes_summary() {
 
 t_fuzzing_runs_when_not_qualifying() {
     printf '#!/bin/bash\necho run >> "%s"\n' "$TMP/fuzz.log" > "$TMP/fake_fuzz.sh"
-    FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect
+    FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     [ "$(wc -l < "$TMP/fuzz.log" 2>/dev/null || echo 0)" = 1 ] || err "sdc-fuzzing 被调用的次数不对"
-    [ "$(final_line)" = "结果|未找到 5 个达标的用例（找到 0 个）；sdc-fuzzing 已运行" ] \
-        || err "结果行是：$(final_line)"
+    final_line | grep -q 'sdc-fuzzing 已运行' || err "结果行是：$(final_line)"
 }
 
 t_fuzzing_skipped_when_qualifying() {
     rm -f "$TMP/fuzz.log"
-    printf 'movbe_dump_probe_x fail\nmovbe_dump fail\nmovbe_l1d fail\nmovbe_dump_golden fail\nmovbe_dump_probe_xn fail\n' > "$TMP/act.txt"
-    F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect
+    printf 'sve_a fail\nsve_b fail\nsve_c fail\nsve_d fail\nsve_e fail\n' > "$TMP/act.txt"
+    F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
     [ ! -e "$TMP/fuzz.log" ] || err "达到停止条件之后还运行了 sdc-fuzzing"
 }
 
 t_fuzzing_failure_is_reported() {
-    printf 'movbe fail\n' > "$TMP/act.txt"
+    printf 'sve_a fail\n' > "$TMP/act.txt"
     printf '#!/bin/bash\nexit 3\n' > "$TMP/fail_fuzz.sh"
-    F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fail_fuzz.sh" run_detect
+    F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fail_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     final_line | grep -q 'sdc-fuzzing 运行失败（退出码 3）' || err "结果行是：$(final_line)"
     [ "$(summary_lines | wc -l)" -ge 1 ] || err "之前的检测结果丢了"
@@ -321,30 +406,68 @@ t_generated_tests_are_run() {
     local dir="$ROOT/tests/cpu/sdc_fuzzing"
     mkdir -p "$dir"
     printf 'DECLARE_TEST(sdc_fuzzing_selftest_stub, "x")\n' > "$dir/selftest_stub.cpp"
+    printf 'sdc_fuzzing_selftest_stub\tnone\t0\t2\n' >> "$TMP/isa.txt"
+    printf 'sdc_fuzzing_selftest_stub\n' >> "$TMP/list.txt"
     printf '#!/bin/bash\n' > "$TMP/gen_fuzz.sh"
-    FUZZ=0 FUZZ_CMD="bash $TMP/gen_fuzz.sh" run_detect
+    local rc=0
+    FUZZ=0 FUZZ_CMD="bash $TMP/gen_fuzz.sh" run_detect 920b full || rc=$?
     rm -f "$dir/selftest_stub.cpp"
     rmdir "$dir" 2>/dev/null
-    [ -e "$dir/selftest_stub.cpp" ] && err "没有清理生成的文件"
+    [ ! -e "$dir/selftest_stub.cpp" ] || err "没有清理生成的文件"
+    [ "$rc" -eq 0 ] || err "退出码是 $rc"
     [ "$(called sdc_fuzzing_selftest_stub)" = 1 ] || err "生成的用例没有被运行"
     summary_lines | grep -q '^sdc-fuzzing|sdc_fuzzing_selftest_stub|' || err "结果里没有生成的用例"
 }
 
-FEATURES=$(grep -m1 '^Features' /proc/cpuinfo 2>/dev/null | cut -f2)
-has() { case " $FEATURES " in *" $1 "*) echo 1 ;; *) echo 0 ;; esac; }
-HAS_SVE2=$(has sve2)
-HAS_SVE=$(has sve)
-HAS_NEON=$(has asimd)
-POOL="$ROOT/farron/Testcase_Pool.md"
+t_fuzzing_skipped_in_package_layout() {
+    local pkg="$TMP/pkg"
+    rm -rf "$pkg"; mkdir -p "$pkg"
+    cp "$TMP/sdcshield" "$pkg/sdcshield"
+    cp "$DETECT" "$pkg/sdc_detect.sh"
+    cp "$TMP/manifest.tsv" "$pkg/sdc_detect_manifest.tsv"
+    chmod +x "$pkg/sdcshield" "$pkg/sdc_detect.sh"
+    OUT=$(mktemp -d "$TMP/out.XXXXXX")
+    LOG="$OUT/stub.log"
+    : > "$LOG"
+    printf 'sve_a pass\n' > "$TMP/act.txt"
+    RC=0
+    env STUB_LOG="$LOG" STUB_LIST="$TMP/list.txt" STUB_ISA="$TMP/isa.txt" STUB_ISA_FAIL=0 \
+        STUB_ACT="$TMP/act.txt" STUB_DIR="$TMP" SDC_DETECT_OUT="$OUT" \
+        SDC_DETECT_FEATURES="asimd sve" SDC_DETECT_LIMIT=2 \
+        bash "$pkg/sdc_detect.sh" 920b full > "$OUT.stdout" 2>&1 || RC=$?
+    [ "$RC" -eq 0 ] || err "退出码是 $RC"
+    final_line | grep -q '随包环境不含 sdc-fuzzing，已跳过兜底' || err "结果行是：$(final_line)"
+    summary_lines | grep -q '^sdc-fuzzing|sdc-fuzzing|-|0|0|跳过$' || err "没有跳过说明的结果行"
+}
 
-# t_generated_tests_are_run 需要 _run 结尾的用例名在假名单里
-printf 'sdc_fuzzing_selftest_stub\n' >> "$TMP/list.txt"
+t_manifest_matches_sources() {
+    python3 "$ROOT/scripts/run/gen_sdc_detect_manifest.py" --check >/dev/null || return 1
+}
 
-check adapt_test_without_combos_runs_once t_adapt_test_without_combos_runs_once
+t_manifest_families() {
+    local m="$ROOT/scripts/run/sdc_detect_manifest.tsv" id fam
+    for id in flushed_memcpy_neon atomic_simd_128_neon; do
+        fam=$(awk -F'\t' -v n="$id" '$1 == n { print $2 }' "$m")
+        [ "$fam" = "neon" ] || err "$id 的 family 是 $fam，应为 neon（NEON intrinsic 判据）"
+    done
+    for id in smi_count mmu_domain_switch numa_affinity_diff prefetch_stride_consistency; do
+        fam=$(awk -F'\t' -v n="$id" '$1 == n { print $2 }' "$m")
+        [ "$fam" = "nonsimd" ] || err "$id 的 family 是 $fam，应为 nonsimd"
+    done
+    fam=$(awk -F'\t' -v n="zlib_isal" '$1 == n { print $2 }' "$m")
+    [ "$fam" = "zlib" ] || err "zlib_isal 的 family 是 $fam，应为 zlib"
+}
+
 check dry_run_lists_order t_dry_run_lists_order
-check active_follows_isa_order t_active_follows_isa_order
+check default_families_per_model t_default_families_per_model
+check model_autodetect t_model_autodetect
+check model_explicit_override t_model_explicit_override
+check report_counts t_report_counts
 check unrunnable_tests_are_excluded t_unrunnable_tests_are_excluded
+check fallback_without_list_tests_isa t_fallback_without_list_tests_isa
+check report_bin_only_and_mismatch t_report_bin_only_and_mismatch
 check combo_table_matches_readme t_combo_table_matches_readme
+check default_vs_full_adaptive t_default_vs_full_adaptive
 check custom_list_file t_custom_list_file
 check stops_after_five_qualifying t_stops_after_five_qualifying
 check reruns_until_fail_threshold t_reruns_until_fail_threshold
@@ -357,6 +480,9 @@ check fuzzing_runs_when_not_qualifying t_fuzzing_runs_when_not_qualifying
 check fuzzing_skipped_when_qualifying t_fuzzing_skipped_when_qualifying
 check fuzzing_failure_is_reported t_fuzzing_failure_is_reported
 check generated_tests_are_run t_generated_tests_are_run
+check fuzzing_skipped_in_package_layout t_fuzzing_skipped_in_package_layout
+check manifest_matches_sources t_manifest_matches_sources
+check manifest_families t_manifest_families
 
 echo
 echo "通过 $PASS 项，失败 $FAILED 项"

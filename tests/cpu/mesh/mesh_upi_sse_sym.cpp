@@ -34,9 +34,17 @@ struct TestData {
 }
 
 // 内存消耗目标: 环境变量 SDC_MESH_BUFFER_BYTES 显式指定(字节)；
-// 未指定时按物理内存的 ~90% 在 2 路 mesh 战役间均摊(FP 用例是唯一大内存消费者)。
+// 未指定时取物理内存的 1/5(FP 用例是唯一大内存消费者)。
+// 默认预算必须按 fork 切片叠加计:框架 fork 出的每个切片子进程都独立执行
+// init(memset 触碰全部页)并各自写脏,旧默认 45%(~90% 在 2 路战役间均摊)
+// 在大内存多 slice 主机上 slice 数 × 45% 远超物理内存——381 GiB/4 NUMA
+// 节点主机实测 4 个子进程各冲向 172 GiB,两个(RSS 93/134 GB 时)被 OOM
+// killer SIGKILL(code 9),框架记 OutOfMemory→crash/FAIL,而非数据比对失败。
+// 1/5 下同机 4×76 GiB = 80% 物理内存,无 OOM;slice 数更多的主机仍可能
+// 超分,按 slice 数均摊的四源预算口径(同族 avx_sym/avx512_sym 的 #325
+// 实现)是后续收口方向。
 // 边界声明(R5,#308 意见20/21/22 实测推翻 R4 版本;根治跟踪 #357,空过
-// PASS 记账语义另见 #358):本目标默认取物理内存 45%(或 env 显式指定)。
+// PASS 记账语义另见 #358):本目标默认取物理内存 20%(或 env 显式指定)。
 // 本用例全线程并行认领填充(while(true),循环体无任何
 // test_time_condition)——整轮时长既不受 -t 约束也不受迭代预算约束;
 // 唯一硬界是父进程宽限 max(5×-t+30s, 300s)。R6 勘误(意见25):R5 版
@@ -67,7 +75,7 @@ static size_t mesh_target_bytes() {
     struct sysinfo si;
     if (sysinfo(&si) == 0 && si.totalram > 0) {
         size_t total = (size_t)si.totalram * si.mem_unit;
-        return total / 10 * 9 / 2;
+        return total / 5;   // 见上方注释:45% 在 fork 切片叠加后超出物理内存
     }
     return (size_t)1 << 30;   // 1 GiB 兜底
 }

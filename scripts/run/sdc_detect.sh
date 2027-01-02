@@ -4,7 +4,7 @@
 # 运行输出和帮助均为英文；注释保留中文。
 #
 # 用法：
-#   sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run|--smoke] [透传参数…]
+#   sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run|--smoke|--once] [透传参数…]
 #   sdc_detect.sh                      # 不带任何参数：打印英文帮助（全部参数和用法）
 #   sdc_detect.sh auto                 # 按 /proc/cpuinfo Features 自动识别型号
 #   sdc_detect.sh 920                  # 920 默认：NEON + eigen 类用例
@@ -13,7 +13,10 @@
 #   sdc_detect.sh 950                  # 950 默认：SVE2 + SVE + zlib 类用例
 #   sdc_detect.sh <型号> full          # 该型号支持的全部编译用例 + adaptive 组合 + sdc-fuzzing
 #   sdc_detect.sh <型号> --dry-run     # 只打印清单/报告和将要运行的用例，不运行
-#   sdc_detect.sh <型号> --smoke       # 快速自检（每个类别最多 2 个用例，每个 3 秒）
+#   sdc_detect.sh <型号> --smoke       # 快速自检（每个类别最多 2 个用例，每个 3 秒，全局阈值 2 次，
+#                                      #   跳过 sdc-fuzzing）；同样循环，只跑一遍要再加 --once
+#   sdc_detect.sh <型号> --once        # 名单只走一遍，计数规则与默认相同（等同于轮数上限 1，
+#                                      #   优先于 SDC_DETECT_MAX_ROUNDS）
 #   sdc_detect.sh -h|--help            # 打印英文帮助
 #   SDC_BIN=<路径> sdc_detect.sh …     # 指定 sdcshield 程序
 #   其余参数原样透传给 sdcshield（如 --cpuset 0-47）
@@ -28,16 +31,24 @@
 # 带参数但省略型号（或写 auto）时自动识别；显式型号参数优先于自动识别。
 # 完全不传参数时不运行检测，只打印帮助。
 #
-# 每个用例最多运行 SDC_DETECT_WINDOW 秒（默认 300 秒）。用例一报错，这次运行就结束，
-# 记 1 次报错，然后立刻重新运行它；累计到 SDC_DETECT_FAILS 次（默认 10 次）算达标。
-# 找到 SDC_DETECT_QUALIFY 个（默认 5 个）达标的用例，整个流程停止。
-# full 模式跑完仍未达标时，若源码树存在 sdc-fuzzing 则运行它并对生成用例使用同样规则；
-# 随包环境没有 sdc-fuzzing 时自动跳过并说明。
+# 停止规则（所有模式相同）：
+#   按名单顺序跑完一遍算一轮。没有达到停止条件就一轮接一轮循环，默认不限轮数。
+#   每个用例最多运行 SDC_DETECT_WINDOW 秒（默认 300 秒）。用例一报错，这次运行就结束，记 1 次报错，
+#   然后立刻重新运行它，直到它不再报错或时间窗用完，再按名单前进。
+#   每次报错（fail/crash）都计入同一个全局累计，跨用例、跨轮次相加；skip 和 incomplete 不计。
+#   全局累计达到 SDC_DETECT_FAILS 次（默认 5 次）时整个流程立刻停止，已产生的文件全部保留。
+#   达到 SDC_DETECT_MAX_ROUNDS 轮（默认 0 = 不限）仍未检出时正常收尾。
+#   旧的"单用例 300 秒内报错 10 次算达标、凑够 5 个达标用例才停"的判据已经废弃：SDC_DETECT_QUALIFY
+#   仍可以设置但被忽略，没有任何参数能恢复旧判据。
+#   full 模式在第 1 轮末尾运行一次 sdc-fuzzing（--no-detect）生成用例：生成且本机可运行的用例立即
+#   运行一遍，并以 sdc-fuzzing 级别追加进名单参加后续轮次。生成失败只在结果行记一句备注，不计入
+#   报错；随包环境没有 sdc-fuzzing 时自动跳过并说明。
 #
 # 可以用环境变量调整的参数：
 #   SDC_DETECT_WINDOW        每个用例最长运行的秒数（默认 300）
-#   SDC_DETECT_FAILS         达标需要的报错次数（默认 10）
-#   SDC_DETECT_QUALIFY       停止整个流程需要的达标用例数（默认 5）
+#   SDC_DETECT_FAILS         全局累计报错多少次就停止整个流程（默认 5）
+#   SDC_DETECT_MAX_ROUNDS    轮数上限，0 表示无限循环（默认 0）；--once 等同于 1，并优先于此变量
+#   SDC_DETECT_QUALIFY       已废弃、被忽略（旧"单用例达标"规则用，保留只为旧命令行不报错）
 #   SDC_DETECT_LIMIT         每个类别最多运行几个用例，0 表示不限（默认 0）
 #   SDC_DETECT_OUT           结果目录（默认 当前目录下的 sdc-detect-<日期时间>）
 #   SDC_DETECT_MANIFEST      源码清单路径（默认随脚本目录或 scripts/run/ 下的 tsv）
@@ -48,14 +59,23 @@
 #   SDC_DETECT_FUZZ_CMD      运行 sdc-fuzzing 的命令（默认 python3 sdc-fuzzing/sdc-fuzzing）
 #   SDC_DETECT_FEATURES      覆盖 /proc/cpuinfo 的 Features 行（自检用）
 #
-# 结果：结果目录里的 summary.txt。第一行是列名 level|test|combo|fails|seconds|verdict，
-#       之后每个用例一行：级别|用例名|组合号|报错次数|用时秒数|结论。
-#       结论（verdict）是 qualified（达标）、failed-not-qualified（有报错未达标）、
-#       no-error（无报错）、skipped（跳过）、incomplete（未完成）之一。
-#       自定义名单的级别是 custom。最后一行是 result|<说明>。
+# 结果：结果目录里每轮一个子目录 round-NNN/，这一轮的 yaml 和 console 都在里面；顶层的 summary.txt
+#       跨轮累计追加。第一行是列名 round|level|test|combo|fails|seconds|verdict|total，之后每个用例
+#       每轮一行：轮次|级别|用例名|组合号|本窗口报错次数|用时秒数|结论|写入这一行时的全局累计。
+#       结论（verdict）是 failed（本窗口有报错，已计入全局累计）、no-error（无报错）、skipped（跳过）、
+#       incomplete（未完成）之一。自定义名单的级别是 custom，sdc-fuzzing 生成的用例是 sdc-fuzzing。
+#       最后一行是 result|<说明>，共三种：
+#         result|SDC detected: <N> failures in <R> rounds (last: <用例> round <r>)   全局累计达到阈值
+#         result|no SDC in <R> rounds (fails_total=<K>)                            --once 或轮数上限走完
+#         result|interrupted (fails_total=<K>, rounds=<R>)                         被 Ctrl-C 中断
+#       full 模式下 no SDC 结果行后面可能带一句 "; sdc-fuzzing …" 的备注（运行过、失败或随包没有）。
+#       每轮开始时在控制台打印 == round <N> start <时间戳> (fails_total=<K>)。脚本本身不计算
+#       time-to-fail，事后计算时以这个时间戳为参考点。
 #       报告写入 report.txt（英文标签 Model/Mode/Manifest/Binary/Source-only/Binary-only/
 #       Requires-mismatch 等），差集完整列表写入 report-ids.txt。
-# 退出码：0 正常结束（达到停止条件，或全部跑完）；1 准备失败；2 被 Ctrl-C 中断。
+#       长期驻留时结果目录随轮数持续增长（每轮每个用例都有 yaml 和 console），需要自己留意磁盘占用。
+# 退出码：0 全局累计达到阈值而停止，或 --once / SDC_DETECT_MAX_ROUNDS 走完正常收尾；1 准备失败；
+#       2 被 Ctrl-C 中断（已有结果保留）。
 
 set -uo pipefail
 
@@ -78,7 +98,7 @@ usage() {
 sdc_detect.sh - one-click offline SDC detection by chip model (customer entry)
 
 Usage:
-  sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run|--smoke] [extra args...]
+  sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run|--smoke|--once] [extra args...]
   sdc_detect.sh                        # no arguments: print this help
   sdc_detect.sh auto                   # auto-detect model from /proc/cpuinfo Features
   sdc_detect.sh 920                    # 920 default: NEON + eigen test families
@@ -87,7 +107,10 @@ Usage:
   sdc_detect.sh 950                    # 950 default: SVE2 + SVE + zlib families
   sdc_detect.sh <model> full           # all compiled tests for the model + adaptive combos + sdc-fuzzing
   sdc_detect.sh <model> --dry-run      # print the report and the tests that would run, without running
-  sdc_detect.sh <model> --smoke        # quick self-check (max 2 tests per family, 3 seconds each)
+  sdc_detect.sh <model> --smoke        # quick self-check (max 2 tests per family, 3 seconds each, global
+                                       # threshold 2, no sdc-fuzzing); it still loops, add --once for one pass
+  sdc_detect.sh <model> --once         # run the list once and exit; counting is the same as the default
+                                       # (same as SDC_DETECT_MAX_ROUNDS=1, wins over that variable)
   sdc_detect.sh -h|--help              # print this help
   SDC_BIN=<path> sdc_detect.sh ...     # use a specific sdcshield binary
   Remaining arguments are passed through to sdcshield (e.g. --cpuset 0-47).
@@ -101,18 +124,29 @@ and the binary list (sdcshield --list-tests-isa). The execution set is their
 intersection filtered by model capabilities and family; a test must also
 appear in --list-tests to actually run.
 
-Stop rules: each test runs at most SDC_DETECT_WINDOW seconds (default 300).
-On the first failure the run ends, counts as 1 failure, and the test is
-rerun immediately; SDC_DETECT_FAILS failures (default 10) qualify the test.
-The whole flow stops once SDC_DETECT_QUALIFY tests (default 5) qualify.
-In full mode, if the target is not reached, sdc-fuzzing runs when present in
-the source tree and generated tests follow the same rules; packaged
-environments without sdc-fuzzing skip it with a note.
+Stop rules (identical in every mode): the list is run in order; one pass
+over the list is a round. Unless a stop condition is reached, rounds repeat
+without limit (SDC_DETECT_MAX_ROUNDS=0). Each test runs at most
+SDC_DETECT_WINDOW seconds (default 300). On the first failure the run ends,
+counts as 1 failure, and the test is rerun immediately until it no longer
+fails or its window is used up. Every failure (fail or crash) adds to one
+global counter across all tests and rounds; skip and incomplete runs do not
+count. The whole flow stops as soon as that counter reaches SDC_DETECT_FAILS
+(default 5) and keeps every file produced so far.
+The former rule ("10 failures within one test's window qualify the test, 5
+qualifying tests stop the flow") is retired: SDC_DETECT_QUALIFY is still
+accepted but ignored, and no setting restores the old rule.
+In full mode sdc-fuzzing runs once at the end of round 1 (sdc-fuzzing
+--no-detect). Generated tests that can run on this host run once right away
+and join the list for the following rounds. A generation failure only adds
+a note to the result line and is not counted; packaged environments without
+sdc-fuzzing skip it with a note.
 
 Environment variables:
   SDC_DETECT_WINDOW        max seconds per test (default 300)
-  SDC_DETECT_FAILS         failures required to qualify a test (default 10)
-  SDC_DETECT_QUALIFY       qualifying tests required to stop (default 5)
+  SDC_DETECT_FAILS         global failures that stop the whole flow (default 5)
+  SDC_DETECT_MAX_ROUNDS    round limit, 0 = loop without limit (default 0); --once means 1 and wins
+  SDC_DETECT_QUALIFY       deprecated and ignored (former per-test qualification rule)
   SDC_DETECT_LIMIT         max tests per family, 0 = unlimited (default 0)
   SDC_DETECT_OUT           output directory (default ./sdc-detect-<timestamp>)
   SDC_DETECT_MANIFEST      source manifest path (default: tsv next to the script or in scripts/run/)
@@ -124,15 +158,28 @@ Environment variables:
   SDC_DETECT_FEATURES      override the /proc/cpuinfo Features line (for selftest)
   SDC_BIN                  path to the sdcshield binary
 
-Output: summary.txt in the output directory. The first line is the column
-header, then one line per test:
-  level|test|combo|fails|seconds|verdict
-Verdict is one of: qualified, failed-not-qualified, no-error, skipped,
-incomplete. The last line is result|<message>. The report is written to
-report.txt and the full difference lists to report-ids.txt.
+Output: the output directory holds one round-NNN/ subdirectory per round with
+the yaml and console files of that round, the files report.txt and
+report-ids.txt, and the top-level summary.txt, which is appended across
+rounds. Its first line is the column header, then one line per test per round:
+  round|level|test|combo|fails|seconds|verdict|total
+fails = failures in this test's window, total = global counter when the line
+was written. Verdict is one of: failed (this window had failures, already
+counted), no-error, skipped, incomplete. The last line is one of:
+  result|SDC detected: <N> failures in <R> rounds (last: <test> round <r>)
+  result|no SDC in <R> rounds (fails_total=<K>)
+  result|interrupted (fails_total=<K>, rounds=<R>)
+In full mode the "no SDC" line may carry a "; sdc-fuzzing ..." note (ran,
+failed, or not present in the package). Every round starts with a console line
+"== round <N> start <timestamp> (fails_total=<K>)"; the script does not compute
+time-to-fail itself, use that timestamp as the reference point. The report is
+written to report.txt and the full difference lists to report-ids.txt. The
+output directory grows with every round (yaml and console files per test), so
+watch its disk usage during long residency.
 
-Exit codes: 0 normal end (stop condition reached or all tests done);
-1 setup failure; 2 interrupted by Ctrl-C.
+Exit codes: 0 stopped at the global failure threshold, or finished normally
+(--once or SDC_DETECT_MAX_ROUNDS reached); 1 setup failure; 2 interrupted by
+Ctrl-C (the results so far are kept).
 EOF
 }
 
@@ -195,6 +242,14 @@ done
 if [ "$ONCE" = 1 ]; then
     MAX_ROUNDS=1
 fi
+# 控制台上描述轮数上限的一句话（dry-run 的 Will run 行和正式运行的 Rules 行共用）
+rounds_desc() {
+    if [ "$MAX_ROUNDS" -gt 0 ]; then
+        echo "at most $MAX_ROUNDS round$([ "$MAX_ROUNDS" -eq 1 ] || echo s)"
+    else
+        echo "unlimited (loops until the global threshold or Ctrl-C)"
+    fi
+}
 read -r -a EXTRA_ARGS <<< "${SDC_DETECT_EXTRA_ARGS:-}"
 
 # ---------------- 找 sdcshield 程序 ----------------
@@ -520,7 +575,7 @@ write_report
 
 if [ "$DRY" = 1 ]; then
     echo "sdcshield : $BIN"
-    echo "Will run  : $EXEC_COUNT tests (max $WINDOW s each; stop after $FAILS total failures)"
+    echo "Will run  : $EXEC_COUNT tests (max $WINDOW s each; stop after $FAILS total failures; rounds: $(rounds_desc))"
     awk -F'|' '{ printf "%s\t%s\t%s\n", $1, $2, $3 }' "$LIST"
     exit 0
 fi
@@ -682,9 +737,14 @@ run_fuzzing() {
     return 0
 }
 
+# full 模式下第 1 轮末尾生成的 sdc-fuzzing 用例会追加进名单，所以控制台上的用例数只是开跑时的快照
+LIST_NOTE=""
+if [ "$MODE" = "full" ] && [ "$SKIP_FUZZING" != 1 ] && fuzz_available; then
+    LIST_NOTE="; sdc-fuzzing generated tests join the list after round 1 if generation succeeds"
+fi
 echo "sdcshield : $BIN"
-echo "List      : $EXEC_COUNT tests ($LIST)"
-echo "Rules     : max $WINDOW s per test; stop after $FAILS total failures"
+echo "List      : $EXEC_COUNT tests ($LIST)$LIST_NOTE"
+echo "Rules     : max $WINDOW s per test; stop after $FAILS total failures; rounds: $(rounds_desc)"
 echo "Output dir: $OUT"
 echo "# round|level|test|combo|fails|seconds|verdict|total" > "$SUMMARY"
 

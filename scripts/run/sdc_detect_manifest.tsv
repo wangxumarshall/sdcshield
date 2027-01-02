@@ -6,7 +6,7 @@ adaptive_ldp_stp	neon	none	0	2	any	test	54	1	sdc-fuzzing/adaptive/adaptive_ldp_s
 adaptive_ldp_stp_0203	neon	none	0	0	any	test	135	1	sdc-fuzzing/adaptive/adaptive_ldp_stp_0203.cpp	868
 adaptive_ldp_stp_intr	neon	none	0	2	any	test	27	1	sdc-fuzzing/adaptive/adaptive_ldp_stp_intr.cpp	561
 adaptive_ldp_stp_intr_l2	neon	none	0	2	any	test	27	1	sdc-fuzzing/adaptive/adaptive_ldp_stp_intr_l2.cpp	560
-adaptive_mem_sdc	neon	none	0	2	any	test	54	1	sdc-fuzzing/adaptive/adaptive_mem_sdc.cpp	1587
+adaptive_mem_sdc	neon	none	0	2	any	test	54	1	sdc-fuzzing/adaptive/adaptive_mem_sdc.cpp	1592
 adcx	nonsimd	none	0	2	any	test	0	1	tests/cpu/arithmetic/adcx.cpp	182
 adcx_adox_interleaved	nonsimd	none	0	2	any	test	0	1	tests/cpu/arithmetic/adcx_adox_interleaved.cpp	246
 adcx_adox_interleaved_arm	nonsimd	none	0	2	any	test	0	1	tests/cpu/arithmetic_arm/adcx_adox_interleaved_arm.cpp	275

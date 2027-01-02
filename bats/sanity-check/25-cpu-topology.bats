@@ -611,7 +611,11 @@ function selftest_cpuset_accumulate() {
         skip "Test only works with Debug builds (to mock the topology) or multi-socket systems"
     fi
 
-    sandstone_selftest -e selftest_skip --cpuset=p${first[1]}c0,p${last[1]}c0 --no-slicing
+    # Select one logical CPU from each of the two packages by logical number.
+    # A "p<package>c0" pair does not work everywhere: the package IDs come
+    # straight from the firmware (e.g. 36 and 6378 on a Kunpeng 920) and the
+    # core IDs may be globally unique, so "p<last package>c0" matches nothing.
+    sandstone_selftest -e selftest_skip --cpuset=${first[0]},${last[0]} --no-slicing
     test_yaml_regexp "/tests/0/threads/0/messages/0/text" '.*"packages":\s*2\b.*'
 
     # now let's try 4 sockets

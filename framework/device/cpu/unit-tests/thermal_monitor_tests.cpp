@@ -49,8 +49,18 @@ namespace LinuxTesting {
         // Machines that expose no thermal_zone*/hwmon in sysfs (e.g. Kunpeng 920
         // hosts) report nothing to check; max_element() on an empty range returns
         // end() and dereferencing it is UB (crashed the unittests binary).
-        if (temps.empty())
+        if (temps.empty()) {
+#ifdef GTEST_SKIP
             GTEST_SKIP() << "no socket temperatures exposed on this machine";
+#else
+            // gtest < 1.10 (e.g. the 1.8.1 shipped by openEuler 22.03) has no
+            // GTEST_SKIP(); record the same text as a success instead. Unlike
+            // GTEST_SKIP(), GTEST_SUCCEED() does not return, so return here
+            // before the max_element() on the empty range.
+            GTEST_SUCCEED() << "no socket temperatures exposed on this machine";
+            return;
+#endif
+        }
 
         int max_temp = *max_element(temps.begin(), temps.end());
         ASSERT_GT(max_temp, 10000);  // 10 degrees C

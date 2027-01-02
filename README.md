@@ -42,11 +42,11 @@ bash scripts/run/sdc_detect.sh 920
 | `920f` | SVE2 + SVE + SME | 同上 |
 | `950` | SVE2 + SVE + zlib | 同上 |
 
-`bash scripts/run/sdc_detect.sh <920|920b|920f|950> [full] [--dry-run | --smoke] [透传参数…]`（`-h` 看完整帮助）：
+`bash scripts/run/sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run | --smoke] [透传参数…]`（不传参数或 `-h` 打印英文帮助，列出全部参数和用法）：
 
 | 项 | 说明 |
 |---|---|
-| `<型号>` | 920 / 920b / 920f / 950；省略时自动识别 |
+| `<型号>` | 920 / 920b / 920f / 950 / auto；省略或写 `auto` 时自动识别（需至少带一个其他参数；完全不传参数打印帮助） |
 | `full` | 该型号支持的全部编译用例（含 SKIP 质量级别）+ adaptive 318 组合展开 + sdc-fuzzing 兜底 |
 | 不带 full | 只跑该型号默认类别，`quality != SKIP`，不展开 adaptive |
 | `--dry-run` | 只打印报告（源码/二进制来源计数与差集）和将要运行的用例，不运行 |
@@ -56,7 +56,7 @@ bash scripts/run/sdc_detect.sh 920
 | 产物 | 结果目录 `sdc-detect-<日期时间>/`，其中 `summary.txt` 每个用例一行；`report.txt` 记录型号/模式与来源计数，`report-ids.txt` 记录差集完整列表 |
 | 停止 | 找到 5 个达标的用例时自动停止；Ctrl-C 随时停止，已经得到的结果保留 |
 
-**用例来源**：源码全量来自 `scripts/run/sdc_detect_manifest.tsv`（由 `scripts/run/gen_sdc_detect_manifest.py` 扫描 `DECLARE_TEST` 生成；新增用例后构建/打包会自动刷新，脚本按清单动态选例，无需改脚本）；二进制全量来自 `sdcshield --list-tests-isa`。执行集取两者交集，再按型号能力、类别和 `--list-tests` 本机可运行性筛选。报告会列出“源码有/二进制无”“二进制有/源码无”和 requires 不一致的用例。
+**用例来源**：源码全量来自 `scripts/run/sdc_detect_manifest.tsv`（由 `scripts/run/gen_sdc_detect_manifest.py` 扫描 `DECLARE_TEST` 生成；新增用例后构建/打包会自动刷新，脚本按清单动态选例，无需改脚本）；二进制全量来自 `sdcshield --list-tests-isa`。执行集取两者交集，再按型号能力、类别和 `--list-tests` 本机可运行性筛选。报告会列出 “Source-only”（源码有/二进制无）、“Binary-only”（二进制有/源码无）和 “Requires-mismatch”（requires 不一致）的用例。
 
 **停止规则**：每个用例最多运行 300 秒。用例一报错，这次运行就结束，记 1 次报错，然后立刻重新运行它。
 300 秒内累计报错 10 次，这个用例算达标；有报错但不到 10 次的用例跳过，继续下一个。
@@ -64,13 +64,13 @@ bash scripts/run/sdc_detect.sh 920
 
 **结果判读**（`summary.txt` 的最后一列）：
 
-| 结论 | 含义 |
+| 结论（verdict） | 含义 |
 |---|---|
-| `达标` | 5 分钟内报错 10 次或更多。找到的 5 个达标用例，就是这台机器上检出 SDC 最快的一批用例 |
-| `有报错未达标` | 有报错，但 5 分钟内不到 10 次 |
-| `无报错` | 运行期间没有报错 |
-| `跳过` | 用例在这台机器上不能运行 |
-| `未完成` | 运行被中途结束，没有得出结论 |
+| `qualified` | 达标：5 分钟内报错 10 次或更多。找到的 5 个达标用例，就是这台机器上检出 SDC 最快的一批用例 |
+| `failed-not-qualified` | 有报错但未达标：5 分钟内不到 10 次 |
+| `no-error` | 运行期间没有报错 |
+| `skipped` | 用例在这台机器上不能运行 |
+| `incomplete` | 运行被中途结束，没有得出结论 |
 
 报错说明用例的结果与对照值不一致。它是不是处理器的问题，还要进一步确认，方法见 `docs/deliverable/test-report.md`。
 检出后的定位可以用 `bash scripts/run/run_sdc_campaign.sh`（自动失败分类和逐核定位）。
@@ -577,8 +577,9 @@ bash scripts/run/sdc_detect.sh 950 full             # 950 支持的全部用例 
 - **二进制全量**：`sdcshield --list-tests-isa`，输出每个已编译测试的
   `id<TAB>requires<TAB>min_vl_bits<TAB>quality`（含本机不可运行用例）。
 - 执行集 = 源码清单 ∩ 二进制全量 ∩ `--list-tests` 可运行集，再按型号能力与类别筛选。
-- `report.txt` 给出：型号与识别依据、模式、清单/二进制计数、“源码有/二进制无”“二进制有/源码无”、
-  requires 不一致数、型号支持/本机可运行/本次执行数；完整差集在 `report-ids.txt`。
+- `report.txt` 给出（英文标签）：型号与识别依据（Model）、模式（Mode）、清单/二进制计数（Manifest/Binary）、
+  差集（Source-only/Binary-only）、requires 不一致数（Requires-mismatch）、
+  型号支持/本机可运行/本次执行数（Model-supported / runnable / selected）；完整差集在 `report-ids.txt`。
 
 ### 停止规则
 
@@ -586,13 +587,15 @@ bash scripts/run/sdc_detect.sh 950 full             # 950 支持的全部用例 
 300 秒内累计报错 10 次，这个用例算达标。有报错但不到 10 次的用例跳过，继续下一个。
 找到 5 个达标的用例，整个流程停止；全部跑完仍不足 5 个时，流程自然结束。
 
-全部用例都不达标时，每个用例都要跑满 300 秒；总时长按报告里的“本次执行”数估算。
+全部用例都不达标时，每个用例都要跑满 300 秒；总时长按报告里的 “selected”（本次执行）数估算。
 
 ### 结果
 
-结果目录默认是当前目录下的 `sdc-detect-<日期时间>`。其中的 `summary.txt` 每个用例一行：
-级别（family 名，adaptive 组合为 `adaptive`，fuzzing 为 `sdc-fuzzing`，自定义名单为 `自定义`）、用例名、组合号、
-报错次数、用时秒数、结论。结论是 `达标`、`有报错未达标`、`无报错`、`跳过`、`未完成` 之一。
+结果目录默认是当前目录下的 `sdc-detect-<日期时间>`。其中的 `summary.txt` 每个用例一行
+（列名 `level|test|combo|fails|seconds|verdict`）：级别（family 名，adaptive 组合为 `adaptive`，
+fuzzing 为 `sdc-fuzzing`，自定义名单为 `custom`）、用例名、组合号、报错次数、用时秒数、结论。
+结论是 `qualified`（达标）、`failed-not-qualified`（有报错未达标）、`no-error`（无报错）、
+`skipped`（跳过）、`incomplete`（未完成）之一；最后一行是 `result|<说明>`。
 每次运行的结果文件、报告和控制台输出也在这个目录里。
 
 ### 可以调整的参数
@@ -608,7 +611,7 @@ bash scripts/run/sdc_detect.sh 950 full             # 950 支持的全部用例 
 | `SDC_DETECT_SKIP_FUZZING` | 空 | 设为 `1` 时不运行 sdc-fuzzing |
 
 其余参数（`SDC_DETECT_LIST_FILE`、`SDC_DETECT_EXTRA_ARGS`、`SDC_DETECT_FUZZ_CMD`、`SDC_DETECT_FEATURES`）
-见脚本开头的说明，运行 `bash scripts/run/sdc_detect.sh --help` 可以查看。
+运行 `bash scripts/run/sdc_detect.sh --help`（或不传任何参数）查看英文帮助。
 
 ### 单独运行 adaptive 系列的全部组合
 

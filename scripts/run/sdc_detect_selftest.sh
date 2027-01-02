@@ -162,12 +162,12 @@ run_detect() {
 }
 
 summary_lines() {   # summary.txt 里除列名和结果行以外的行
-    grep -vE '^#|^结果\|' "$OUT/summary.txt" 2>/dev/null
+    grep -vE '^#|^result\|' "$OUT/summary.txt" 2>/dev/null
 }
-final_line() { grep '^结果|' "$OUT/summary.txt" 2>/dev/null | tail -1; }
+final_line() { grep '^result|' "$OUT/summary.txt" 2>/dev/null | tail -1; }
 called() { grep -cE "call .* -e $1( |\$)" "$LOG"; }
 report_line() { grep -m1 "^$1" "$OUT.stdout" 2>/dev/null; }
-dry_output() { awk 'f { print $1"|"$2"|"$3 } /^将要运行/ { f=1 }' "$OUT.stdout"; }
+dry_output() { awk 'f { print $1"|"$2"|"$3 } /^Will run/ { f=1 }' "$OUT.stdout"; }
 
 check() {   # 用例名 函数名
     local name=$1 fn=$2
@@ -214,8 +214,8 @@ t_model_autodetect() {
     while IFS='|' read -r f m; do
         DETECT_FEATURES="$f" run_detect --dry-run
         [ "$RC" -eq 0 ] || err "Features=[$f] 退出码是 $RC"
-        report_line "型号" | grep -q "型号      : $m（自动识别" \
-            || err "Features=[$f] 识别结果不是 $m：$(report_line 型号)"
+        report_line "Model" | grep -q "Model     : $m (auto-detected" \
+            || err "Features=[$f] 识别结果不是 $m：$(report_line Model)"
     done <<'EOF'
 asimd|920
 asimd sve|920b
@@ -224,27 +224,42 @@ asimd sve sve2 sme|920f
 EOF
 }
 
+t_no_args_prints_help() {
+    run_detect
+    [ "$RC" -eq 0 ] || err "无参数退出码是 $RC"
+    grep -q '^Usage:' "$OUT.stdout" || err "无参数没有打印 Usage"
+    grep -q 'SDC_DETECT_WINDOW' "$OUT.stdout" || err "帮助里没有环境变量说明"
+    grep -q -- '--dry-run' "$OUT.stdout" || err "帮助里没有 --dry-run 说明"
+    [ "$(grep -c 'call ' "$LOG")" = 0 ] || err "无参数不应调用 sdcshield"
+}
+
+t_auto_keyword_autodetects() {
+    DETECT_FEATURES="asimd sve" run_detect auto --dry-run
+    [ "$RC" -eq 0 ] || err "退出码是 $RC"
+    report_line "Model" | grep -q "Model     : 920b (auto-detected" || err "auto 识别行是：$(report_line Model)"
+}
+
 t_model_explicit_override() {
     DETECT_FEATURES="asimd sve sve2 sme" run_detect 920b --dry-run
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    report_line "型号" | grep -q "型号      : 920b（显式指定" || err "型号行是：$(report_line 型号)"
+    report_line "Model" | grep -q "Model     : 920b (explicitly specified" || err "型号行是：$(report_line Model)"
     local got
     got=$(dry_output | awk -F'|' '{ print $2 }' | tr '\n' ' ')
     [ "$got" = "sve_a sve_b sve_c sve_d sve_e sve_f zlib1 zstd19 " ] || err "执行集是：$got"
     # 型号能力高于本机的提示必须进入 report.txt
     DETECT_FEATURES="asimd sve" run_detect 950 --dry-run
-    report_line "提示" | grep -q '950 需要 SVE2' || err "报告里没有 950 的 SVE2 提示：$(report_line 提示)"
+    report_line "Hint" | grep -q 'model 950 requires SVE2' || err "报告里没有 950 的 SVE2 提示：$(report_line Hint)"
 }
 
 t_report_counts() {
     run_detect 920b --dry-run
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    report_line "清单" | grep -q '源码声明 30，本架构适用 29，manual 1' || err "清单行是：$(report_line 清单)"
-    report_line "二进制" | grep -q -- '--list-tests-isa 收录 27' || err "二进制行是：$(report_line 二进制)"
-    report_line "源码有/二进制无" | grep -q '源码有/二进制无: 1（非本架构 1、未收录 0）' || err "差集行是：$(report_line 源码有/二进制无)"
-    report_line "二进制有/源码无" | grep -q '二进制有/源码无: 0' || err "差集行是：$(report_line 二进制有/源码无)"
-    report_line "requires" | grep -q 'requires 不一致: 0' || err "requires 行是：$(report_line requires)"
-    report_line "型号支持" | grep -q '型号支持/本机可运行/本次执行: 25 / 24 / 8' || err "计数行是：$(report_line 型号支持)"
+    report_line "Manifest" | grep -q 'source declarations: 30, applicable to this arch: 29, manual: 1' || err "清单行是：$(report_line Manifest)"
+    report_line "Binary" | grep -q -- '--list-tests-isa lists 27' || err "二进制行是：$(report_line Binary)"
+    report_line "Source-only" | grep -q 'Source-only: 1 (other-arch 1, not-compiled 0)' || err "差集行是：$(report_line Source-only)"
+    report_line "Binary-only" | grep -q 'Binary-only: 0' || err "差集行是：$(report_line Binary-only)"
+    report_line "Requires-mismatch" | grep -q 'Requires-mismatch: 0' || err "requires 行是：$(report_line Requires-mismatch)"
+    report_line "Model-supported" | grep -q 'Model-supported / runnable / selected: 25 / 24 / 8' || err "计数行是：$(report_line Model-supported)"
 }
 
 t_unrunnable_tests_are_excluded() {
@@ -258,7 +273,7 @@ t_unrunnable_tests_are_excluded() {
 t_fallback_without_list_tests_isa() {
     ISA_FAIL=1 run_detect 920b --dry-run
     [ "$RC" -eq 0 ] || err "回退路径退出码是 $RC"
-    report_line "二进制" | grep -q '不支持 --list-tests-isa' || err "二进制行是：$(report_line 二进制)"
+    report_line "Binary" | grep -q -- '--list-tests-isa unsupported' || err "二进制行是：$(report_line Binary)"
     [ "$(dry_output | wc -l)" = 8 ] || err "回退后的执行集是 $(dry_output | wc -l) 个用例"
 }
 
@@ -266,11 +281,11 @@ t_report_bin_only_and_mismatch() {
     cp "$TMP/isa.txt" "$TMP/isa-bonly.txt"
     printf 'bin_only_test\tnone\t0\t2\n' >> "$TMP/isa-bonly.txt"
     ISA_FILE="$TMP/isa-bonly.txt" run_detect 920b --dry-run
-    report_line "二进制有/源码无" | grep -q '二进制有/源码无: 1：bin_only_test' \
-        || err "差集行是：$(report_line 二进制有/源码无)"
+    report_line "Binary-only" | grep -q 'Binary-only: 1: bin_only_test' \
+        || err "差集行是：$(report_line Binary-only)"
     awk -F'\t' 'BEGIN{OFS="\t"} $1=="sve_a"{$2="none"} {print}' "$TMP/isa.txt" > "$TMP/isa-mismatch.txt"
     ISA_FILE="$TMP/isa-mismatch.txt" run_detect 920b --dry-run
-    report_line "requires" | grep -q 'requires 不一致: 1：sve_a' || err "requires 行是：$(report_line requires)"
+    report_line "Requires-mismatch" | grep -q 'Requires-mismatch: 1: sve_a' || err "requires 行是：$(report_line Requires-mismatch)"
 }
 
 t_combo_table_matches_readme() {
@@ -303,7 +318,7 @@ t_custom_list_file() {
     printf 'movbe\nadaptive_l3_sdc#5\n\n# 注释\nmrn_rmw\n' > "$TMP/custom.txt"
     LIST_OVERRIDE="$TMP/custom.txt" run_detect --dry-run
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    [ "$(dry_output)" = "$(printf '自定义|movbe|-\n自定义|adaptive_l3_sdc|5\n自定义|mrn_rmw|-')" ] \
+    [ "$(dry_output)" = "$(printf 'custom|movbe|-\ncustom|adaptive_l3_sdc|5\ncustom|mrn_rmw|-')" ] \
         || err "输出是：$(dry_output | tr '\n' ' ')"
 }
 
@@ -312,8 +327,8 @@ t_stops_after_five_qualifying() {
     F=3 run_detect 920b
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     [ "$(summary_lines | wc -l)" = 5 ] || err "结果有 $(summary_lines | wc -l) 行，应为 5 行"
-    [ "$(summary_lines | awk -F'|' '$6 == "达标" && $4 == 3' | wc -l)" = 5 ] || err "不是 5 个达标且各报错 3 次的用例"
-    [ "$(final_line)" = "结果|已找到 5 个达标的用例，停止" ] || err "结果行是：$(final_line)"
+    [ "$(summary_lines | awk -F'|' '$6 == "qualified" && $4 == 3' | wc -l)" = 5 ] || err "不是 5 个达标且各报错 3 次的用例"
+    [ "$(final_line)" = "result|found 5 qualifying tests, stopped" ] || err "结果行是：$(final_line)"
     [ "$(called sve_f)" = 0 ] && [ "$(called zlib1)" = 0 ] || err "停止之后还运行了后面的用例"
 }
 
@@ -331,21 +346,21 @@ t_reruns_until_fail_threshold() {
 t_fewer_fails_is_not_qualifying() {
     printf 'sve_a fail2pass\n' > "$TMP/act.txt"
     F=3 run_detect 920b
-    summary_lines | grep -qE '^sve\|sve_a\|-\|2\|[0-9]+\|有报错未达标$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    summary_lines | grep -qE '^sve\|sve_a\|-\|2\|[0-9]+\|failed-not-qualified$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_b)" = 1 ] || err "没有继续运行下一个用例"
 }
 
 t_skip_is_recorded() {
     printf 'sve_a skip\n' > "$TMP/act.txt"
     run_detect 920b
-    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|跳过$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|skipped$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_a)" = 1 ] || err "被跳过的用例被调用了 $(called sve_a) 次"
 }
 
 t_killed_run_is_incomplete() {
     printf 'sve_a killed\n' > "$TMP/act.txt"
     run_detect 920b
-    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|未完成$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|incomplete$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
     [ "$(called sve_b)" = 1 ] || err "没有继续运行下一个用例"
 }
 
@@ -371,8 +386,8 @@ t_ctrl_c_writes_summary() {
     RC=0
     wait "$pid" || RC=$?
     [ "$RC" = 2 ] || err "退出码是 $RC，应为 2"
-    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|未完成$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
-    [ "$(final_line)" = "结果|被中断" ] || err "结果行是：$(final_line)"
+    summary_lines | grep -qE '^sve\|sve_a\|-\|0\|[0-9]+\|incomplete$' || err "这一行是：$(summary_lines | grep '|sve_a|')"
+    [ "$(final_line)" = "result|interrupted" ] || err "结果行是：$(final_line)"
     sleep 1
     pgrep -f "$TMP/sdcshield" > /dev/null && err "假的 sdcshield 还在运行"
     return 0
@@ -383,7 +398,7 @@ t_fuzzing_runs_when_not_qualifying() {
     FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     [ "$(wc -l < "$TMP/fuzz.log" 2>/dev/null || echo 0)" = 1 ] || err "sdc-fuzzing 被调用的次数不对"
-    final_line | grep -q 'sdc-fuzzing 已运行' || err "结果行是：$(final_line)"
+    final_line | grep -q 'sdc-fuzzing ran' || err "结果行是：$(final_line)"
 }
 
 t_fuzzing_skipped_when_qualifying() {
@@ -398,7 +413,7 @@ t_fuzzing_failure_is_reported() {
     printf '#!/bin/bash\nexit 3\n' > "$TMP/fail_fuzz.sh"
     F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fail_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    final_line | grep -q 'sdc-fuzzing 运行失败（退出码 3）' || err "结果行是：$(final_line)"
+    final_line | grep -q 'sdc-fuzzing failed (exit code 3)' || err "结果行是：$(final_line)"
     [ "$(summary_lines | wc -l)" -ge 1 ] || err "之前的检测结果丢了"
 }
 
@@ -436,8 +451,8 @@ t_fuzzing_skipped_in_package_layout() {
         SDC_DETECT_FEATURES="asimd sve" SDC_DETECT_LIMIT=2 \
         bash "$pkg/sdc_detect.sh" 920b full > "$OUT.stdout" 2>&1 || RC=$?
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    final_line | grep -q '随包环境不含 sdc-fuzzing，已跳过兜底' || err "结果行是：$(final_line)"
-    summary_lines | grep -q '^sdc-fuzzing|sdc-fuzzing|-|0|0|跳过$' || err "没有跳过说明的结果行"
+    final_line | grep -q 'sdc-fuzzing not present in package, fallback skipped' || err "结果行是：$(final_line)"
+    summary_lines | grep -q '^sdc-fuzzing|sdc-fuzzing|-|0|0|skipped$' || err "没有跳过说明的结果行"
 }
 
 t_manifest_matches_sources() {
@@ -461,6 +476,8 @@ t_manifest_families() {
 check dry_run_lists_order t_dry_run_lists_order
 check default_families_per_model t_default_families_per_model
 check model_autodetect t_model_autodetect
+check no_args_prints_help t_no_args_prints_help
+check auto_keyword_autodetects t_auto_keyword_autodetects
 check model_explicit_override t_model_explicit_override
 check report_counts t_report_counts
 check unrunnable_tests_are_excluded t_unrunnable_tests_are_excluded

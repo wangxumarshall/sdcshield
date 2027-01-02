@@ -248,7 +248,7 @@ jobs:
           [ "$ISA_N" -gt 100 ] || { echo "::error::pristine too few isa rows ($ISA_N)"; exit 1; }
           rc=0
           $PKG/run-sdcshield.sh detect 920 --dry-run > /tmp/pristine-detect.log 2>&1 || rc=$?
-          if [ "$rc" -ne 0 ] || ! grep -q '型号      : 920' /tmp/pristine-detect.log; then
+          if [ "$rc" -ne 0 ] || ! grep -q 'Model     : 920' /tmp/pristine-detect.log; then
             echo "::error::pristine detect 920 --dry-run failed (rc=$rc); output:"
             cat /tmp/pristine-detect.log
             exit 1

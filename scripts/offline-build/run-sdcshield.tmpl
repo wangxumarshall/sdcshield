@@ -4,8 +4,9 @@
 #
 # 用法:
 #   ./run-sdcshield.sh [sdcshield 参数...]     原样透传给二进制
-#   ./run-sdcshield.sh detect [920|920b|920f|950] [full] [参数...]
-#     SDC 一键检测（详见随包 sdc_detect.sh 头注释；不带型号自动识别）
+#   ./run-sdcshield.sh detect [920|920b|920f|950|auto] [full] [参数...]
+#     SDC 一键检测（详见随包 sdc_detect.sh 头注释；省略型号或写 auto 自动识别，
+#     detect 后不带任何参数打印英文帮助）
 #   ./run-sdcshield.sh full [参数...]          全核满载 eigen 运算:
 #     第一段: 11 个稳定 eigen 测试, 不带 -n (默认全部 CPU 满载)
 #     第二段: 4 个数值敏感测试 (eigen_svd_double/eigen_sparse/

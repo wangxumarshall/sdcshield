@@ -322,6 +322,34 @@ t_custom_list_file() {
         || err "输出是：$(dry_output | tr '\n' ' ')"
 }
 
+t_custom_list_uppercase_ids() {
+    # 真实清单含大写字母的用例 id（如 mesh_upi_avx2_read_L3_int），名单校验不能只认小写
+    printf 'movbe\nmesh_upi_avx2_read_L3_int\nmesh_upi_sve_read_L3_int#3\n' > "$TMP/custom_upper.txt"
+    LIST_OVERRIDE="$TMP/custom_upper.txt" run_detect --dry-run
+    [ "$RC" -eq 0 ] || err "大写用例 id 被拒绝：rc=$RC $(tail -2 "$OUT.stdout")"
+    [ "$(dry_output)" = "$(printf 'custom|movbe|-\ncustom|mesh_upi_avx2_read_L3_int|-\ncustom|mesh_upi_sve_read_L3_int|3')" ] \
+        || err "输出是：$(dry_output | tr '\n' ' ')"
+    # 仍拒绝非法字符（连字符等）
+    printf 'bad-name\n' > "$TMP/custom_bad.txt"
+    LIST_OVERRIDE="$TMP/custom_bad.txt" run_detect --dry-run
+    [ "$RC" -eq 1 ] || err "非法名单行未被拒绝：rc=$RC"
+    grep -q 'unrecognized line in list file' "$OUT.stdout" || err "缺少非法行提示"
+}
+
+t_report_ids_empty_sections() {
+    # 空段不应多出一个空行：binary-only / requires-mismatch 空时，段头应紧邻下一段头
+    run_detect 920b --dry-run
+    [ "$RC" -eq 0 ] || err "退出码是 $RC"
+    local f="$OUT/report-ids.txt"
+    [ -f "$f" ] || err "缺少 report-ids.txt"
+    awk '
+        prev == "binary-only:" && $0 != "requires-mismatch:" { bad = 1 }
+        prev == "requires-mismatch:" && $0 != "selected:" { bad = 1 }
+        { prev = $0 }
+        END { exit bad }
+    ' "$f" || err "空段存在多余空行：$(cat "$f")"
+}
+
 t_stops_after_five_qualifying() {
     printf 'sve_a fail\nsve_b fail\nsve_c fail\nsve_d fail\nsve_e fail\n' > "$TMP/act.txt"
     F=3 run_detect 920b
@@ -486,6 +514,8 @@ check report_bin_only_and_mismatch t_report_bin_only_and_mismatch
 check combo_table_matches_readme t_combo_table_matches_readme
 check default_vs_full_adaptive t_default_vs_full_adaptive
 check custom_list_file t_custom_list_file
+check custom_list_uppercase_ids t_custom_list_uppercase_ids
+check report_ids_empty_sections t_report_ids_empty_sections
 check stops_after_five_qualifying t_stops_after_five_qualifying
 check reruns_until_fail_threshold t_reruns_until_fail_threshold
 check fewer_fails_is_not_qualifying t_fewer_fails_is_not_qualifying

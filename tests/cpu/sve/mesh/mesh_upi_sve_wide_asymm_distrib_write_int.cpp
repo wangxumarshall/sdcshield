@@ -31,17 +31,18 @@ struct TestData {
 
 // 目标字节数: -O mesh_upi_sve_wide_asymm_distrib_write_int.buffer_bytes=N /
 // SDC_MESH_UPI_SVE_WIDE_ASYMM_DISTRIB_WRITE_INT_BUFFER_BYTES 环境变量 /
-// 自适应 = 物理内存 90% 在 2 路 mesh 战役间均摊(与 mesh_upi_avx_sym 的
+// 自适应 = 物理内存 1/5 (40% 在 2 路 mesh 战役间均摊; fork 切片叠加后超出物理内存)
+// (与 mesh_upi_avx_sym 的
 // SDC_MESH_BUFFER_BYTES 语义一致, 但走统一配置链)
 // 边界声明(R5,#308 意见20/21/22 实测推翻 R4 版本;根治跟踪 #357,空过
-// PASS 记账语义另见 #358):本目标默认取物理内存 45%(或 env 显式指定)。
+// PASS 记账语义另见 #358):本目标默认取物理内存 1/5(或 env 显式指定; fork 切片叠加后超出物理内存)。
 // 本用例多写者(除读核心外全部线程)while(true) 无界认领填充
 // (循环体无任何 test_time_condition)——整轮时长既不受 -t 约束也不受
 // 迭代预算约束;唯一硬界是父进程宽限 max(5×-t+30s, 300s)(SIGQUIT→
 // timed out/exit: invalid)。块级 block_ok 立即回读检查存在(同线程
 // Store/Load 窗口的真检出)。读核心等待每自旋查预算(耐心 ~40 自旋)
 // → 读侧校验在全部合法 knob 配置(下限 1 MiB)实测不可达(1 MiB 零
-// 校验行)。默认目标 ≈27.7 GB(61 GiB 主机)整轮撞宽限悬崖(同族
+// 校验行)。历史默认目标 ≈27.7 GB(61 GiB 主机)整轮撞宽限悬崖(同族
 // mesh_upi_sve_asymm_int 实测 245.5 s 空转 pass/sym 324.3 s timed
 // out 两态)——两态均零读侧检出。
 // merge-base 既有(旧 0xFFFFFFFF 块封顶同样不按耐心收口),非本 PR
@@ -61,7 +62,9 @@ static size_t mesh_target_bytes(struct test *test)
         if (end && *end == '\0' && b > 0)
             return (size_t)b;
     }
-    return sdc_target_workset_bytes(900, 2, nullptr);
+    /* 默认目标 = 物理内存的 1/5 (40% 在 2 路间均摊): 框架 fork 出多个
+     * 切片子进程后各自分配并写脏, 旧值 45% 叠加会超出物理内存被 SIGKILL。 */
+    return sdc_target_workset_bytes(400, 2, nullptr);
 }
 
 static int mesh_upi_sve_wide_asymm_distrib_write_int_init(struct test *test) {

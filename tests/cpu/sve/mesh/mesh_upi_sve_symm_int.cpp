@@ -36,10 +36,11 @@ struct TestData {
 
 // 目标字节数: -O mesh_upi_sve_symm_int.buffer_bytes=N /
 // SDC_MESH_UPI_SVE_SYMM_INT_BUFFER_BYTES 环境变量 /
-// 自适应 = 物理内存 90% 在 2 路 mesh 战役间均摊(与 mesh_upi_avx_sym 的
+// 自适应 = 物理内存 1/5 (40% 在 2 路 mesh 战役间均摊; fork 切片叠加后超出物理内存)
+// (与 mesh_upi_avx_sym 的
 // SDC_MESH_BUFFER_BYTES 语义一致, 但走统一配置链)
 // 边界声明(R5,#308 意见20/21/22 实测推翻 R4 版本;根治跟踪 #357,空过
-// PASS 记账语义另见 #358):本目标默认取物理内存 45%(或 env 显式指定)。
+// PASS 记账语义另见 #358):本目标默认取物理内存 1/5(或 env 显式指定; fork 切片叠加后超出物理内存)。
 // 本用例全线程并行认领填充(while(true),循环体无任何
 // test_time_condition)——整轮时长既不受 -t 墙钟约束,也不受 auto-fracture
 // 迭代预算约束(每线程 40 次预算只消耗在填充后的等待/屏障自旋);
@@ -50,7 +51,7 @@ struct TestData {
 // mesh_upi_sve_asymm_int 默认配置 245.5 s pass,零校验行)——结局随
 // 机器负载在两态间摆动,均零读侧检出。读侧校验(跨线程求和+一致性)
 // 在合法 knob 配置下可达但随尺寸衰减:本用例实测 1 MiB 2394 行
-// (衰减曲线见 mesh_upi_sve_sym);默认 27.7 GB 远超等待耐心且整轮撞
+// (衰减曲线见 mesh_upi_sve_sym);历史默认 27.7 GB 远超等待耐心且整轮撞
 // 宽限悬崖。写侧无 data 回读比较(依赖读阶段兜底)——读阶段被跳过的
 // 轮次即零检出。
 // merge-base 既有(旧 0xFFFFFFFF 块封顶同样不按耐心收口),非本 PR
@@ -70,7 +71,9 @@ static size_t mesh_target_bytes(struct test *test)
         if (end && *end == '\0' && b > 0)
             return (size_t)b;
     }
-    return sdc_target_workset_bytes(900, 2, nullptr);
+    /* 默认目标 = 物理内存的 1/5 (40% 在 2 路间均摊): 框架 fork 出多个
+     * 切片子进程后各自分配并写脏, 旧值 45% 叠加会超出物理内存被 SIGKILL。 */
+    return sdc_target_workset_bytes(400, 2, nullptr);
 }
 
 static int mesh_upi_sve_symm_int_init(struct test *test) {

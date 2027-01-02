@@ -37,10 +37,11 @@ struct TestData {
 
 // 目标字节数: -O mesh_upi_sve_asymm_int.buffer_bytes=N /
 // SDC_MESH_UPI_SVE_ASYMM_INT_BUFFER_BYTES 环境变量 /
-// 自适应 = 物理内存 90% 在 2 路 mesh 战役间均摊(与 mesh_upi_avx_sym 的
+// 自适应 = 物理内存 1/5 (40% 在 2 路 mesh 战役间均摊; fork 切片叠加后超出物理内存)
+// (与 mesh_upi_avx_sym 的
 // SDC_MESH_BUFFER_BYTES 语义一致, 但走统一配置链)
 // 边界声明(R5,#308 意见20/21/22 实测推翻 R4 版本;根治跟踪 #357,空过
-// PASS 记账语义另见 #358):本目标默认取物理内存 45%(或 env 显式指定)。
+// PASS 记账语义另见 #358):本目标默认取物理内存 1/5(或 env 显式指定; fork 切片叠加后超出物理内存)。
 // 本用例轮转单写者以顺序 for 循环填充全部块——循环体无任何
 // test_time_condition,整轮时长既不受 -t 约束也不受迭代预算约束(每线程
 // 40 次预算只绑读者等待/屏障自旋);唯一硬界是父进程宽限
@@ -71,7 +72,9 @@ static size_t mesh_target_bytes(struct test *test)
         if (end && *end == '\0' && b > 0)
             return (size_t)b;
     }
-    return sdc_target_workset_bytes(900, 2, nullptr);
+    /* 默认目标 = 物理内存的 1/5 (40% 在 2 路间均摊): 框架 fork 出多个
+     * 切片子进程后各自分配并写脏, 旧值 45% 叠加会超出物理内存被 SIGKILL。 */
+    return sdc_target_workset_bytes(400, 2, nullptr);
 }
 
 static int mesh_upi_sve_asymm_int_init(struct test *test) {

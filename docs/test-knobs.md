@@ -55,7 +55,7 @@
 | `fisttp_arm`（ACL 后端） | `.num_elements` | 1024..2×10⁹（clamp，上限随内存预算放开） | 内存自适应 | FCVTZS 截断转换元素数（需 third-party/acl 构建产物） |
 | `movdq2q_sve` / `movq2dq_sve` / `movmskpspd_sve` / `neon_add_sve` | `.count` | 1024..64M（clamp） | 内存自适应 | z 寄存器↔GPR 搬运 / 符号位掩码提取 / SVE 加法的元素数 |
 | `power_virus_dit_sve` | `.scale` | 1..256（clamp） | 1 | di/t 电压瞬态病毒 burst/stall 等比缩放（保持 1:1 占空比） |
-| `mesh_upi_avx_sym` / `mesh_upi_avx512_sym` / `mesh_upi_avx512_symm_f64`（NEON/FP 变体，x86 命名沿用） | `.buffer_bytes` | 1MiB..16TiB（clamp） | 内存自适应 | mesh 互连对称压力工作集字节 |
+| `mesh_upi_avx_sym` / `mesh_upi_avx512_sym` / `mesh_upi_avx512_symm_f64` / `mesh_upi_sse_sym`（NEON/FP 变体，x86 命名沿用） | `.buffer_bytes` | 1MiB..16TiB（clamp） | 内存自适应 | mesh 互连对称压力工作集字节 |
 | `mesh_upi_sve_*`（18 个 SVE 变体） | `.buffer_bytes` | 1MiB..16TiB（clamp） | 内存自适应 | SVE mesh 变体工作集字节 |
 | `mite_sve` | `.count` | 1024..1M（非 16 倍数告警取整） | 1024 | add/eor/sub 常量链 + 谓词分支逻辑探针的缓冲元素数（诊断探针，默认固定设计几何） |
 | `movbe_sve` / `movbe_l1d_sve` / `movbe_l2_sve` | `.count` | 16384..4M（非 16 倍数告警取整） | 16384 | 字节交换往返探针缓冲元素数（l1d/l2 = L1D 命中 / L2 重载足迹变体） |

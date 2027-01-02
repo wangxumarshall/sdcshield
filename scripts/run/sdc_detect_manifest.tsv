@@ -635,7 +635,7 @@ mesh_upi_sse_read_L3_int_sumrd	neon	none	0	2	any	test	0	1	tests/cpu/L3_cache_920
 mesh_upi_sse_read_only_int	neon	none	0	2	any	test	0	1	tests/cpu/L3_cache_920/mesh_upi_sse_read_only_int.cpp	137
 mesh_upi_sse_read_only_int_real	neon	none	0	0	any	test	0	1	tests/cpu/supplement/mesh_real.cpp	627
 mesh_upi_sse_read_only_int_sumrd	neon	none	0	2	any	test	0	1	tests/cpu/L3_cache_920/mesh_upi_sse_read_only_int_sumrd.cpp	138
-mesh_upi_sse_sym	neon	none	0	2	any	test	0	1	tests/cpu/mesh/mesh_upi_sse_sym.cpp	357
+mesh_upi_sse_sym	neon	none	0	2	any	test	0	1	tests/cpu/mesh/mesh_upi_sse_sym.cpp	460
 mesh_upi_sse_sym_real	neon	none	0	0	any	test	0	1	tests/cpu/supplement/mesh_real.cpp	334
 mesh_upi_sse_symm_int	neon	none	0	2	any	test	0	1	tests/cpu/mesh/mesh_upi_sse_symm_int.cpp	234
 mesh_upi_sse_symm_int_real	neon	none	0	0	any	test	0	1	tests/cpu/supplement/mesh_real.cpp	348

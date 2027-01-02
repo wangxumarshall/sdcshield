@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798868225785,
+  "lastUpdate": 1798878934071,
   "repoUrl": "https://github.com/wangxumarshall/sdcshield",
   "entries": {
     "sdcshield benchmark (24.03-LTS-SP3)": [
@@ -7418,6 +7418,83 @@ window.BENCHMARK_DATA = {
           {
             "name": "openssl_sha",
             "value": 11.434,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "wangxumarshall",
+            "username": "wangxumarshall",
+            "email": "37137833+wangxumarshall@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "3ba5be4690e012301a4baf6aa4069861dbc9a361",
+          "message": "Merge pull request #911 from wangxumarshall/feat/sdc-detect-loop\n\nfeat(sdc_detect): loop all modes until global failure threshold (--once for single pass)",
+          "timestamp": "2027-01-02T08:32:09Z",
+          "url": "https://github.com/wangxumarshall/sdcshield/commit/3ba5be4690e012301a4baf6aa4069861dbc9a361"
+        },
+        "date": 1798878932545,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "openblas_dgemm",
+            "value": 85136.341,
+            "unit": "s"
+          },
+          {
+            "name": "openblas_sgemm",
+            "value": 45229.29,
+            "unit": "s"
+          },
+          {
+            "name": "zstd",
+            "value": 54.696,
+            "unit": "s"
+          },
+          {
+            "name": "zlib",
+            "value": 30.508,
+            "unit": "s"
+          },
+          {
+            "name": "fma",
+            "value": 2.363,
+            "unit": "s"
+          },
+          {
+            "name": "crc32",
+            "value": 2.42,
+            "unit": "s"
+          },
+          {
+            "name": "pocketfft_fft",
+            "value": 3.359,
+            "unit": "s"
+          },
+          {
+            "name": "memcpy_l2_cache_size",
+            "value": 4.623,
+            "unit": "s"
+          },
+          {
+            "name": "eigen_gemm_double_dynamic_square",
+            "value": 21918.144,
+            "unit": "s"
+          },
+          {
+            "name": "gmp_bignum",
+            "value": 2.421,
+            "unit": "s"
+          },
+          {
+            "name": "openssl_sha",
+            "value": 13.044,
             "unit": "s"
           }
         ]

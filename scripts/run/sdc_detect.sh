@@ -409,7 +409,7 @@ if [ -n "${SDC_DETECT_LIST_FILE:-}" ]; then
         name=${line%%#*}
         combo="-"
         if [[ "$line" == *"#"* ]]; then combo=${line#*#}; fi
-        [[ "$name" =~ ^[a-z0-9_]+$ ]] || die "unrecognized line in list file: $line"
+        [[ "$name" =~ ^[A-Za-z0-9_]+$ ]] || die "unrecognized line in list file: $line"
         [[ "$combo" == "-" || "$combo" =~ ^[0-9]+$ ]] || die "combo number in list file is not numeric: $line"
         emit "custom" "$name" "$combo"
     done < "$SDC_DETECT_LIST_FILE"
@@ -491,13 +491,13 @@ write_report() {
     } | tee "$REPORT"
     {
         echo "source-only:"
-        printf '%s\n' ${SRC_ONLY[@]+"${SRC_ONLY[@]}"}
+        for id in ${SRC_ONLY[@]+"${SRC_ONLY[@]}"}; do echo "$id"; done
         echo "other-arch:"
-        printf '%s\n' ${NON_ARCH[@]+"${NON_ARCH[@]}"}
+        for id in ${NON_ARCH[@]+"${NON_ARCH[@]}"}; do echo "$id"; done
         echo "binary-only:"
-        printf '%s\n' ${BIN_ONLY[@]+"${BIN_ONLY[@]}"}
+        for id in ${BIN_ONLY[@]+"${BIN_ONLY[@]}"}; do echo "$id"; done
         echo "requires-mismatch:"
-        printf '%s\n' ${REQ_MISMATCH[@]+"${REQ_MISMATCH[@]}"}
+        for id in ${REQ_MISMATCH[@]+"${REQ_MISMATCH[@]}"}; do echo "$id"; done
         echo "selected:"
         awk -F'|' '{ print $2 "\t" $3 "\t" $1 }' "$LIST"
     } > "$REPORT_IDS"

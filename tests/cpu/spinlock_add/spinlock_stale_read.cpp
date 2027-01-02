@@ -42,6 +42,24 @@
  * missed it.  Batch 2^25 spins (~0.3-0.7s of spinning) per framework
  * call. */
 #define SPIN_BATCH (1ULL << 25)
+/* The batch must also scale with the thread count: every thread of a slice
+ *  contends on the single lock word, so per-thread CAS throughput drops
+ *  roughly in proportion to thread_count(). With a fixed 2^25 spins per
+ *  batch and 127 threads one batch ran for far longer than the -t window,
+ *  so the only way the test could end was the external TIMEOUT (exit:
+ *  interrupted, zero completed loop iterations) while -n 1 passed in 5 s.
+ *  Divide by the slice's thread count so a batch keeps the single-thread
+ *  duration; with one thread the original 2^25 is kept. The floor only
+ *  binds for thread counts beyond MAX_THREADS and keeps the fsync batching
+ *  meaningful. */
+#define SPIN_BATCH_MIN 4096
+
+static inline uint64_t spin_batch_size()
+{
+    int n = thread_count();
+    uint64_t batch = SPIN_BATCH / (uint64_t)(n > 1 ? n : 1);
+    return batch < SPIN_BATCH_MIN ? SPIN_BATCH_MIN : batch;
+}
 
 struct alignas(64) ThreadStats {
     uint64_t acquisitions;
@@ -84,9 +102,10 @@ static int spinlock_stale_read_run(struct test *test, int cpu) {
     /* private LCG — keeps the hot loop free of libc / I/O */
     uint64_t rng = 0x9E3779B97F4A7C15ULL * (id + 1) + 0x1234567ULL;
     uint64_t consec = 0;
+    const uint64_t spin_batch = spin_batch_size();
 
     do {
-      for (uint64_t batch = 0; batch < SPIN_BATCH; ++batch) {
+      for (uint64_t batch = 0; batch < spin_batch; ++batch) {
         rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
         uint64_t inc = (rng >> 48) + 1;
 

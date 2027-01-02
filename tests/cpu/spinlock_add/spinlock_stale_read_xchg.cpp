@@ -33,6 +33,18 @@
  * one-CAS-per-call loop is disk-throttled to ~0.3% duty on ext4 (tmpfs
  * smokes miss it).  Batch 2^25 spins per framework call. */
 #define SPIN_BATCH (1ULL << 25)
+/* The batch also scales with the slice's thread count (see
+ *  spinlock_stale_read.cpp): a fixed 2^25-spin batch with many threads
+ *  contending on the one lock word outlives the -t window and the test can
+ *  only end as an external TIMEOUT. One thread keeps the original 2^25. */
+#define SPIN_BATCH_MIN 4096
+
+static inline uint64_t spin_batch_size()
+{
+    int n = thread_count();
+    uint64_t batch = SPIN_BATCH / (uint64_t)(n > 1 ? n : 1);
+    return batch < SPIN_BATCH_MIN ? SPIN_BATCH_MIN : batch;
+}
 
 struct alignas(64) ThreadStats {
     uint64_t acquisitions;
@@ -75,9 +87,10 @@ static int spinlock_stale_read_xchg_run(struct test *test, int cpu) {
     /* private LCG — keeps the hot loop free of libc / I/O */
     uint64_t rng = 0x9E3779B97F4A7C15ULL * (id + 1) + 0x89ABCDEFULL;
     uint64_t consec = 0;
+    const uint64_t spin_batch = spin_batch_size();
 
     do {
-      for (uint64_t batch = 0; batch < SPIN_BATCH; ++batch) {
+      for (uint64_t batch = 0; batch < spin_batch; ++batch) {
         rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
         uint64_t inc = (rng >> 48) + 1;
 

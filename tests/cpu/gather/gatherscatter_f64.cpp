@@ -21,7 +21,11 @@ static constexpr int VECTOR_SIZE = 8;           // 8 个双精度浮点数
 static int gather_data_size(struct test *test)
 {
     /* hi 动态: 大内存机器按 60% 预算放开, 小内存机器保持 16M 收口 */
-    const int64_t hi = sdc_linear_hi(8, 3, 1.0, 600, thread_count(), 16 << 20);
+    const int64_t hi_raw = sdc_linear_hi(8, 3, 1.0, 600, thread_count(), 16 << 20);
+    /* 本函数返回 int: hi 在大内存机器 -n 1 下可超过 INT32_MAX（32GB 机器实测
+     * 3.3e9），(int) 截断为负后 aligned_alloc 失败 → 框架 abort。钳到 INT32_MAX
+     * 使下方两处 (int) 转换无损。 */
+    const int64_t hi = hi_raw > INT32_MAX ? INT32_MAX : hi_raw;
     int64_t v = sdc_knob_int_clamped(test, "data_size", 0, 1024, hi);
     if (v == 0)
         sdc_env_knob_int_clamped("gatherscatter_f64", "data_size", &v, 1024, hi);

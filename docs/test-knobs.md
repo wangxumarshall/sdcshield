@@ -29,7 +29,7 @@
 | `eigen_svd_jacobi{,_double,_fvectors,_cdouble}`（NEON 家族） | `.mdim` | 64..2048（clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | NEON 后端 JacobiSVD 系方阵维度（SKIP 级，`--quality=-1` 显式运行） |
 | `eigen_sparse` | `.n` | 64..8192（clamp） | 固定 300（钳到本用例区间）；`--auto-mdim` 启用内存×时间联合自适应 | 稀疏 Cholesky 规模 |
 | `openssl_sha` / `openssl_sha3` | `.arena_bytes` | 1MiB..4GiB（clamp） | 内存自适应 | 哈希数据竞技场字节数（SHA-2 加法链 / Keccak 置换的工作集） |
-| `openssl_sm3sm4` | `.data_size` | 1024..（自适应上限，clamp） | 自适应 | SM3/SM4 载荷尺寸 |
+| `openssl_sm3sm4` | `.data_size` | 1024..（自适应上限，clamp） | 自适应（`-n 1` 钳到 ≤8 MiB 单线程时间预算；显式配置不钳） | SM3/SM4 载荷尺寸 |
 | `gather*` / `gatherscatter*` | `.data_size` | 按变体 | 自适应 | gather/scatter 工作集 |
 | `random_access_sweep` | `.size_mb` / `.mode` / `.valmode` | 4..512（MiB，钳制）/ 0\|1 / 0\|1\|2（mode/valmode 域外值静默按 0 处理） | 内存自适应（60% MemAvailable÷线程，8..512MiB）/ 0 / 0 | 大 mmap 随机扫掠区大小（MiB）/ 地址模式（0=随机偏移，1=顺序）/ 值模式（0=随机，1=固定模式，2=边界特殊值） |
 | `low_load_cache_pressure{,_neon}` | `.duty_us` | 500..3000（静默钳制） | 1000 | 低占空比（5-30%）跨 die 存→远端读扫掠的窗口占空时长（µs） |

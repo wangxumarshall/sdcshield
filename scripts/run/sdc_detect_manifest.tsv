@@ -1044,7 +1044,7 @@ openblas_sgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/sgemm.cpp	238
 openblas_zgemm	neon	none	0	2	any	test	0	1	tests/cpu/openblas_gemm/zgemm.cpp	253
 openssl_sha	neon	none	0	2	any	test	0	1	tests/cpu/openssl/openssl_sha.cpp	230
 openssl_sha3	neon	none	0	2	any	test	0	1	tests/cpu/openssl/openssl_sha3.cpp	289
-openssl_sm3sm4	neon	none	0	2	any	test	0	2	tests/cpu/openssl/openssl_sm3sm4.cpp	293
+openssl_sm3sm4	neon	none	0	2	any	test	0	2	tests/cpu/openssl/openssl_sm3sm4.cpp	314
 operand_space_arm	nonsimd	none	0	2	any	test	0	1	tests/cpu/arithmetic_arm/operand_space_arm.cpp	386
 operand_space_sve	sve	sve	0	2	any	test	0	1	tests/cpu/sve/arithmetic/operand_space_sve.cpp	276
 pagefault_arm	nonsimd	none	0	0	any	test	0	1	tests/cpu/instr_cover/excpt_family.cpp	360

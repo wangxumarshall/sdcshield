@@ -49,12 +49,23 @@
  * disabled can continue across Update calls). */
 #define SM4_EVP_CHUNK ((size_t)1 << 30)
 
+/* 单线程时间预算: 自适应默认值只按内存定尺寸（phys_mem x 60% / (6 x 线程数)），
+ * 而 SM3/SM4 单线程吞吐固定，大内存主机上 -n 1 的默认值随之放大到跑不完
+ * 窗口（381 GiB 主机 → 38 GiB，init 的随机填充 + golden SM4/SM3 60 s 出不来；
+ * 256 MiB 单轮也 > 12 s，0203 实测）。TEST_LOOP 每 4 轮才检查一次截止，
+ * 退出延迟 = init + 4 轮，所以单线程默认值按"init + 一个检查间隔 ≈ 3 s"
+ * 收口：0203 实测 8 MiB 时 init + 4 轮 = 2.9 s，-t 5000 在 ~5.5-6.5 s 退出
+ * （整个 -n 1 默认运行 ≤ ~8 s）。全核自适应值（127 线程 ~300 MiB）不受影响；
+ * 显式 -O / 环境变量通道不钳（调用方自担时间）。 */
+#define SM4_SINGLE_THREAD_MAX_DATA_SIZE ((int64_t)8 << 20)
+
 /* 数据字节 — 统一配置链:
  *   1. -O openssl_sm3sm4.data_size=N / 配置文件同名条目
  *   2. 环境变量 SDC_OPENSSL_SM3SM4_DATA_SIZE
  *   3. 自适应: 每线程 plaintext+ciphertext+golden+decrypted ~= 4x,
  *      占物理内存 60%, clamp [1024, 16M]。线性缓冲用
- *      sdc_auto_linear_count（sqrt 缩放会欠缩放压力）。
+ *      sdc_auto_linear_count（sqrt 缩放会欠缩放压力）。单线程时再钳到
+ *      SM4_SINGLE_THREAD_MAX_DATA_SIZE（时间预算，见上）。
  * SM4-CBC 无填充要求 16B 对齐: 显式/自适应值均向下对齐到 16,
  * 对齐后 <1024 取 1024。历史硬编码 1024 (= 64 SM4 块)。 */
 static size_t sm_data_size(struct test *test)
@@ -66,10 +77,17 @@ static size_t sm_data_size(struct test *test)
         sdc_env_knob_int_clamped("openssl_sm3sm4", "data_size", &v, 1024, hi);
     if (v > 0)
         v &= ~(int64_t)(SM4_BLOCK - 1);
-    else
+    else {
         v = sdc_auto_linear_count(1, 4, 1.5, 600, thread_count(),
                                   1024, hi, test->id, "data_size")
             & ~(int64_t)(SM4_BLOCK - 1);
+        if (thread_count() == 1 && v > SM4_SINGLE_THREAD_MAX_DATA_SIZE) {
+            log_warning("[压力映射] %s.data_size: 单线程自适应 %ld 超出时间预算, "
+                        "钳到 %ld (init + 4 轮检查间隔 ≈ 3 s; -O/环境变量显式值不钳)",
+                        test->id, (long)v, (long)SM4_SINGLE_THREAD_MAX_DATA_SIZE);
+            v = SM4_SINGLE_THREAD_MAX_DATA_SIZE;
+        }
+    }
     if (v < 1024)
         v = 1024;
     return (size_t)v;

@@ -94,14 +94,14 @@ static inline uint64x2_t load_vec(const void *addr) {
 /* FP64 rotation, slot order mirrors the integer parent: 0=fadd 1=fsub
  * 2=fmul 3=fmax. All four ops are inline asm with the operand order
  * PINNED (operand 1 = a), as in misc/neon_rot_ldp.cpp. The sources are
- * raw memset_random words (~1/2048 of them are NaN), and for a lane whose
- * two sources are both NaN the vector ops propagate the FIRST operand's
- * payload. The golden (init copy) and the hot loop (run copies) must
- * therefore execute the identical instruction: a compiler may legally
- * commute fadd/fmul, and GCC 10.3.1 emitted a*b at init but b*a in the
- * run loop, turning every both-NaN lane into a false miscompare (Multi-OS
- * Verify run 53129471953, 22.03-LTS image: golden = quiet(srcA) lane 0,
- * actual = quiet(srcB)). */
+ * raw memset_random words (~1/2048 of them are NaN); when both sources of
+ * a lane are NaNs of the same kind (both signalling or both quiet) the
+ * result carries the FIRST operand's payload, so the golden (init copy)
+ * and the hot loop (run copies) must execute the identical instruction:
+ * a compiler may legally commute fadd/fmul, and GCC 7.3, 10.3 and 12.3
+ * all emitted a*b at init but b*a in the run loop, turning every such
+ * lane into a false miscompare (Multi-OS Verify run 53129471953, 22.03-LTS
+ * image: golden = quiet(srcA) lane 0, actual = quiet(srcB)). */
 static inline uint64x2_t fp64_rot(int slot, uint64x2_t a, uint64x2_t b) {
     uint64x2_t res;
     switch (slot) {

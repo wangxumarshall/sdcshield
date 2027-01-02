@@ -4,8 +4,8 @@
 # 用一个假的 sdcshield 程序和一份夹具清单代替真实二进制，检查型号选择、类别过滤、
 # 源码/二进制双来源报告、回退路径、停止规则、Ctrl-C、adaptive 组合、sdc-fuzzing（只在第 1 轮末尾
 # 生成一次，生成的用例并入名单参加后续轮次），以及轮次循环（跨轮累计、轮目录、--once、
-# SDC_DETECT_MAX_ROUNDS、每轮开头的名单守卫）。
-# 47 项，本机大约半分钟跑完（其中几项要等真实的 Ctrl-C 和超时路径），不需要真的 sdcshield。
+# SDC_DETECT_MAX_ROUNDS、每轮开头的名单守卫、整轮无结论时退出）。
+# 全部用例在本机大约半分钟跑完（其中几项要等真实的 Ctrl-C 和超时路径），不需要真的 sdcshield。
 # 仓库只在运行期间临时多出 tests/cpu/sdc_fuzzing/ 下的生成用例桩文件，退出时删除。
 #
 # 用法：bash scripts/run/sdc_detect_selftest.sh
@@ -18,7 +18,7 @@ set -uo pipefail
 # 和 SDC_BIN 一起清掉，父环境里的名单文件、结果目录或清单路径都不会漏进来。
 unset SDC_DETECT_FAILS SDC_DETECT_QUALIFY SDC_DETECT_MAX_ROUNDS SDC_DETECT_WINDOW \
     SDC_DETECT_LIST_FILE SDC_DETECT_OUT SDC_DETECT_MANIFEST SDC_DETECT_LIMIT \
-    SDC_DETECT_EXTRA_ARGS SDC_DETECT_SKIP_FUZZING SDC_DETECT_FUZZ_CMD SDC_BIN
+    SDC_DETECT_EXTRA_ARGS SDC_DETECT_SKIP_FUZZING SDC_DETECT_FUZZ_CMD SDC_DETECT_FEATURES SDC_BIN
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DETECT="$SCRIPT_DIR/sdc_detect.sh"
@@ -399,7 +399,7 @@ t_stops_at_global_threshold() {
     [ "$(final_line)" = "result|SDC detected: 3 failures in 1 rounds (last: sve_a round 1)" ] || err "结果行：$(final_line)"
     # 每次报错立刻在控制台打印一行，带全局序号、轮次、用例和 yaml 路径（yaml 在轮目录内）
     [ "$(grep -c '^FAIL #' "$OUT.stdout")" = 3 ] || err "FAIL 行数是 $(grep -c '^FAIL #' "$OUT.stdout")，应为 3"
-    grep -qF "FAIL #1 round=1 test=sve_a combo=- yaml=$OUT/round-001/001_sve_a.1.yaml" "$OUT.stdout" \
+    grep -qF "FAIL #1 round=1 test=sve_a combo=- yaml=$OUT/round-0001/001_sve_a.1.yaml" "$OUT.stdout" \
         || err "缺少第一次报错的控制台行：$(grep '^FAIL #' "$OUT.stdout" | head -1)"
 }
 
@@ -605,8 +605,8 @@ t_generated_tests_join_next_round() {
     [ "$(final_line)" = "result|no SDC in 2 rounds (fails_total=0); sdc-fuzzing ran" ] || err "结果行是：$(final_line)"
     grep -qx 'sdc-fuzzing|sdc_fuzzing_selftest_stub|-' "$OUT/list.txt" || err "生成的用例没有追加进 list.txt：$(tr '\n' ' ' < "$OUT/list.txt")"
     # 生成用例在名单里排第 2 位；每轮 IDX 从 1 重新编号，所以两轮里它的 yaml 文件名相同
-    [ -f "$OUT/round-001/002_sdc_fuzzing_selftest_stub.1.yaml" ] && [ -f "$OUT/round-002/002_sdc_fuzzing_selftest_stub.1.yaml" ] \
-        || err "生成用例的 yaml 文件名不对：$(ls "$OUT/round-001" "$OUT/round-002" | tr '\n' ' ')"
+    [ -f "$OUT/round-0001/002_sdc_fuzzing_selftest_stub.1.yaml" ] && [ -f "$OUT/round-0002/002_sdc_fuzzing_selftest_stub.1.yaml" ] \
+        || err "生成用例的 yaml 文件名不对：$(ls "$OUT/round-0001" "$OUT/round-0002" | tr '\n' ' ')"
 }
 
 t_generated_tests_respect_limit() {
@@ -651,7 +651,7 @@ t_once_runs_generated_tests_once() {
     summary_lines | grep -qE '^1\|sdc-fuzzing\|sdc_fuzzing_selftest_stub\|-\|0\|[0-9]+\|no-error\|0$' || err "第 1 轮结果里没有生成的用例：$(summary_lines | tr '\n' ' ')"
     [ "$(summary_lines | wc -l)" = 2 ] || err "summary 应只有第 1 轮的 2 行用例结果，实际：$(summary_lines | tr '\n' ' ')"
     [ "$(final_line)" = "result|no SDC in 1 rounds (fails_total=0); sdc-fuzzing ran" ] || err "结果行是：$(final_line)"
-    [ ! -d "$OUT/round-002" ] || err "--once 不应开第 2 轮"
+    [ ! -d "$OUT/round-0002" ] || err "--once 不应开第 2 轮"
     grep -qx 'sdc-fuzzing|sdc_fuzzing_selftest_stub|-' "$OUT/list.txt" || err "生成的用例没有追加进 list.txt：$(tr '\n' ' ' < "$OUT/list.txt")"
 }
 
@@ -698,11 +698,11 @@ t_cross_round_accumulation() {
     summary_lines | grep -qE '^2\|custom\|sve_a\|-\|2\|[0-9]+\|failed\|2$' || err "第2轮行错"
     [ "$(final_line)" = "result|SDC detected: 2 failures in 2 rounds (last: sve_a round 2)" ] || err "结果行：$(final_line)"
     # 每轮一个独立子目录，yaml 和 console 都落在轮目录内，顶层不再放 yaml
-    [ -d "$OUT/round-001" ] && [ -d "$OUT/round-002" ] || err "轮目录缺失"
-    ls "$OUT/round-002/"*.yaml >/dev/null 2>&1 || err "第2轮 yaml 未落轮目录"
-    ls "$OUT/round-002/"*.yaml.console >/dev/null 2>&1 || err "第2轮 console 未落轮目录"
+    [ -d "$OUT/round-0001" ] && [ -d "$OUT/round-0002" ] || err "轮目录缺失"
+    ls "$OUT/round-0002/"*.yaml >/dev/null 2>&1 || err "第2轮 yaml 未落轮目录"
+    ls "$OUT/round-0002/"*.yaml.console >/dev/null 2>&1 || err "第2轮 console 未落轮目录"
     [ -z "$(ls "$OUT"/*.yaml 2>/dev/null)" ] || err "顶层目录不应再有 yaml"
-    [ ! -d "$OUT/round-003" ] || err "达标后不应开第 3 轮"
+    [ ! -d "$OUT/round-0003" ] || err "达标后不应开第 3 轮"
 }
 
 t_max_rounds_exhaustion() {
@@ -714,10 +714,10 @@ t_max_rounds_exhaustion() {
     [ "$(called sve_a)" = 2 ] || err "应跑 2 轮，实际调用 $(called sve_a) 次"
     [ "$(final_line)" = "result|no SDC in 2 rounds (fails_total=0)" ] || err "结果行：$(final_line)"
     [ "$(summary_lines | wc -l)" = 2 ] || err "summary 应有 2 行用例结果"
-    [ ! -d "$OUT/round-003" ] || err "达到 MAX_ROUNDS 后不应开第 3 轮"
+    [ ! -d "$OUT/round-0003" ] || err "达到 MAX_ROUNDS 后不应开第 3 轮"
     # 每轮 IDX 从 1 重新编号：同一用例在两轮里的 yaml 文件名相同，都是 001_<用例名>.1.yaml
-    [ -f "$OUT/round-001/001_sve_a.1.yaml" ] && [ -f "$OUT/round-002/001_sve_a.1.yaml" ] \
-        || err "第 2 轮的 yaml 没有从 001_ 重新编号：$(ls "$OUT/round-001" "$OUT/round-002" | tr '\n' ' ')"
+    [ -f "$OUT/round-0001/001_sve_a.1.yaml" ] && [ -f "$OUT/round-0002/001_sve_a.1.yaml" ] \
+        || err "第 2 轮的 yaml 没有从 001_ 重新编号：$(ls "$OUT/round-0001" "$OUT/round-0002" | tr '\n' ' ')"
 }
 
 t_empty_list_midrun_fails() {
@@ -728,16 +728,50 @@ t_empty_list_midrun_fails() {
     LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=2 FUZZ=0 FUZZ_CMD="bash $TMP/truncate_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 1 ] || err "名单被清空后应 rc=1，实际 $RC"
     grep -q "^FATAL: list file $OUT/list.txt is empty or missing\$" "$OUT.stdout" || err "缺少名单为空的 FATAL：$(tail -2 "$OUT.stdout")"
-    [ ! -d "$OUT/round-002" ] || err "名单为空时不应再建第 2 轮目录"
+    [ ! -d "$OUT/round-0002" ] || err "名单为空时不应再建第 2 轮目录"
+}
+
+# ---- 每轮无结论守卫：一整轮没有任何 no-error / failed 窗口（全是 skipped / incomplete）时按准备失败退出 ----
+# 不能一轮轮空转，更不能在轮数用完后报 "no SDC"。单项自定义名单加 MAX_ROUNDS=3 只是兜底：没有守卫时
+# 脚本会跑满 3 轮并以 rc=0 收尾。名单里另有用例得出结论的轮次不受影响（见 t_killed_run_is_incomplete）。
+
+no_conclusive_fatal() {   # 轮次：控制台应有本轮无结论的 FATAL 行，并指向本轮目录里的第一个 console 文件
+    grep -q "^FATAL: no conclusive test results in round $1 (all skipped/incomplete); check the first .console file in $OUT/round-$(printf '%04d' "$1")\$" "$OUT.stdout"
+}
+
+t_all_killed_round_fails() {
+    # 名单里唯一的用例每次运行都被杀（incomplete）：第 1 轮结束就应 rc=1，不开第 2 轮，也不写结果行
+    printf 'sve_a killed\n' > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=3 run_detect 920b
+    [ "$RC" -eq 1 ] || err "整轮无结论应 rc=1，实际 $RC（结果行：$(final_line)）"
+    no_conclusive_fatal 1 || err "缺少无结论的 FATAL：$(tail -2 "$OUT.stdout")"
+    [ -d "$OUT/round-0001" ] || err "第 1 轮目录应保留"
+    [ ! -d "$OUT/round-0002" ] || err "无结论时不应开第 2 轮"
+    [ -z "$(final_line)" ] || err "无结论时不应写结果行：$(final_line)"
+    [ "$(called sve_a)" = 1 ] || err "sve_a 被调用了 $(called sve_a) 次，应为 1 次"
+    summary_lines | grep -qE '^1\|custom\|sve_a\|-\|0\|[0-9]+\|incomplete\|0$' || err "第 1 轮的 incomplete 行应保留"
+}
+
+t_all_skipped_round_fails() {
+    # 整轮都是 skipped 同样算无结论：诚实失败优于一轮轮空转
+    printf 'sve_a skip\n' > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=3 run_detect 920b
+    [ "$RC" -eq 1 ] || err "整轮 skipped 应 rc=1，实际 $RC（结果行：$(final_line)）"
+    no_conclusive_fatal 1 || err "缺少无结论的 FATAL：$(tail -2 "$OUT.stdout")"
+    [ ! -d "$OUT/round-0002" ] || err "无结论时不应开第 2 轮"
+    [ -z "$(final_line)" ] || err "无结论时不应写结果行：$(final_line)"
+    summary_lines | grep -qE '^1\|custom\|sve_a\|-\|0\|[0-9]+\|skipped\|0$' || err "第 1 轮的 skipped 行应保留"
 }
 
 t_round_dir_mkdir_fails() {
     # 轮目录建不出来（同名普通文件占位）时按准备失败退出，第 1 轮已经写下的结果保留
     : > "$TMP/act.txt"
     printf 'sve_a\n' > "$TMP/one.txt"
-    PRE_CMD='touch "$OUT/round-002"' LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=2 run_detect 920b
+    PRE_CMD='touch "$OUT/round-0002"' LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=2 run_detect 920b
     [ "$RC" -eq 1 ] || err "轮目录建不出来应 rc=1，实际 $RC"
-    grep -q "^FATAL: cannot create round directory $OUT/round-002\$" "$OUT.stdout" || err "缺少轮目录错误：$(tail -2 "$OUT.stdout")"
+    grep -q "^FATAL: cannot create round directory $OUT/round-0002\$" "$OUT.stdout" || err "缺少轮目录错误：$(tail -2 "$OUT.stdout")"
     summary_lines | grep -qE '^1\|custom\|sve_a\|-\|0\|[0-9]+\|no-error\|0$' || err "第 1 轮的结果应保留"
 }
 
@@ -749,7 +783,7 @@ t_once_single_pass() {
     [ "$RC" -eq 0 ] || err "rc=$RC"
     [ "$(called sve_a)" = 1 ] || err "--once 应只跑 1 轮，实际调用 $(called sve_a) 次"
     [ "$(final_line)" = "result|no SDC in 1 rounds (fails_total=0)" ] || err "结果行：$(final_line)"
-    [ ! -d "$OUT/round-002" ] || err "--once 不应开第 2 轮"
+    [ ! -d "$OUT/round-0002" ] || err "--once 不应开第 2 轮"
 }
 
 t_once_overrides_max_rounds() {
@@ -905,6 +939,8 @@ check fuzzing_skipped_in_package_layout t_fuzzing_skipped_in_package_layout
 check cross_round_accumulation t_cross_round_accumulation
 check max_rounds_exhaustion t_max_rounds_exhaustion
 check empty_list_midrun_fails t_empty_list_midrun_fails
+check all_killed_round_fails t_all_killed_round_fails
+check all_skipped_round_fails t_all_skipped_round_fails
 check round_dir_mkdir_fails t_round_dir_mkdir_fails
 check once_single_pass t_once_single_pass
 check once_overrides_max_rounds t_once_overrides_max_rounds

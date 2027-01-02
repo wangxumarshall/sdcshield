@@ -4,7 +4,7 @@
 # 运行输出和帮助均为英文；注释保留中文。
 #
 # 用法：
-#   sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run|--smoke|--once] [透传参数…]
+#   sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run] [--smoke] [--once] [透传参数…]
 #   sdc_detect.sh                      # 不带任何参数：打印英文帮助（全部参数和用法）
 #   sdc_detect.sh auto                 # 按 /proc/cpuinfo Features 自动识别型号
 #   sdc_detect.sh 920                  # 920 默认：NEON + eigen 类用例
@@ -38,6 +38,8 @@
 #   每次报错（fail/crash）都计入同一个全局累计，跨用例、跨轮次相加；skip 和 incomplete 不计。
 #   全局累计达到 SDC_DETECT_FAILS 次（默认 5 次）时整个流程立刻停止，已产生的文件全部保留。
 #   达到 SDC_DETECT_MAX_ROUNDS 轮（默认 0 = 不限）仍未检出时正常收尾。
+#   一轮跑完没有任何一个用例得出结论（全是 skipped 或 incomplete）时按准备失败退出（退出码 1），不再开
+#   下一轮；原因看本轮目录里的第一个 console 文件。
 #   旧的"单用例 300 秒内报错 10 次算达标、凑够 5 个达标用例才停"的判据已经废弃：SDC_DETECT_QUALIFY
 #   仍可以设置但被忽略，没有任何参数能恢复旧判据。
 #   full 模式在第 1 轮末尾运行一次 sdc-fuzzing（--no-detect）生成用例：生成且本机可运行的用例立即
@@ -59,7 +61,7 @@
 #   SDC_DETECT_FUZZ_CMD      运行 sdc-fuzzing 的命令（默认 python3 sdc-fuzzing/sdc-fuzzing）
 #   SDC_DETECT_FEATURES      覆盖 /proc/cpuinfo 的 Features 行（自检用）
 #
-# 结果：结果目录里每轮一个子目录 round-NNN/，这一轮的 yaml 和 console 都在里面；顶层的 summary.txt
+# 结果：结果目录里每轮一个子目录 round-NNNN/，这一轮的 yaml 和 console 都在里面；顶层的 summary.txt
 #       跨轮累计追加。第一行是列名 round|level|test|combo|fails|seconds|verdict|total，之后每个用例
 #       每轮一行：轮次|级别|用例名|组合号|本窗口报错次数|用时秒数|结论|写入这一行时的全局累计。
 #       结论（verdict）是 failed（本窗口有报错，已计入全局累计）、no-error（无报错）、skipped（跳过）、
@@ -68,14 +70,15 @@
 #         result|SDC detected: <N> failures in <R> rounds (last: <用例> round <r>)   全局累计达到阈值
 #         result|no SDC in <R> rounds (fails_total=<K>)                            --once 或轮数上限走完
 #         result|interrupted (fails_total=<K>, rounds=<R>)                         被 Ctrl-C 中断
+#       no SDC 只表示全局累计没有达到阈值：fails_total 可能大于 0，退出码 0 不代表没有报错，要看 FAIL # 行和 total 列。
 #       full 模式下 no SDC 结果行后面可能带一句 "; sdc-fuzzing …" 的备注（运行过、失败或随包没有）。
 #       每轮开始时在控制台打印 == round <N> start <时间戳> (fails_total=<K>)。脚本本身不计算
 #       time-to-fail，事后计算时以这个时间戳为参考点。
 #       报告写入 report.txt（英文标签 Model/Mode/Manifest/Binary/Source-only/Binary-only/
 #       Requires-mismatch 等），差集完整列表写入 report-ids.txt。
 #       长期驻留时结果目录随轮数持续增长（每轮每个用例都有 yaml 和 console），需要自己留意磁盘占用。
-# 退出码：0 全局累计达到阈值而停止，或 --once / SDC_DETECT_MAX_ROUNDS 走完正常收尾；1 准备失败；
-#       2 被 Ctrl-C 中断（已有结果保留）。
+# 退出码：0 全局累计达到阈值而停止，或 --once / SDC_DETECT_MAX_ROUNDS 走完正常收尾；1 准备失败（含某一轮
+#       没有任何用例得出结论）；2 被 Ctrl-C 中断（已有结果保留）。
 
 set -uo pipefail
 
@@ -98,7 +101,7 @@ usage() {
 sdc_detect.sh - one-click offline SDC detection by chip model (customer entry)
 
 Usage:
-  sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run|--smoke|--once] [extra args...]
+  sdc_detect.sh <920|920b|920f|950|auto> [full] [--dry-run] [--smoke] [--once] [extra args...]
   sdc_detect.sh                        # no arguments: print this help
   sdc_detect.sh auto                   # auto-detect model from /proc/cpuinfo Features
   sdc_detect.sh 920                    # 920 default: NEON + eigen test families
@@ -141,6 +144,10 @@ In full mode sdc-fuzzing runs once at the end of round 1 (sdc-fuzzing
 and join the list for the following rounds. A generation failure only adds
 a note to the result line and is not counted; packaged environments without
 sdc-fuzzing skip it with a note.
+If a round finishes without a single conclusive test result (every window
+skipped or incomplete), the flow stops with exit code 1 instead of starting
+another round; look at the first .console file in that round's directory
+for the cause.
 
 Environment variables:
   SDC_DETECT_WINDOW        max seconds per test (default 300)
@@ -158,7 +165,7 @@ Environment variables:
   SDC_DETECT_FEATURES      override the /proc/cpuinfo Features line (for selftest)
   SDC_BIN                  path to the sdcshield binary
 
-Output: the output directory holds one round-NNN/ subdirectory per round with
+Output: the output directory holds one round-NNNN/ subdirectory per round with
 the yaml and console files of that round, the files report.txt and
 report-ids.txt, and the top-level summary.txt, which is appended across
 rounds. Its first line is the column header, then one line per test per round:
@@ -170,16 +177,20 @@ counted), no-error, skipped, incomplete. The last line is one of:
   result|no SDC in <R> rounds (fails_total=<K>)
   result|interrupted (fails_total=<K>, rounds=<R>)
 In full mode the "no SDC" line may carry a "; sdc-fuzzing ..." note (ran,
-failed, or not present in the package). Every round starts with a console line
-"== round <N> start <timestamp> (fails_total=<K>)"; the script does not compute
-time-to-fail itself, use that timestamp as the reference point. The report is
+failed, or not present in the package). "no SDC" only means the global
+threshold was not reached: fails_total may be greater than 0 and exit code 0
+does not mean zero failures; check the FAIL # console lines and the total
+column. Every round start is announced on the console by a line of the form
+"== round <N> start <timestamp> (fails_total=<K>)". The script does not compute
+time-to-fail itself; use that timestamp as the reference point. The report is
 written to report.txt and the full difference lists to report-ids.txt. The
-output directory grows with every round (yaml and console files per test), so
-watch its disk usage during long residency.
+output directory grows with every round (yaml and console files per test),
+so watch its disk usage during long residency.
 
 Exit codes: 0 stopped at the global failure threshold, or finished normally
-(--once or SDC_DETECT_MAX_ROUNDS reached); 1 setup failure; 2 interrupted by
-Ctrl-C (the results so far are kept).
+(--once or SDC_DETECT_MAX_ROUNDS reached); 1 setup failure, or a round that
+ended without any conclusive test result; 2 interrupted by Ctrl-C (the results
+so far are kept).
 EOF
 }
 
@@ -627,6 +638,9 @@ STOPPED=0
 ROUND=0
 LAST_FAIL_TEST=""
 LAST_FAIL_ROUND=1
+# CONCLUSIVE 是本轮得出结论的窗口数（verdict 为 no-error 或 failed），每轮开头清零：一轮跑完仍是 0，说明
+# 名单里的用例全是 skipped / incomplete，再循环也只是空转，主循环据此按准备失败退出。
+CONCLUSIVE=0
 
 # 运行一个用例的时间窗，向 summary.txt 写一行。每次 fail/crash 都计入全局累计 FAILS_TOTAL 并立刻
 # 打印一行，累计达到 FAILS 时置 STOPPED=1 并停止重跑。返回 0 表示未达阈值、流程可以继续。
@@ -680,6 +694,7 @@ run_window() {   # 级别 用例名 组合号
             verdict="no-error"
         fi
     fi
+    case "$verdict" in no-error|failed) CONCLUSIVE=$(( CONCLUSIVE + 1 )) ;; esac
     # 列：轮次|级别|用例名|组合号|本窗口报错次数|用时秒数|结论|写入时的全局累计
     local line="$ROUND|$lvl|$name|$combo|$fails|$(( SECONDS - start ))|$verdict|$FAILS_TOTAL"
     echo "$line" >> "$SUMMARY"
@@ -749,7 +764,7 @@ echo "Output dir: $OUT"
 echo "# round|level|test|combo|fails|seconds|verdict|total" > "$SUMMARY"
 
 # 主循环：一轮接一轮按 list.txt 的顺序运行，直到累计报错达到 FAILS（STOPPED=1）、被 Ctrl-C 打断
-# （INTERRUPTED=1）或达到轮数上限 MAX_ROUNDS（0 表示不限）。每轮一个独立子目录 round-NNN/，
+# （INTERRUPTED=1）或达到轮数上限 MAX_ROUNDS（0 表示不限）。每轮一个独立子目录 round-NNNN/，
 # yaml 和 console 都落在里面；每轮开始打印轮次号、起点时间和当时的全局累计。脚本本身不计算
 # time-to-fail，这个起点时间戳是消费方计算 ttf 的参考点。每轮重新读取 list.txt，所以 full 模式
 # 第 1 轮末尾由 run_fuzzing 追加的生成用例从第 2 轮起自然在名单里；sdc-fuzzing 只在第 1 轮末尾
@@ -760,10 +775,15 @@ while :; do
     [ -s "$LIST" ] || die "list file $LIST is empty or missing"
     ROUND=$(( ROUND + 1 ))
     IDX=0   # 每轮从 1 重新编号（process 先加 1 再用），同一用例在两轮里的 yaml 文件名相同
-    RDIR="$OUT/round-$(printf '%03d' "$ROUND")"
+    CONCLUSIVE=0
+    # 轮目录固定 4 位：轮数过千后仍按字典序排列（横幅和结果行里的轮次号不补零）
+    RDIR="$OUT/round-$(printf '%04d' "$ROUND")"
     mkdir -p "$RDIR" || die "cannot create round directory $RDIR"
     echo "== round $ROUND start $(date +%Y-%m-%dT%H:%M:%S%z) (fails_total=$FAILS_TOTAL)"
     while IFS='|' read -r lvl name combo; do
+        # Ctrl-C 落在上一行之后、这里之前时不再开新窗口：否则会多出一行 incomplete 和一对空的 yaml/console。
+        # run_child 对 INTERRUPTED 已有早退，这里补上调用方这一侧。
+        [ "$INTERRUPTED" = 1 ] && break
         process "$lvl" "$name" "$combo"
         [ "$STOPPED" = 1 ] && break
         [ "$INTERRUPTED" = 1 ] && break
@@ -773,6 +793,9 @@ while :; do
     fi
     [ "$STOPPED" = 1 ] && break
     [ "$INTERRUPTED" = 1 ] && break
+    # 一轮跑完没有任何窗口得出结论（全是 skipped / incomplete）时按准备失败退出：继续循环只会一轮轮空转，
+    # 最后报出误导性的 "no SDC"。中断和达标的轮次已在上面跳出，不受此检查影响。
+    [ "$CONCLUSIVE" -gt 0 ] || die "no conclusive test results in round $ROUND (all skipped/incomplete); check the first .console file in $RDIR"
     [ "$MAX_ROUNDS" -gt 0 ] && [ "$ROUND" -ge "$MAX_ROUNDS" ] && break
 done
 

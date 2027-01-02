@@ -33,6 +33,14 @@
  *   - on failure: binary full-context dump + a compact per-element
  *     summary in the failure message itself.
  *
+ * Inputs (2027-01-02): srcA/srcB stay raw memset_random words, except
+ * that init turns a lane's two NaNs of the same kind into a mixed
+ * signalling/quiet pair. Same-kind pairs take the FIRST operand's payload
+ * and the compiler commutes fadd/fmul differently in the scalar golden and
+ * the vector loop, so with the current toolchains every such lane was a
+ * false miscompare (see the comment at the sanitising loop). test_run is
+ * unchanged.
+ *
  * Binary layout per fail file (six buffers of COUNT x uint64x2_t,
  * then one text line):
  *   srcA | srcB | scratch | expected(golden) | temp(1st store) |
@@ -109,6 +117,18 @@ static inline uint64x2_t fp64_rot(int slot, uint64x2_t a, uint64x2_t b) {
     return vreinterpretq_u64_f64(fres);
 }
 
+/* Raw-bit classification of an FP64 word: NaN = all-ones exponent with a
+ * non-zero mantissa; signalling = NaN with the quiet bit (bit 51) clear. */
+constexpr uint64_t kFp64QuietBit = 0x0008000000000000ULL;
+
+static inline bool fp64_is_nan(uint64_t x) {
+    return (x & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL;
+}
+
+static inline bool fp64_is_snan(uint64_t x) {
+    return fp64_is_nan(x) && !(x & kFp64QuietBit);
+}
+
 static int neon_rot_ldr_at_top_rowmajor_fp64_dump_init(struct test *test) {
     auto *data = static_cast<NeonRotLdrAtTopRowMajorFp64DumpData *>(malloc(sizeof(NeonRotLdrAtTopRowMajorFp64DumpData)));
     if (!data) {
@@ -134,6 +154,31 @@ static int neon_rot_ldr_at_top_rowmajor_fp64_dump_init(struct test *test) {
     memset_random(data->srcA, NEON_ROT_LDR_AT_TOP_ROWMAJOR_FP64_DUMP_COUNT * sizeof(uint64x2_t));
     memset_random(data->srcB, NEON_ROT_LDR_AT_TOP_ROWMAJOR_FP64_DUMP_COUNT * sizeof(uint64x2_t));
     memset_random(data->scratch, NEON_ROT_LDR_AT_TOP_ROWMAJOR_FP64_DUMP_COUNT * sizeof(uint64x2_t));
+
+    /* A lane whose two sources are NaNs of the same kind (both signalling or
+     * both quiet) is the only order-sensitive input class: FADD/FSUB/FMUL/FMAX
+     * then return the FIRST operand's payload, and the compiler may commute
+     * fadd/fmul differently in the two paths this test compares. GCC 7.3,
+     * 10.3 and 12.3 emit a+b and a*b in the scalar golden but b+a and b*a in
+     * the vector loop, so every such lane was a false miscompare (golden =
+     * quiet(srcA), loop = quiet(srcB)); the same split false-failed the L2
+     * dump tiers in Multi-OS Verify run 53129471953. A mixed pair returns the
+     * signalling operand in either order and every other lane class is
+     * order-independent, so init turns each same-kind pair into a mixed one
+     * by flipping the quiet bit of srcB. Clearing it on a quiet NaN also
+     * sets payload bit 0: an all-zero mantissa would be an Inf, not a NaN.
+     * The pair stays NaN/NaN on the FP64 datapath; test_run is untouched. */
+    {
+        uint64_t *sa = reinterpret_cast<uint64_t *>(data->srcA);
+        uint64_t *sb = reinterpret_cast<uint64_t *>(data->srcB);
+        for (int i = 0; i < 2 * NEON_ROT_LDR_AT_TOP_ROWMAJOR_FP64_DUMP_COUNT; i++) {
+            const uint64_t a = sa[i];
+            const uint64_t b = sb[i];
+            if (fp64_is_nan(a) && fp64_is_nan(b) && (fp64_is_snan(a) == fp64_is_snan(b)))
+                sb[i] = fp64_is_snan(b) ? (b | kFp64QuietBit)
+                                        : ((b & ~kFp64QuietBit) | 1ULL);
+        }
+    }
 
     /* golden (issue #373): scalar recomputation — scalar FP64 (d-register)
      * instructions, never the vector (v-register) units under test. The

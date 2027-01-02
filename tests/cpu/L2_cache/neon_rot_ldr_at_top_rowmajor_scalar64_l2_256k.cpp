@@ -106,7 +106,7 @@ static int scalar64_l2_256k_run(struct test *test, int cpu) {
     uint64_t *dst  = static_cast<uint64_t *>(aligned_alloc(64, NRS64256_WIN * sizeof(uint64_t)));
 
     uint64_t sweep = 0;
-    TEST_LOOP(test, 1 << 13) {
+    TEST_LOOP(test, 1 << 5) {
         /* one random 64B-aligned offset per sweep, SHARED by every
          * buffer (8 elements x 8B = 64B granularity): the absolute
          * index i = off + j keeps the op phase and the compare

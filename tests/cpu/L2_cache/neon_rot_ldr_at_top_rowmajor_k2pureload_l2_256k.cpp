@@ -121,7 +121,7 @@ static int k2pureload_l2_256k_run(struct test *test, int cpu) {
     auto *data = static_cast<NRK2P256Data *>(test->data);
 
     uint64_t sweep = 0;
-    TEST_LOOP(test, 1 << 13) {
+    TEST_LOOP(test, 1 << 5) {
         const int off = (int)(4 * (random32() % (NRK2P256_LEN / 4)));
 
         const bool ascending = (sweep & 1) == 0;

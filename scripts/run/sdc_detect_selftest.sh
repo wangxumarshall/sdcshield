@@ -2,8 +2,9 @@
 # sdc_detect_selftest.sh — sdc_detect.sh 的自检
 #
 # 用一个假的 sdcshield 程序和一份夹具清单代替真实二进制，检查型号选择、类别过滤、
-# 源码/二进制双来源报告、回退路径、停止规则、Ctrl-C、adaptive 组合、sdc-fuzzing，
-# 以及轮次循环（跨轮累计、轮目录、--once、SDC_DETECT_MAX_ROUNDS）。
+# 源码/二进制双来源报告、回退路径、停止规则、Ctrl-C、adaptive 组合、sdc-fuzzing（只在第 1 轮末尾
+# 生成一次，生成的用例并入名单参加后续轮次），以及轮次循环（跨轮累计、轮目录、--once、
+# SDC_DETECT_MAX_ROUNDS、每轮开头的名单守卫）。
 # 几秒钟跑完，不需要真的 sdcshield，也不改动仓库。
 #
 # 用法：bash scripts/run/sdc_detect_selftest.sh
@@ -154,9 +155,12 @@ LOG=""
 # 运行 sdc_detect.sh。W、F、LIMIT、MAX_ROUNDS 是时间窗、全局报错阈值、每级上限、轮数上限（0 = 无限）；
 # F 不设置时不注入 SDC_DETECT_FAILS，由脚本取默认值（默认 5 是否正确由 t_default_threshold_is_five 检查）。
 # FUZZ 设为 0 表示允许运行 sdc-fuzzing；FUZZ_CMD 是代替 sdc-fuzzing 的命令。
+# ISA_FILE / LIST_FILE / LIST_OVERRIDE 可把假二进制的 --list-tests-isa、--list-tests 和自定义名单换成别的文件。
+# PRE_CMD 在结果目录建好之后、脚本启动之前执行，用来预置结果目录里的状态（如占位文件）。
 # 默认无限循环，所以没有用 --once 或 MAX_ROUNDS 限定的用例必须靠报错阈值或 Ctrl-C 停下来。
 run_detect() {
     OUT=$(mktemp -d "$TMP/out.XXXXXX")
+    [ -n "${PRE_CMD:-}" ] && eval "$PRE_CMD"
     LOG="$OUT/stub.log"
     : > "$LOG"
     rm -f "$TMP"/count.*   # 假 sdcshield 的按次数切换动作（fail2pass 等）计数放在 STUB_DIR 下，每次运行从 0 开始
@@ -479,23 +483,49 @@ t_ctrl_c_writes_summary() {
     return 0
 }
 
-# ---- sdc-fuzzing 兜底 ----
+# ---- sdc-fuzzing：只在第 1 轮末尾生成一次，生成且本机可运行的用例并入名单参加后续轮次 ----
 # 全局口径下"未检出"= 名单全部 pass 跑完，所以这几项都把 act.txt 清空（没写的用例按 pass），
 # 避免前面用例留下的 fail 让流程在到达 sdc-fuzzing 之前就停止。
+# 夹具清单的 full 名单有 331 项，每轮要跑约 5 秒；这些用例检验的是 fuzzing 钩子，所以一律用
+# 单项自定义名单（LIST_OVERRIDE）配合 full 模式：钩子只看 MODE=full，每轮只有名单里的 1 项加生成用例。
+
+# 让假二进制"收录"sdc-fuzzing 的生成用例：在 tests/cpu/sdc_fuzzing/ 下放 DECLARE_TEST 源文件
+# （run_fuzzing 从这里扫描用例名），并把用例加进 --list-tests-isa / --list-tests 的副本。
+# 用副本是为了不污染后面用例共享的 isa.txt / list.txt。
+add_generated_stub() {   # 用例名…
+    local n
+    cp "$TMP/isa.txt" "$TMP/isa-fuzz.txt"
+    cp "$TMP/list.txt" "$TMP/list-fuzz.txt"
+    mkdir -p "$ROOT/tests/cpu/sdc_fuzzing"
+    for n in "$@"; do
+        printf 'DECLARE_TEST(%s, "x")\n' "$n" > "$ROOT/tests/cpu/sdc_fuzzing/$n.cpp"
+        printf '%s\tnone\t0\t2\n' "$n" >> "$TMP/isa-fuzz.txt"
+        printf '%s\n' "$n" >> "$TMP/list-fuzz.txt"
+    done
+}
+remove_generated_stubs() {   # 用例名…
+    local n
+    for n in "$@"; do rm -f "$ROOT/tests/cpu/sdc_fuzzing/$n.cpp"; done
+    rmdir "$ROOT/tests/cpu/sdc_fuzzing" 2>/dev/null
+}
 
 t_fuzzing_runs_when_not_detected() {
+    # 未检出时第 1 轮末尾运行一次 sdc-fuzzing；第 2 轮不再运行
     : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    rm -f "$TMP/fuzz.log"
     printf '#!/bin/bash\necho run >> "%s"\n' "$TMP/fuzz.log" > "$TMP/fake_fuzz.sh"
-    FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full --once
+    LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=2 FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     [ "$(wc -l < "$TMP/fuzz.log" 2>/dev/null || echo 0)" = 1 ] || err "sdc-fuzzing 被调用的次数不对"
-    final_line | grep -q 'sdc-fuzzing ran' || err "结果行是：$(final_line)"
+    [ "$(final_line)" = "result|no SDC in 2 rounds (fails_total=0); sdc-fuzzing ran" ] || err "结果行是：$(final_line)"
 }
 
 t_fuzzing_skipped_when_detected() {
+    # 达到停止条件之后不再运行 sdc-fuzzing（MAX_ROUNDS=2 只是兜底，第 1 轮就应因报错达标而停止）
     rm -f "$TMP/fuzz.log"
     printf 'sve_a fail\nsve_b fail\nsve_c fail\nsve_d fail\nsve_e fail\n' > "$TMP/act.txt"
-    F=2 FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
+    F=2 MAX_ROUNDS=2 FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
     [ "$(final_line)" = "result|SDC detected: 2 failures in 1 rounds (last: sve_a round 1)" ] || err "结果行是：$(final_line)"
     [ ! -e "$TMP/fuzz.log" ] || err "达到停止条件之后还运行了 sdc-fuzzing"
@@ -510,25 +540,75 @@ t_fuzzing_failure_is_reported() {
     [ "$(summary_lines | wc -l)" -ge 1 ] || err "之前的检测结果丢了"
 }
 
-t_generated_tests_are_run() {
+t_fuzzing_failure_not_counted() {
+    # 生成失败（rc≠0）只在结果行记备注，不计入全局报错计数，轮次照常推进
     : > "$TMP/act.txt"
-    local dir="$ROOT/tests/cpu/sdc_fuzzing"
-    mkdir -p "$dir"
-    printf 'DECLARE_TEST(sdc_fuzzing_selftest_stub, "x")\n' > "$dir/selftest_stub.cpp"
-    printf 'sdc_fuzzing_selftest_stub\tnone\t0\t2\n' >> "$TMP/isa.txt"
-    printf 'sdc_fuzzing_selftest_stub\n' >> "$TMP/list.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    printf '#!/bin/bash\nexit 3\n' > "$TMP/fail_fuzz.sh"
+    LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=2 FUZZ=0 FUZZ_CMD="bash $TMP/fail_fuzz.sh" run_detect 920b full
+    [ "$RC" -eq 0 ] || err "rc=$RC"
+    [ "$(final_line)" = "result|no SDC in 2 rounds (fails_total=0); sdc-fuzzing failed (exit code 3)" ] || err "结果行：$(final_line)"
+    [ "$(grep -c '^FAIL #' "$OUT.stdout")" = 0 ] || err "生成失败不应记为用例报错"
+    [ "$(summary_lines | wc -l)" = 2 ] || err "summary 应只有两轮各 1 行用例结果，实际：$(summary_lines | tr '\n' ' ')"
+}
+
+t_fuzzing_generates_once() {
+    # sdc-fuzzing 只在第 1 轮末尾生成一次，第 2、3 轮不再调用
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    rm -f "$TMP/fuzz.log"
+    printf '#!/bin/bash\necho run >> "%s"\n' "$TMP/fuzz.log" > "$TMP/fake_fuzz.sh"
+    LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=3 FUZZ=0 FUZZ_CMD="bash $TMP/fake_fuzz.sh" run_detect 920b full
+    [ "$RC" -eq 0 ] || err "退出码是 $RC"
+    [ "$(wc -l < "$TMP/fuzz.log" 2>/dev/null || echo 0)" = 1 ] || err "生成应只执行一次，实际 $(wc -l < "$TMP/fuzz.log" 2>/dev/null || echo 0) 次"
+    [ "$(final_line)" = "result|no SDC in 3 rounds (fails_total=0); sdc-fuzzing ran" ] || err "结果行是：$(final_line)"
+}
+
+t_generated_tests_join_next_round() {
+    # 生成且本机可运行的用例以 sdc-fuzzing 级别追加进 list.txt：第 1 轮末尾立即运行一遍，
+    # 第 2 轮随名单重读再运行一遍，两轮的 summary 各有一行
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    add_generated_stub sdc_fuzzing_selftest_stub
     printf '#!/bin/bash\n' > "$TMP/gen_fuzz.sh"
     local rc=0
-    FUZZ=0 FUZZ_CMD="bash $TMP/gen_fuzz.sh" run_detect 920b full --once || rc=$?
-    rm -f "$dir/selftest_stub.cpp"
-    rmdir "$dir" 2>/dev/null
-    [ ! -e "$dir/selftest_stub.cpp" ] || err "没有清理生成的文件"
+    LIST_OVERRIDE="$TMP/one.txt" ISA_FILE="$TMP/isa-fuzz.txt" LIST_FILE="$TMP/list-fuzz.txt" \
+        MAX_ROUNDS=2 FUZZ=0 FUZZ_CMD="bash $TMP/gen_fuzz.sh" run_detect 920b full || rc=$?
+    remove_generated_stubs sdc_fuzzing_selftest_stub
+    [ ! -e "$ROOT/tests/cpu/sdc_fuzzing/sdc_fuzzing_selftest_stub.cpp" ] || err "没有清理生成的文件"
     [ "$rc" -eq 0 ] || err "退出码是 $rc"
-    [ "$(called sdc_fuzzing_selftest_stub)" = 1 ] || err "生成的用例没有被运行"
-    summary_lines | grep -qE '^1\|sdc-fuzzing\|sdc_fuzzing_selftest_stub\|-\|0\|[0-9]+\|no-error\|0$' || err "结果里没有生成的用例"
+    [ "$(called sdc_fuzzing_selftest_stub)" = 2 ] || err "生成的用例应运行 2 次（第 1 轮末尾 + 第 2 轮），实际 $(called sdc_fuzzing_selftest_stub) 次"
+    summary_lines | grep -qE '^1\|sdc-fuzzing\|sdc_fuzzing_selftest_stub\|-\|0\|[0-9]+\|no-error\|0$' || err "第 1 轮结果里没有生成的用例：$(summary_lines | tr '\n' ' ')"
+    summary_lines | grep -qE '^2\|sdc-fuzzing\|sdc_fuzzing_selftest_stub\|-\|0\|[0-9]+\|no-error\|0$' || err "第 2 轮结果里没有生成的用例：$(summary_lines | tr '\n' ' ')"
+    [ "$(final_line)" = "result|no SDC in 2 rounds (fails_total=0); sdc-fuzzing ran" ] || err "结果行是：$(final_line)"
+    grep -qx 'sdc-fuzzing|sdc_fuzzing_selftest_stub|-' "$OUT/list.txt" || err "生成的用例没有追加进 list.txt：$(tr '\n' ' ' < "$OUT/list.txt")"
+    # 生成用例在名单里排第 2 位；每轮 IDX 从 1 重新编号，所以两轮里它的 yaml 文件名相同
+    [ -f "$OUT/round-001/002_sdc_fuzzing_selftest_stub.1.yaml" ] && [ -f "$OUT/round-002/002_sdc_fuzzing_selftest_stub.1.yaml" ] \
+        || err "生成用例的 yaml 文件名不对：$(ls "$OUT/round-001" "$OUT/round-002" | tr '\n' ' ')"
+}
+
+t_generated_tests_respect_limit() {
+    # SDC_DETECT_LIMIT 对 sdc-fuzzing 级别同样生效：超出上限的生成用例不进名单，第 1 轮末尾也不运行
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    add_generated_stub sdc_fuzzing_selftest_stub sdc_fuzzing_selftest_stub2
+    printf '#!/bin/bash\n' > "$TMP/gen_fuzz.sh"
+    local rc=0
+    LIST_OVERRIDE="$TMP/one.txt" ISA_FILE="$TMP/isa-fuzz.txt" LIST_FILE="$TMP/list-fuzz.txt" \
+        LIMIT=1 MAX_ROUNDS=2 FUZZ=0 FUZZ_CMD="bash $TMP/gen_fuzz.sh" run_detect 920b full || rc=$?
+    remove_generated_stubs sdc_fuzzing_selftest_stub sdc_fuzzing_selftest_stub2
+    [ ! -e "$ROOT/tests/cpu/sdc_fuzzing/sdc_fuzzing_selftest_stub.cpp" ] || err "没有清理生成的文件"
+    [ "$rc" -eq 0 ] || err "退出码是 $rc"
+    # 扫描顺序取决于文件名排序（随 locale 变化），不限定是哪一个进名单：恰好一个每轮运行 1 次，另一个不运行
+    local a b
+    a=$(called sdc_fuzzing_selftest_stub); b=$(called sdc_fuzzing_selftest_stub2)
+    { { [ "$a" = 2 ] && [ "$b" = 0 ]; } || { [ "$a" = 0 ] && [ "$b" = 2 ]; }; } \
+        || err "应恰好一个生成用例每轮运行 1 次，实际 stub=$a stub2=$b"
+    [ "$(grep -c '^sdc-fuzzing|' "$OUT/list.txt")" = 1 ] || err "list.txt 里应只有 1 个生成用例：$(tr '\n' ' ' < "$OUT/list.txt")"
 }
 
 t_fuzzing_skipped_in_package_layout() {
+    # 随包布局没有 sdc-fuzzing：只在第 1 轮末尾写一行 skipped 说明，轮次照常推进
     local pkg="$TMP/pkg"
     rm -rf "$pkg"; mkdir -p "$pkg"
     cp "$TMP/sdcshield" "$pkg/sdcshield"
@@ -542,11 +622,12 @@ t_fuzzing_skipped_in_package_layout() {
     RC=0
     env STUB_LOG="$LOG" STUB_LIST="$TMP/list.txt" STUB_ISA="$TMP/isa.txt" STUB_ISA_FAIL=0 \
         STUB_ACT="$TMP/act.txt" STUB_DIR="$TMP" SDC_DETECT_OUT="$OUT" \
-        SDC_DETECT_FEATURES="asimd sve" SDC_DETECT_LIMIT=2 \
-        bash "$pkg/sdc_detect.sh" 920b full --once > "$OUT.stdout" 2>&1 || RC=$?
+        SDC_DETECT_FEATURES="asimd sve" SDC_DETECT_LIMIT=2 SDC_DETECT_MAX_ROUNDS=2 \
+        bash "$pkg/sdc_detect.sh" 920b full > "$OUT.stdout" 2>&1 || RC=$?
     [ "$RC" -eq 0 ] || err "退出码是 $RC"
-    final_line | grep -q 'sdc-fuzzing not present in package, fallback skipped' || err "结果行是：$(final_line)"
-    summary_lines | grep -qE '^1\|sdc-fuzzing\|sdc-fuzzing\|-\|0\|0\|skipped\|0$' || err "没有跳过说明的结果行"
+    [ "$(final_line)" = "result|no SDC in 2 rounds (fails_total=0); sdc-fuzzing not present in package, fallback skipped" ] || err "结果行是：$(final_line)"
+    [ "$(summary_lines | grep -c '|sdc-fuzzing|sdc-fuzzing|')" = 1 ] || err "skipped 说明应只出现一次：$(summary_lines | grep 'sdc-fuzzing' | tr '\n' ' ')"
+    grep -q '^== round 2 start ' "$OUT.stdout" || err "第 2 轮没有照常开始"
 }
 
 # ---- 轮次循环（默认一轮接一轮直到累计报错达标；--once 或 SDC_DETECT_MAX_ROUNDS 限定轮数）----
@@ -559,7 +640,8 @@ t_cross_round_accumulation() {
     printf 'sve_a\n' > "$TMP/one.txt"
     LIST_OVERRIDE="$TMP/one.txt" F=2 run_detect 920b
     [ "$RC" -eq 0 ] || err "rc=$RC"
-    # 每轮开始打印轮次号、起点时间戳和当时的全局累计（time-to-fail 相对这个起点计算）
+    # 每轮开始打印轮次号、起点时间戳和当时的全局累计；脚本本身不计算 time-to-fail，这个时间戳是
+    # 消费方计算 ttf 时的参考点
     grep -qE '^== round 1 start [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{4} \(fails_total=0\)$' "$OUT.stdout" \
         || err "第1轮横幅：$(grep '^== round' "$OUT.stdout" | tr '\n' ' ')"
     grep -qE '^== round 2 start [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{4} \(fails_total=0\)$' "$OUT.stdout" \
@@ -585,6 +667,30 @@ t_max_rounds_exhaustion() {
     [ "$(final_line)" = "result|no SDC in 2 rounds (fails_total=0)" ] || err "结果行：$(final_line)"
     [ "$(summary_lines | wc -l)" = 2 ] || err "summary 应有 2 行用例结果"
     [ ! -d "$OUT/round-003" ] || err "达到 MAX_ROUNDS 后不应开第 3 轮"
+    # 每轮 IDX 从 1 重新编号：同一用例在两轮里的 yaml 文件名相同，都是 001_<用例名>.1.yaml
+    [ -f "$OUT/round-001/001_sve_a.1.yaml" ] && [ -f "$OUT/round-002/001_sve_a.1.yaml" ] \
+        || err "第 2 轮的 yaml 没有从 001_ 重新编号：$(ls "$OUT/round-001" "$OUT/round-002" | tr '\n' ' ')"
+}
+
+t_empty_list_midrun_fails() {
+    # 每轮开头检查名单文件：运行中 list.txt 被清空时按准备失败退出，不能一轮轮空转
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    printf '#!/bin/bash\n: > "$SDC_DETECT_OUT/list.txt"\n' > "$TMP/truncate_fuzz.sh"
+    LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=2 FUZZ=0 FUZZ_CMD="bash $TMP/truncate_fuzz.sh" run_detect 920b full
+    [ "$RC" -eq 1 ] || err "名单被清空后应 rc=1，实际 $RC"
+    grep -q "^FATAL: list file $OUT/list.txt is empty or missing\$" "$OUT.stdout" || err "缺少名单为空的 FATAL：$(tail -2 "$OUT.stdout")"
+    [ ! -d "$OUT/round-002" ] || err "名单为空时不应再建第 2 轮目录"
+}
+
+t_round_dir_mkdir_fails() {
+    # 轮目录建不出来（同名普通文件占位）时按准备失败退出，第 1 轮已经写下的结果保留
+    : > "$TMP/act.txt"
+    printf 'sve_a\n' > "$TMP/one.txt"
+    PRE_CMD='touch "$OUT/round-002"' LIST_OVERRIDE="$TMP/one.txt" MAX_ROUNDS=2 run_detect 920b
+    [ "$RC" -eq 1 ] || err "轮目录建不出来应 rc=1，实际 $RC"
+    grep -q "^FATAL: cannot create round directory $OUT/round-002\$" "$OUT.stdout" || err "缺少轮目录错误：$(tail -2 "$OUT.stdout")"
+    summary_lines | grep -qE '^1\|custom\|sve_a\|-\|0\|[0-9]+\|no-error\|0$' || err "第 1 轮的结果应保留"
 }
 
 t_once_single_pass() {
@@ -657,6 +763,7 @@ t_ctrl_c_round2() {
         # 失败路径也要收掉后台脚本：默认无限循环的它一旦成为孤儿，在 EXIT trap 删掉 stub 后会空转
         kill -INT "$pid" 2>/dev/null; sleep 2; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
         err "10 秒内没有开始第 2 轮"
+        return 1
     }
     sleep 1
     kill -INT "$pid"
@@ -718,10 +825,15 @@ check ctrl_c_writes_summary t_ctrl_c_writes_summary
 check fuzzing_runs_when_not_detected t_fuzzing_runs_when_not_detected
 check fuzzing_skipped_when_detected t_fuzzing_skipped_when_detected
 check fuzzing_failure_is_reported t_fuzzing_failure_is_reported
-check generated_tests_are_run t_generated_tests_are_run
+check fuzzing_failure_not_counted t_fuzzing_failure_not_counted
+check fuzzing_generates_once t_fuzzing_generates_once
+check generated_tests_join_next_round t_generated_tests_join_next_round
+check generated_tests_respect_limit t_generated_tests_respect_limit
 check fuzzing_skipped_in_package_layout t_fuzzing_skipped_in_package_layout
 check cross_round_accumulation t_cross_round_accumulation
 check max_rounds_exhaustion t_max_rounds_exhaustion
+check empty_list_midrun_fails t_empty_list_midrun_fails
+check round_dir_mkdir_fails t_round_dir_mkdir_fails
 check once_single_pass t_once_single_pass
 check once_overrides_max_rounds t_once_overrides_max_rounds
 check max_rounds_invalid t_max_rounds_invalid

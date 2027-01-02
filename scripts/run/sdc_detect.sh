@@ -548,6 +548,9 @@ trap 'on_signal' TERM
 # 在后台启动命令并等待它结束，这样收到 Ctrl-C 时能先通知正在运行的子进程。
 # 用 & 启动的子进程默认忽略 SIGINT，这里先恢复成默认处理，Ctrl-C 才能传到 sdcshield。
 run_child() {
+    # 收到 Ctrl-C 之后不再启动新的子进程。轮与轮之间、sdc-fuzzing 与生成用例之间这些没有阻塞等待的
+    # 间隙里，信号可能在上一次 INTERRUPTED 检查之后到达；130 = 128 + SIGINT，调用方按未完成处理。
+    [ "$INTERRUPTED" = 1 ] && return 130
     CHILD=""
     ( trap - INT; exec "$@" ) </dev/null &
     CHILD=$!
@@ -561,9 +564,9 @@ run_child() {
     return $rc
 }
 
-IDX=0
 # FAILS_TOTAL 是全局累计报错次数：每个用例的每次 fail/crash 都加 1，达到 FAILS 就停止（STOPPED=1）。
 # ROUND 是当前轮次号（主循环每轮加 1），LAST_FAIL_TEST/LAST_FAIL_ROUND 记录最近一次报错的位置。
+# IDX 是用例在本轮内的序号，只用于 yaml 文件名，每轮开头在主循环里重置。
 FAILS_TOTAL=0
 STOPPED=0
 ROUND=0
@@ -640,6 +643,10 @@ fuzz_available() {
 }
 
 run_fuzzing() {
+    # 只在第 1 轮末尾由主循环调用一次。生成成功后，本机可运行的生成用例以 sdc-fuzzing 级别追加进
+    # list.txt（后续轮次重读名单时自然包含它们），并在这里立即运行一遍，所以 --once 也有 fuzzing 兜底。
+    # 生成失败或随包没有 sdc-fuzzing 时只记 FUZZ_NOTE（没有 sdc-fuzzing 时另写一行 skipped），
+    # 都不计入 FAILS_TOTAL。
     if ! fuzz_available; then
         FUZZ_NOTE="; sdc-fuzzing not present in package, fallback skipped"
         echo "== sdc-fuzzing not present in package, fallback skipped"
@@ -647,7 +654,7 @@ run_fuzzing() {
         return 0
     fi
     echo "== running sdc-fuzzing: $FUZZ_CMD"
-    local rc=0 gen n
+    local rc=0 gen n emitted_before added=0
     # 加 --no-detect：sdc-fuzzing 自带的检出测试每个用例最多要 5 分钟；这里生成的用例由本脚本
     # 按同样的时间窗规则运行（见下面的 process），不重复做一遍
     run_child bash -c "$FUZZ_CMD --no-detect" || rc=$?
@@ -661,10 +668,17 @@ run_fuzzing() {
           | sed 's/DECLARE_TEST(//' | awk '!seen[$0]++')
     for n in $gen; do
         [ -n "${RUNNABLE[$n]:-}" ] || continue
+        # emit 受每级别上限 LIMIT 约束。没被追加进名单的生成用例也不在这里运行，这样第 1 轮末尾
+        # 运行的生成用例和后续轮次重读名单得到的完全一致。
+        emitted_before=${EMITTED[sdc-fuzzing]:-0}
+        emit "sdc-fuzzing" "$n" "-"
+        [ "${EMITTED[sdc-fuzzing]:-0}" -gt "$emitted_before" ] || continue
+        added=$(( added + 1 ))
         process "sdc-fuzzing" "$n" "-"
         [ "$STOPPED" = 1 ] && return 0
         [ "$INTERRUPTED" = 1 ] && return 0
     done
+    echo "== sdc-fuzzing: $added generated test(s) appended to the list as level sdc-fuzzing"
     return 0
 }
 
@@ -676,12 +690,16 @@ echo "# round|level|test|combo|fails|seconds|verdict|total" > "$SUMMARY"
 
 # 主循环：一轮接一轮按 list.txt 的顺序运行，直到累计报错达到 FAILS（STOPPED=1）、被 Ctrl-C 打断
 # （INTERRUPTED=1）或达到轮数上限 MAX_ROUNDS（0 表示不限）。每轮一个独立子目录 round-NNN/，
-# yaml 和 console 都落在里面；每轮开始打印轮次号、起点时间和当时的全局累计，time-to-fail 相对
-# 每轮起点计算。每轮重新读取 list.txt；full 模式的 sdc-fuzzing 兜底只在第 1 轮末尾运行一次。
+# yaml 和 console 都落在里面；每轮开始打印轮次号、起点时间和当时的全局累计。脚本本身不计算
+# time-to-fail，这个起点时间戳是消费方计算 ttf 的参考点。每轮重新读取 list.txt，所以 full 模式
+# 第 1 轮末尾由 run_fuzzing 追加的生成用例从第 2 轮起自然在名单里；sdc-fuzzing 只在第 1 轮末尾
+# 运行一次。
 FUZZ_NOTE=""
 while :; do
+    # 名单文件缺失或被清空时按准备失败退出：否则每轮一个用例都不跑，会无限空转
+    [ -s "$LIST" ] || die "list file $LIST is empty or missing"
     ROUND=$(( ROUND + 1 ))
-    IDX=0
+    IDX=0   # 每轮从 1 重新编号（process 先加 1 再用），同一用例在两轮里的 yaml 文件名相同
     RDIR="$OUT/round-$(printf '%03d' "$ROUND")"
     mkdir -p "$RDIR" || die "cannot create round directory $RDIR"
     echo "== round $ROUND start $(date +%Y-%m-%dT%H:%M:%S%z) (fails_total=$FAILS_TOTAL)"
